@@ -25,6 +25,26 @@ themselves are fetched by CMake, and macOS/Windows need nothing extra):
 sudo apt install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
 ```
 
+## Controls (VAULT)
+
+| Key | Action |
+| --- | --- |
+| WASD / mouse | move / look |
+| SHIFT, SPACE | sprint, jump |
+| LMB / RMB | grab, hold to charge + release to throw / set down |
+| Q, F, E, R | park/recall SPARK, send SPARK where you aim, use, respawn (and reset the room) |
+| ESC | pause menu (Resume, Save Game, Load Game, Options, Quit to Title, Quit to Desktop); in a menu: back |
+| F11 or Alt+Enter | toggle fullscreen (saved in `settings.ini`, on by default) |
+
+Menus work with the mouse or the keyboard: Up/Down (or W/S) select, Enter
+confirms, Left/Right (or A/D) change a setting. The title menu offers Continue
+(the newest save), New Game, Load Game, Options and Quit. The game autosaves at
+every checkpoint; three manual slots live in the pause menu. A save keeps the
+data cores, run time and mission progress, and loading resumes at the last
+checkpoint reached. Saves are `saves/auto.sav` and `saves/slot1..3.sav` next to
+`settings.ini` (`build/_saves/` in dev runs). Losing focus (alt-tab) pauses the
+game. TAB (the scene editor) exists only with `FORGE_DEV` or `FORGE_EDITOR=1`.
+
 ## Packaging
 
 Build the optimised tree, then zip it (Windows):

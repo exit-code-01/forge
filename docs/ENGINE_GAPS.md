@@ -43,6 +43,8 @@ filled from the ADR log so the ledger is complete.
 | 15   | Outdoor shadows (ADR-033) | 3 cascaded shadow maps (one 2048² D32 array layer each) to 72 m, fading from 60 m; stabilised: bounding-sphere cascades snapped to whole texels in light space (no swim); map-based cascade pick with an edge cross-fade; normal-offset bias per cascade; skinned casters in every cascade; static casters culled per cascade by bounding sphere | — |
 | 15   | Outdoor ambient and matte surfaces (ADR-033) | `Renderer::setAmbient(sky, ground, weight)` / `resetAmbient()`; `forge.render.set_ambient([sky, ground[, weight]])` (no args = the key-derived default; weight blends from it for cross-fades); `DrawItem::roughness/metallic` (defaults 0.35 / 0.15 = the old constants); `forge.scene.setRoughness(name, r)`, `forge.scene.setMetallic(name, m)`, spawn options `roughness =`, `metallic =` | — |
 | 15   | Outdoor location support | `forge.render.set_view_distance(m)` (camera far plane, 20-1000 m); `forge.player.set_yaw(yaw[, pitch])` (face the valley after a location cut); `forge.scene.has_model(name)` (dressing skips assets that failed to import instead of drawing the cube fallback) | 0.1 d |
+| 16   | Save slots (ADR-035) | `forge.game.write_save(slot, text)` / `read_save(slot)` / `delete_save(slot)`: the script owns the text (`saveState`/`loadState`), the host owns `saves/<slot>.sav` (stamped, temp-then-rename) | 0.5 d |
+| 16   | Real fullscreen + focus handling (ADR-035) | `Window::setFullscreen/isFullscreen` (native mode of the window's monitor), `isFocused`, `isMinimized`, `waitEvents`; the renderer rebuilds on any framebuffer size change | 0.5 d |
 
 ## Considered and cut (week 12 — cheaper answers existed)
 
@@ -65,6 +67,12 @@ filled from the ADR log so the ledger is complete.
   overlap parity, but nothing does yet.
 
 ## Open (filed, not scheduled)
+
+- **HUD/menu scaling with resolution** (found 2026-11-18, ADR-035) — the HUD and
+  menus use ImGui's default 13 px font and fixed pixel offsets, anchored to the
+  display size: they lay out correctly at 1280x720 and 1920x1080, but text gets
+  small at 1080p and above. Needs a real UI font loaded at a size picked from
+  the framebuffer height, with the HUD offsets scaled by the same factor. ~0.5 d.
 
 - **Material maps beyond base colour** (found week 14) — glTF normal,
   metallic-roughness, occlusion and emissive maps/factors are not imported;

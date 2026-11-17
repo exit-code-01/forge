@@ -19,6 +19,7 @@ local S = DBG.state
 local function near(a, b) return (a - b):length() end
 
 -- ---- cores
+act(function() forge.game.delete_save("auto") end) -- ADR-035: this run writes a fresh one
 wait(1.0)
 for i, c in ipairs(CORE_POS) do tp(c.x, c.y, c.z); wait(0.25) end
 chk("cores all " .. #CORE_POS .. " collected (8 facility + 3 Surface)", function() return DBG.cores.n == #CORE_POS, DBG.cores.n end)
@@ -136,6 +137,37 @@ untilC("end pad boards the freight lift", function() return SURFACE.mem().ride.p
 untilC("freight lift reaches the Surface", function() return SURFACE.mem().ride.phase == "done" and P().x > 390 end, 16)
 chk("arrival is not the win (the run ends on the Surface)", function() return DBG.isWon() == false end)
 act(function() log("run time " .. string.format("%.1f", DBG.run.t) .. " best=" .. forge.game.load("best_time")) end)
+
+-- ---- save slots (ADR-035): autosave on checkpoints; a slot round-trips
+-- checkpoint, data cores, the run clock and mission progress
+chk("autosave holds the latest checkpoint", function()
+    local t = forge.game.read_save("auto")
+    return t ~= nil and tonumber(t:match("checkpoint=(%d+)")) == DBG.cp(), t and t:match("checkpoint=(%d+)") end)
+local SV = {}
+tp(CORE_POS[9].x, CORE_POS[9].y, CORE_POS[9].z); wait(0.25)
+tp(CORE_POS[10].x, CORE_POS[10].y, CORE_POS[10].z); wait(0.25)
+act(function()
+    forge.game.delete_save("test")
+    SV.cp, SV.n, SV.t = DBG.cp(), DBG.cores.n, DBG.run.t
+    SV.ascend, SV.signal = Missions.status("ascend"), Missions.status("signal")
+    SV.ok = saveGame("test")
+end)
+chk("save: slot file written", function() return SV.ok == true and forge.game.read_save("test") ~= nil end)
+chk("save: 2 cores, past the start", function() return SV.n == 2 and SV.cp > 1, SV.cp end)
+act(function() resetGame() end); wait(0.5)
+chk("save: run changed before the load", function() return DBG.cp() == 1 and DBG.cores.n == 0 and DBG.run.t < 1 end)
+act(function() SV.loaded = loadGame("test") end); wait(0.5)
+chk("load: checkpoint restored", function() return SV.loaded == true and DBG.cp() == SV.cp, DBG.cp() end)
+chk("load: player at that checkpoint", function()
+    return near(P(), DBG.checkpoints[SV.cp].pos) < 1.5, string.format("%.1f %.1f %.1f", P().x, P().y, P().z) end)
+chk("load: same data cores", function()
+    return DBG.cores.n == SV.n and DBG.cores.got[9] == true and DBG.cores.got[10] == true, DBG.cores.n end)
+chk("load: run clock restored", function()
+    return SV.t > 5 and math.abs(DBG.run.t - SV.t) < 1.5, string.format("%.1f vs %.1f", DBG.run.t, SV.t) end)
+chk("load: mission progress restored", function()
+    return Missions.status("ascend") == SV.ascend and Missions.status("signal") == SV.signal, Missions.status("ascend") end)
+act(function() SV.del = forge.game.delete_save("test") end)
+chk("save: test slot deleted", function() return SV.del == true and forge.game.read_save("test") == nil end)
 
 act(function() log("DONE") end)
 

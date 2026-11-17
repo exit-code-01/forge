@@ -457,6 +457,10 @@ struct Renderer::Impl {
 
     uint32_t frameIndex = 0;
     bool needRecreate = false;
+    // The framebuffer size the swapchain was built for. A change (fullscreen
+    // toggle, resize) rebuilds it even on drivers that never report
+    // OUT_OF_DATE/SUBOPTIMAL for it (ADR-035).
+    VkExtent2D swapchainFor{0, 0};
     bool textureCapWarned = false;
     internal::UiRenderHook* uiHook = nullptr; // borrowed; EditorUi outlives its use
 
@@ -1379,6 +1383,7 @@ void Renderer::Impl::recreateSwapchain() {
 
     const VkExtent2D extent = framebufferExtent(window);
     swapchain = std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height);
+    swapchainFor = extent;
     createDepthResources(); // depth must always match the swapchain extent
     createPostTargets();    // ...and so must the HDR scene target + bloom chain
     createImageSemaphores();
@@ -1807,6 +1812,7 @@ Renderer::Renderer(Window& window, VulkanContext& context)
     const VkExtent2D extent = framebufferExtent(window);
     m_impl->swapchain = std::make_unique<VulkanSwapchain>(*m_impl->device, m_impl->surface,
                                                           extent.width, extent.height);
+    m_impl->swapchainFor = extent;
     m_impl->createDepthResources();
     m_impl->createFrameObjects(); // command pool first: texture upload needs it
     m_impl->createShadowResources();
@@ -2013,7 +2019,8 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     if (extent.width == 0 || extent.height == 0) {
         return;
     }
-    if (impl.needRecreate) {
+    if (impl.needRecreate || extent.width != impl.swapchainFor.width ||
+        extent.height != impl.swapchainFor.height) {
         impl.recreateSwapchain();
     }
 

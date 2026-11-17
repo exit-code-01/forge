@@ -199,6 +199,15 @@ public:
     // host persists it (settings.ini) and offers Continue on the title menu.
     // The SCRIPT owns what a checkpoint number means; the host just stores it.
     std::function<void(int checkpoint)> onSaveCheckpoint;
+    // Save slots (ADR-035): the SCRIPT owns what a save holds (a text blob of
+    // key=value lines from saveState()); the HOST owns where it lives (one
+    // file per slot) and stamps it. Slot names are [a-z0-9_]{1,16}.
+    //   forge.game.write_save(slot, text) -> bool
+    //   forge.game.read_save(slot) -> string | nil
+    //   forge.game.delete_save(slot) -> bool
+    std::function<bool(const std::string& slot, const std::string& text)> onWriteSave;
+    std::function<std::optional<std::string>(const std::string& slot)> onReadSave;
+    std::function<bool(const std::string& slot)> onDeleteSave;
     // Per-room lighting pass (week 5): scripts set the key-light colour (rgb *
     // HDR intensity) and direction by room; the host owns the renderer. When
     // direction is the zero vector the host keeps its current direction.

@@ -1910,6 +1910,115 @@ end
 -- the same code as R1-R17. Checkpoints past the facility's are a module's:
 -- the z ladder never auto-advances into them (their z is -1e9).
 local FACILITY_CPS = #checkpoints
+
+-- ==== Save slots (ADR-035) ==================================================
+-- A save is the run at its current checkpoint plus what the checkpoint
+-- ladder cannot re-derive: which data cores are in, the run clock, and the
+-- mission progress. Plain key=value lines; the host stamps the date and owns
+-- the files (forge.game.write_save / read_save). Loading is a soft restart
+-- into that state - resetGame(), then the Continue path (resumeAt) - so the
+-- room you were in starts fresh: a load resumes at the last checkpoint.
+local SAVE_VERSION = 1
+local saveBusy = false -- no autosave while a load rebuilds the run
+local PLACE_NAMES = { -- module checkpoint areas, as the slot list shows them
+    arrival = "The Surface - head-house", relay = "The Surface - relay yard",
+    ravine = "The Surface - ravine", ledge = "The Surface - ledge", belt = "The Surface - ore belt",
+    land = "The Spillway - landing", plaza = "The Spillway - plaza", w = "The Spillway - sluice",
+    c = "The Spillway - current", e = "The Spillway - turbine hall", crest = "The Spillway - dam crest",
+}
+local function placeName(cp)
+    if cp <= 1 then return "Facility - entrance" end
+    if cp <= FACILITY_CPS then return "Facility - room " .. (cp - 1) end
+    local area = checkpoints[cp] and checkpoints[cp].area
+    return PLACE_NAMES[area] or ("Checkpoint " .. cp)
+end
+
+function saveState()
+    local got = {}
+    for i = 1, #CORE_POS do
+        if cores.got[i] then got[#got + 1] = i end
+    end
+    local out = {
+        "version=" .. SAVE_VERSION,
+        "checkpoint=" .. curCp,
+        "furthest=" .. furthest,
+        "where=" .. placeName(curCp),
+        "time=" .. string.format("%.1f", run.t),
+        "eligible=" .. (run.eligible and 1 or 0),
+        "cores=" .. table.concat(got, ","),
+        "cores_n=" .. cores.n,
+        "cores_total=" .. #CORE_POS,
+    }
+    if Missions then
+        for _, def in ipairs(Missions.list) do
+            out[#out + 1] = "mis_" .. def.id .. "_st=" .. Missions.status(def.id)
+            out[#out + 1] = "mis_" .. def.id .. "_obj=" .. Missions.bits(def.id)
+        end
+    end
+    return table.concat(out, "\n") .. "\n"
+end
+
+function loadState(text)
+    local kv = {}
+    for k, v in tostring(text or ""):gmatch("([%w_]+)=([^\r\n]*)") do kv[k] = v end
+    local cp = math.tointeger(tonumber(kv.checkpoint) or 0)
+    if not cp or cp < 1 or cp > #checkpoints then
+        forge.log("load: not a VAULT save (no valid checkpoint)")
+        return false
+    end
+    saveBusy = true
+    resetGame() -- a clean run: props home, latches clear, the locations reset
+    if Missions then
+        -- mission progress goes through the store, where the Continue path
+        -- (Missions.load, called by a location's resume) reads it
+        for _, def in ipairs(Missions.list) do
+            for _, f in ipairs({ "_st", "_obj" }) do
+                local key = "mis_" .. def.id .. f
+                forge.game.save(key, tonumber(kv[key]) or 0)
+            end
+        end
+        Missions.tracked = nil
+        Missions.load()
+    end
+    furthest = math.max(1, math.tointeger(tonumber(kv.furthest) or cp) or cp)
+    resumeAt(cp)
+    for id in (kv.cores or ""):gmatch("%d+") do -- cores already in stay in
+        local i = tonumber(id)
+        if CORE_POS[i] and not cores.got[i] then
+            cores.got[i] = true
+            cores.n = cores.n + 1
+            forge.scene.setPosition("Core " .. i, vec3(0, -100, 0))
+            forge.render.clear_light("core" .. i)
+        end
+    end
+    forge.hud.set_stat("CORES", cores.n .. "/" .. #CORE_POS)
+    run.t, run.shown = tonumber(kv.time) or 0, -1
+    run.eligible = kv.eligible == "1"
+    forge.hud.set_stat("TIME", fmtTime(run.t))
+    saveBusy = false
+    forge.log("load: checkpoint " .. curCp .. " (" .. placeName(curCp) .. "), " .. cores.n
+              .. " cores, " .. fmtTime(run.t))
+    return true
+end
+
+-- The host's menu calls these; tests too (slot "test").
+function saveGame(slot)
+    return forge.game.write_save(slot, saveState())
+end
+function loadGame(slot)
+    local text = forge.game.read_save(slot)
+    if not text then
+        forge.log("load: no save in slot " .. tostring(slot))
+        return false
+    end
+    return loadState(text)
+end
+-- Autosave on every checkpoint reached (the slot Continue prefers when newest).
+local function autosave()
+    if saveBusy or won then return end
+    forge.game.write_save("auto", saveState())
+end
+
 VAULT = {
     state = state, plates = plates2, bells = bells2, sockets = sockets2, crates = roomCrates,
     glasses = glasses2, doors = doors2, noFly = noFly, transparents = transparents, fSnaps = fSnaps,
@@ -1932,6 +2041,7 @@ VAULT = {
             furthest = curCp
             forge.game.save_checkpoint(furthest)
         end
+        autosave()
     end,
     mood = function(m, t) droneMood, droneMoodT = m, t end,
     -- doors2 entries are normalised at load; a module's door goes through here
@@ -2033,6 +2143,7 @@ end
 local function updateRespawn(p)
     -- Advance the checkpoint as the player crosses each room's near wall.
     -- (facility only: the Surface, far east at x ~ 400, sets its own)
+    local cpBefore = curCp
     while curCp < #checkpoints and p.x < 200 and p.z <= checkpoints[curCp + 1].z do
         curCp = curCp + 1
         forge.audio.play("assets/sounds/chime.wav", 0.6) -- week 9: reward tone
@@ -2042,6 +2153,7 @@ local function updateRespawn(p)
             forge.game.save_checkpoint(furthest)
         end
     end
+    if curCp ~= cpBefore then autosave() end -- ADR-035: once per crossing
     -- Player fell into a void: respawn the player only.
     if p.y < voidY then
         respawnPlayer()

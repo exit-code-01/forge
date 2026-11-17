@@ -30,14 +30,17 @@
 #include <glm/vec3.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -343,7 +346,8 @@ struct GameSettings {
     float mouseSensitivity = 0.14f;
     bool invertY = false;
     float masterVolume = 1.0f;
-    int savedCheckpoint = 1; // 1 == the start; >1 offers Continue on the title
+    bool fullscreen = true;  // ADR-035: a normal launch starts fullscreen
+    int savedCheckpoint = 1; // legacy Continue (pre save slots): >1 and no save file
     // Script-owned numbers (best time, data cores...) via forge.game.save.
     std::map<std::string, double> values;
 };
@@ -368,6 +372,8 @@ GameSettings loadSettings(const char* path) {
                 s.invertY = value == "1";
             } else if (key == "volume") {
                 s.masterVolume = std::clamp(std::stof(value), 0.0f, 1.0f);
+            } else if (key == "fullscreen") {
+                s.fullscreen = value == "1";
             } else if (key == "checkpoint") {
                 s.savedCheckpoint = std::max(1, std::stoi(value));
             } else if (!key.empty()) {
@@ -385,11 +391,114 @@ void saveSettings(const char* path, const GameSettings& s) {
     out << "sensitivity=" << s.mouseSensitivity << "\n"
         << "invert_y=" << (s.invertY ? 1 : 0) << "\n"
         << "volume=" << s.masterVolume << "\n"
+        << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
         << "checkpoint=" << s.savedCheckpoint << "\n";
     for (const auto& [key, value] : s.values) {
         out << key << "=" << value << "\n";
     }
 }
+
+// ---- Save slots (ADR-035). The SCRIPT owns what a save holds (saveState /
+// loadState in scene.lua: checkpoint, cores, run clock, missions as
+// key=value lines); the host owns the files, the date stamp and the menu,
+// and reads a few keys back to label the slot list. One file per slot:
+// saves/<slot>.sav (build/_saves under FORGE_DEV, so automated runs never
+// touch the player's saves).
+struct SaveInfo {
+    bool exists = false;
+    bool valid = false; // has a checkpoint: loadable
+    std::string where;
+    int cores = 0;
+    int coresTotal = 0;
+    double seconds = 0.0;
+    std::string stamp;      // local "YYYY-MM-DD HH:MM"
+    long long unixTime = 0; // newest wins Continue
+};
+
+bool validSlotName(const std::string& slot) {
+    return !slot.empty() && slot.size() <= 16 &&
+           std::all_of(slot.begin(), slot.end(), [](char c) {
+               return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+           });
+}
+
+std::string localStamp(std::time_t t) {
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm);
+    return buf;
+}
+
+std::string formatPlayTime(double seconds) {
+    const auto s = static_cast<long long>(std::max(seconds, 0.0));
+    char buf[32];
+    if (s >= 3600) {
+        std::snprintf(buf, sizeof(buf), "%lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%lld:%02lld", s / 60, s % 60);
+    }
+    return buf;
+}
+
+SaveInfo readSaveInfo(const std::filesystem::path& path) {
+    SaveInfo info;
+    std::ifstream in(path);
+    if (!in) {
+        return info;
+    }
+    info.exists = true;
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+        const std::string key = line.substr(0, eq);
+        std::string value = line.substr(eq + 1);
+        if (!value.empty() && value.back() == '\r') {
+            value.pop_back();
+        }
+        try {
+            if (key == "checkpoint") {
+                info.valid = std::stoi(value) >= 1;
+            } else if (key == "where") {
+                info.where = value;
+            } else if (key == "cores_n") {
+                info.cores = std::stoi(value);
+            } else if (key == "cores_total") {
+                info.coresTotal = std::stoi(value);
+            } else if (key == "time") {
+                info.seconds = std::stod(value);
+            } else if (key == "saved") {
+                info.stamp = value;
+            } else if (key == "saved_unix") {
+                info.unixTime = std::stoll(value);
+            }
+        } catch (const std::exception&) {
+            // A damaged line: keep the default. Saves must never crash the menu.
+        }
+    }
+    return info;
+}
+
+// Menu rows (ADR-035): every row is clickable AND keyboard-driven. A row
+// with `value` is a slider (Left/Right step it); the rest are buttons.
+struct MenuItem {
+    std::string label;
+    std::function<void()> activate;
+    bool enabled = true;
+    bool leftAlign = false; // slot rows: two lines of details
+    float* value = nullptr;
+    float minValue = 0.0f;
+    float maxValue = 1.0f;
+    float step = 0.05f;
+    std::function<void(int dir)> adjust; // toggles: Left/Right flip them too
+};
 
 // Hot reload (P5.3): poll a file's mtime; on change, run the reload action.
 // Polling beats OS file-watch APIs here: 3 platforms, ~zero code, and a
@@ -521,15 +630,26 @@ int main() {
     }
 
     try {
-        // FORGE_TITLE lets two instances coexist under the GUI-drive helper
-        // scripts (they find the window by title).
-        forge::Window window(
-            {.title = envOr("FORGE_TITLE", "Forge Sandbox"), .width = 1280, .height = 720});
         // Dev switches (never set for players): FORGE_DEV polls build/_cmd.lua
         // as a file-drop console and leaves the cursor free; FORGE_AUTOPLAY
-        // skips the title so scripted checks can run unattended.
+        // skips the title so scripted checks can run unattended. TAB (the
+        // editor) exists only under FORGE_DEV or FORGE_EDITOR=1: in a normal
+        // game it freed the cursor mid-play and turned Esc into quit.
         const bool devMode = envOr("FORGE_DEV", "")[0] != '\0';
         const bool autoPlay = envOr("FORGE_AUTOPLAY", "")[0] != '\0';
+        const bool editorAllowed = devMode || std::string(envOr("FORGE_EDITOR", "")) == "1";
+
+        // Week 10 (ship): user settings + run progress survive restarts.
+        GameSettings settings = loadSettings(kSettingsPath);
+
+        // FORGE_TITLE lets two instances coexist under the GUI-drive helper
+        // scripts (they find the window by title). Fullscreen per settings
+        // (ADR-035), but dev/autoplay runs are ALWAYS windowed 1280x720: the
+        // screenshot + test harness depends on it.
+        forge::Window window({.title = envOr("FORGE_TITLE", "Forge Sandbox"),
+                              .width = 1280,
+                              .height = 720,
+                              .fullscreen = settings.fullscreen && !devMode && !autoPlay});
 
         // Declaration order == destruction order: renderer dies before the
         // context, context before the window. Do not reorder.
@@ -889,13 +1009,46 @@ int main() {
         float fadeAlpha = 0.0f;
         float viewDistance = 100.0f;
 
-        // Week 10 (ship): user settings + run progress survive restarts.
-        GameSettings settings = loadSettings(kSettingsPath);
         audio.setMasterVolume(settings.masterVolume);
+        // Captured only while actually playing, focused, outside the editor
+        // and outside dev mode. Re-asserted every frame (cheap, idempotent),
+        // so no focus round trip or overlay can leave the cursor loose.
         const auto cursorForState = [&]() {
-            window.setCursorCaptured(!devMode && playMode && gameState == GameState::Playing);
+            window.setCursorCaptured(!devMode && playMode && gameState == GameState::Playing &&
+                                     window.isFocused());
         };
         cursorForState(); // start on the title screen: cursor free
+
+        // ---- Menus + save slots (ADR-035).
+        enum class MenuScreen { Main, Save, Load, Options };
+        MenuScreen menuScreen = MenuScreen::Main;
+        int menuSel = 0;
+        int confirmSlot = -1;      // Save screen: slot awaiting the overwrite yes/no
+        std::string menuToast;     // "Game saved", shown over the menu
+        float menuToastLeft = 0.0f;
+        float clickGuard = 0.0f;   // after refocus: the activating click is not a menu click
+        bool wasFocused = window.isFocused();
+        const std::filesystem::path saveDir = devMode ? "build/_saves" : "saves";
+        const std::array<std::string, 4> slotNames{"auto", "slot1", "slot2", "slot3"};
+        std::array<SaveInfo, 4> slotInfo{};
+        bool slotsDirty = true;
+        bool lastWriteOk = false;
+        const auto refreshSlots = [&]() {
+            for (size_t i = 0; i < slotNames.size(); ++i) {
+                slotInfo[i] = readSaveInfo(saveDir / (slotNames[i] + ".sav"));
+            }
+            slotsDirty = false;
+        };
+        const auto openMenu = [&](MenuScreen screen) {
+            menuScreen = screen;
+            menuSel = 0;
+            confirmSlot = -1;
+        };
+        const auto setFullscreen = [&](bool on) {
+            window.setFullscreen(on);
+            settings.fullscreen = window.isFullscreen();
+            saveSettings(kSettingsPath, settings);
+        };
 
         // Scripting: gameplay decisions move to Lua (ADR-018). Script-spawned
         // bodies become full scene entities — they show up in the hierarchy.
@@ -1202,7 +1355,8 @@ int main() {
         script.onSaveValue = [&](const std::string& key, double value) {
             // Reserved keys belong to the host's own settings.
             if (key == "sensitivity" || key == "invert_y" || key == "volume" ||
-                key == "checkpoint" || key.find('=') != std::string::npos) {
+                key == "fullscreen" || key == "checkpoint" ||
+                key.find('=') != std::string::npos) {
                 return;
             }
             const auto it = settings.values.find(key);
@@ -1260,6 +1414,7 @@ int main() {
         // The host raises the win screen and frees the cursor for the menu.
         script.onWin = [&]() {
             gameState = GameState::Won;
+            openMenu(MenuScreen::Main);
             cursorForState();
         };
         // Objective hint (week 7): the script owns the words, we own the pixels.
@@ -1271,6 +1426,60 @@ int main() {
                 settings.savedCheckpoint = checkpoint;
                 saveSettings(kSettingsPath, settings);
             }
+        };
+        // Save slots (ADR-035): the script hands over the text, we stamp it
+        // and write it whole (temp file + rename: a crash mid-write never
+        // leaves a half save behind).
+        script.onWriteSave = [&](const std::string& slot, const std::string& text) {
+            lastWriteOk = false;
+            if (!validSlotName(slot)) {
+                FORGE_WARN("save: bad slot name '{}'", slot);
+                return false;
+            }
+            std::error_code ec;
+            std::filesystem::create_directories(saveDir, ec);
+            const auto path = saveDir / (slot + ".sav");
+            auto tmp = path;
+            tmp += ".tmp";
+            {
+                std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
+                const std::time_t nowT = std::time(nullptr);
+                out << "saved=" << localStamp(nowT) << "\n"
+                    << "saved_unix=" << static_cast<long long>(nowT) << "\n"
+                    << text;
+                if (!out) {
+                    FORGE_WARN("save: could not write {}", tmp.string());
+                    return false;
+                }
+            }
+            std::filesystem::rename(tmp, path, ec);
+            if (ec) {
+                FORGE_WARN("save: could not replace {}: {}", path.string(), ec.message());
+                return false;
+            }
+            slotsDirty = true;
+            lastWriteOk = true;
+            FORGE_INFO("game saved: {}", path.string());
+            return true;
+        };
+        script.onReadSave = [&](const std::string& slot) -> std::optional<std::string> {
+            if (!validSlotName(slot)) {
+                return std::nullopt;
+            }
+            std::ifstream in(saveDir / (slot + ".sav"), std::ios::binary);
+            if (!in) {
+                return std::nullopt;
+            }
+            std::stringstream text;
+            text << in.rdbuf();
+            return text.str();
+        };
+        script.onDeleteSave = [&](const std::string& slot) {
+            std::error_code ec;
+            const bool removed =
+                validSlotName(slot) && std::filesystem::remove(saveDir / (slot + ".sav"), ec);
+            slotsDirty = true;
+            return removed;
         };
         // Location/mission pass (ADR-031).
         script.onSetPrompt = [&](const std::string& text) { hudPrompt = text; };
@@ -1328,38 +1537,67 @@ int main() {
         auto& input = window.input();
         while (!window.shouldClose()) {
             window.pollEvents();
-            // ---- Menu FSM input. In the editor (TAB), Esc keeps its old
-            // meaning: quit. In play mode, Esc drives the menu: Title/Won ->
-            // quit, Playing <-> Paused. Enter starts a run from Title/Won.
+            // ---- Focus (ADR-035). Losing focus mid-play (alt-tab, the Win
+            // key, a click on another monitor) pauses: the cursor is free
+            // only with the pause menu up. Regaining focus never resumes by
+            // itself, and the click that brought the window back is not a
+            // menu click. Dev runs keep simulating unfocused (the harness).
+            const bool focused = window.isFocused();
+            if (focused && !wasFocused) {
+                clickGuard = 0.3f;
+            }
+            wasFocused = focused;
+            // (Minimised counts as unfocused: Windows does not always send the
+            // focus loss, e.g. a window that never became the foreground one.)
+            const bool minimized = window.isMinimized();
+            if (!devMode && playMode && gameState == GameState::Playing &&
+                (!focused || minimized)) {
+                gameState = GameState::Paused;
+                openMenu(MenuScreen::Main);
+                FORGE_INFO("{}: paused", minimized ? "minimised" : "focus lost");
+            }
+            cursorForState();
+            // Minimised (fullscreen alt-tab iconifies): 0x0 framebuffer, so
+            // sleep on the event queue instead of spinning empty frames.
+            // (Dev runs keep ticking, throttled to ~60 Hz, so a test survives it.)
+            if (minimized) {
+                if (!devMode) {
+                    window.waitEvents(0.1);
+                    lastTime = std::chrono::steady_clock::now();
+                    continue;
+                }
+                window.waitEvents(1.0 / 60.0);
+            }
+
+            // F11 / Alt+Enter: fullscreen toggle, in every state.
+            const bool altDown =
+                input.isKeyDown(forge::Key::LeftAlt) || input.isKeyDown(forge::Key::RightAlt);
+            if (input.wasKeyPressed(forge::Key::F11) ||
+                (altDown && input.wasKeyPressed(forge::Key::Enter))) {
+                setFullscreen(!window.isFullscreen());
+            }
+            // ---- Menu FSM input. In the editor (TAB, dev only), Esc keeps
+            // its old meaning: quit. In play: Playing -> Paused; in a menu,
+            // Esc backs out (confirm -> screen -> main); on the pause main
+            // menu it resumes. Title/Won main: Esc only selects Quit.
             if (input.wasKeyPressed(forge::Key::Escape)) {
                 if (!playMode) {
                     window.requestClose();
                 } else if (gameState == GameState::Playing) {
                     gameState = GameState::Paused;
-                    cursorForState();
+                    openMenu(MenuScreen::Main);
+                } else if (confirmSlot >= 0) {
+                    confirmSlot = -1;
+                } else if (menuScreen != MenuScreen::Main) {
+                    openMenu(MenuScreen::Main);
                 } else if (gameState == GameState::Paused) {
                     gameState = GameState::Playing;
-                    cursorForState();
-                } else { // Title or Won
-                    window.requestClose();
+                } else {
+                    menuSel = 1 << 20; // clamped to the last row (Quit) below
                 }
-            }
-            if (playMode && input.wasKeyPressed(forge::Key::Enter) &&
-                (gameState == GameState::Title || gameState == GameState::Won)) {
-                if (gameState == GameState::Won) {
-                    script.runString("resetGame()"); // soft restart the run
-                }
-                gameState = GameState::Playing;
                 cursorForState();
             }
-            // C on the title: continue from the saved checkpoint (week 10).
-            if (playMode && gameState == GameState::Title && settings.savedCheckpoint > 1 &&
-                input.wasKeyPressed(forge::Key::C)) {
-                gameState = GameState::Playing;
-                cursorForState();
-                script.runString("resumeAt(" + std::to_string(settings.savedCheckpoint) + ")");
-            }
-            if (input.wasKeyPressed(forge::Key::Tab)) {
+            if (editorAllowed && input.wasKeyPressed(forge::Key::Tab)) {
                 playMode = !playMode;
                 player.holding = false; // no stale grabs across mode switches
                 player.chargePress = false;
@@ -1685,6 +1923,18 @@ int main() {
             }
 
             if (ui) {
+                // ImGui keeps its hands off a captured cursor (no hover, no
+                // cursor-shape changes), and ignores the click that refocused
+                // the window; menus get the mouse back.
+                clickGuard = std::max(clickGuard - dt, 0.0f);
+                ImGuiIO& uiIo = ImGui::GetIO();
+                constexpr ImGuiConfigFlags kNoMouse =
+                    ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
+                if (window.isCursorCaptured() || clickGuard > 0.0f) {
+                    uiIo.ConfigFlags |= kNoMouse;
+                } else {
+                    uiIo.ConfigFlags &= ~kNoMouse;
+                }
                 ui->beginFrame();
                 ImGuizmo::BeginFrame();
 
@@ -1774,25 +2024,227 @@ int main() {
                     std::erase_if(toasts, [](const Toast& t) { return t.left <= 0.0f; });
                 }
 
-                // ---- Menu overlays (week 6). A centred window per non-playing
-                // state. Buttons mirror the keyboard shortcuts so mouse works
-                // too. Restart soft-resets the run via the Lua resetGame().
+                // ---- Menu overlays (week 6; save/load + options, ADR-035).
+                // A centred window per state/screen, same ImGui look as ever.
+                // Every row is clickable AND keyboard driven: Up/Down (W/S)
+                // select, Enter activates, Left/Right (A/D) adjust sliders and
+                // toggles, Esc backs out (handled at the top of the frame).
+                menuToastLeft = std::max(menuToastLeft - dt, 0.0f);
                 if (playMode && gameState != GameState::Playing) {
+                    if (slotsDirty) {
+                        refreshSlots();
+                    }
                     const ImGuiIO& io = ImGui::GetIO();
+                    const auto startPlaying = [&]() {
+                        gameState = GameState::Playing;
+                        openMenu(MenuScreen::Main);
+                        toasts.clear();
+                        sayLine.left = 0.0f;
+                        cursorForState();
+                    };
+                    const auto newGame = [&]() {
+                        script.runString("resetGame()"); // soft restart the run
+                        startPlaying();
+                    };
+                    const auto loadSlot = [&](size_t i) {
+                        script.runString("loadGame('" + slotNames[i] + "')");
+                        startPlaying();
+                    };
+                    const auto saveTo = [&](size_t i) {
+                        lastWriteOk = false;
+                        script.runString("saveGame('" + slotNames[i] + "')");
+                        menuToast = lastWriteOk ? "Game saved" : "Save failed";
+                        menuToastLeft = 2.0f;
+                        confirmSlot = -1;
+                    };
+                    const auto quitToTitle = [&]() {
+                        gameState = GameState::Title;
+                        openMenu(MenuScreen::Main);
+                        cursorForState();
+                    };
+                    // Continue = the newest loadable save (auto or a slot);
+                    // with none, the pre-slot settings.ini checkpoint once.
+                    int newest = -1;
+                    for (size_t i = 0; i < slotInfo.size(); ++i) {
+                        if (slotInfo[i].valid &&
+                            (newest < 0 ||
+                             slotInfo[i].unixTime > slotInfo[static_cast<size_t>(newest)].unixTime)) {
+                            newest = static_cast<int>(i);
+                        }
+                    }
+                    const bool legacyContinue = newest < 0 && settings.savedCheckpoint > 1;
+                    const auto slotLabel = [&](size_t i) {
+                        const std::string name = i == 0 ? "Autosave" : "Slot " + std::to_string(i);
+                        const SaveInfo& s = slotInfo[i];
+                        if (!s.exists) {
+                            return name + "    Empty";
+                        }
+                        if (!s.valid) {
+                            return name + "    (unreadable)";
+                        }
+                        return name + "    " + s.where + "\nCores " + std::to_string(s.cores) + "/" +
+                               std::to_string(s.coresTotal) + "    Time " +
+                               formatPlayTime(s.seconds) + "    " + s.stamp;
+                    };
+
+                    // ---- Rows for this state/screen.
+                    std::vector<MenuItem> items;
+                    const auto row = [&](std::string label, std::function<void()> fn,
+                                         bool enabled = true) -> MenuItem& {
+                        MenuItem& it = items.emplace_back();
+                        it.label = std::move(label);
+                        it.activate = std::move(fn);
+                        it.enabled = enabled;
+                        return it;
+                    };
+                    const auto back = [&]() { openMenu(MenuScreen::Main); };
+                    float width = 320.0f;
+                    if (menuScreen == MenuScreen::Save && gameState == GameState::Paused) {
+                        width = 460.0f;
+                        if (confirmSlot >= 0) {
+                            const auto slot = static_cast<size_t>(confirmSlot);
+                            row("Yes, overwrite", [&, slot]() { saveTo(slot); });
+                            row("Cancel", [&]() { confirmSlot = -1; });
+                        } else {
+                            for (size_t i = 1; i < slotNames.size(); ++i) {
+                                row(slotLabel(i), [&, i]() {
+                                    if (slotInfo[i].exists) {
+                                        confirmSlot = static_cast<int>(i);
+                                        menuSel = 1; // the safe answer first
+                                    } else {
+                                        saveTo(i);
+                                    }
+                                }).leftAlign = true;
+                            }
+                            row("Back", back);
+                        }
+                    } else if (menuScreen == MenuScreen::Load) {
+                        width = 460.0f;
+                        for (size_t i = 0; i < slotNames.size(); ++i) {
+                            row(slotLabel(i), [&, i]() { loadSlot(i); }, slotInfo[i].valid)
+                                .leftAlign = true;
+                        }
+                        row("Back", back);
+                    } else if (menuScreen == MenuScreen::Options) {
+                        const auto toggleFs = [&]() { setFullscreen(!window.isFullscreen()); };
+                        row(std::string("Fullscreen    ") + (window.isFullscreen() ? "On" : "Off"),
+                            toggleFs)
+                            .adjust = [toggleFs](int) { toggleFs(); };
+                        MenuItem& sens = row("Mouse sensitivity", nullptr);
+                        sens.value = &settings.mouseSensitivity;
+                        sens.minValue = 0.05f;
+                        sens.maxValue = 0.35f;
+                        sens.step = 0.01f;
+                        const auto toggleInvert = [&]() {
+                            settings.invertY = !settings.invertY;
+                            saveSettings(kSettingsPath, settings);
+                        };
+                        row(std::string("Invert Y    ") + (settings.invertY ? "On" : "Off"),
+                            toggleInvert)
+                            .adjust = [toggleInvert](int) { toggleInvert(); };
+                        MenuItem& vol = row("Volume", nullptr);
+                        vol.value = &settings.masterVolume;
+                        row("Back", back);
+                    } else if (gameState == GameState::Title) {
+                        if (newest >= 0) {
+                            row("Continue", [&, newest]() { loadSlot(static_cast<size_t>(newest)); });
+                        } else if (legacyContinue) {
+                            row("Continue", [&]() {
+                                startPlaying(); // the pre-slot path, as before
+                                script.runString("resumeAt(" +
+                                                 std::to_string(settings.savedCheckpoint) + ")");
+                            });
+                        }
+                        row("New Game", newGame);
+                        row("Load Game", [&]() { openMenu(MenuScreen::Load); });
+                        row("Options", [&]() { openMenu(MenuScreen::Options); });
+                        row("Quit", [&]() { window.requestClose(); });
+                    } else if (gameState == GameState::Paused) {
+                        row("Resume", [&]() {
+                            gameState = GameState::Playing;
+                            cursorForState();
+                        });
+                        row("Save Game", [&]() { openMenu(MenuScreen::Save); });
+                        row("Load Game", [&]() { openMenu(MenuScreen::Load); });
+                        row("Options", [&]() { openMenu(MenuScreen::Options); });
+                        row("Quit to Title", quitToTitle);
+                        row("Quit to Desktop", [&]() { window.requestClose(); });
+                    } else { // Won
+                        row("New Game", newGame);
+                        row("Quit to Title", quitToTitle);
+                    }
+
+                    // ---- Keyboard: select / adjust / activate.
+                    const int count = static_cast<int>(items.size());
+                    const auto step = [&](int dir) {
+                        for (int k = 1; k <= count; ++k) {
+                            const int j = ((menuSel + dir * k) % count + count) % count;
+                            if (items[static_cast<size_t>(j)].enabled) {
+                                menuSel = j;
+                                return;
+                            }
+                        }
+                    };
+                    menuSel = std::clamp(menuSel, 0, count - 1);
+                    if (!items[static_cast<size_t>(menuSel)].enabled) {
+                        step(1);
+                    }
+                    int activateRow = -1;
+                    bool settingsChanged = false;
+                    const auto adjustRow = [&](MenuItem& it, int dir) {
+                        if (it.value != nullptr) {
+                            *it.value = std::clamp(*it.value + it.step * static_cast<float>(dir),
+                                                   it.minValue, it.maxValue);
+                            settingsChanged = true;
+                        } else if (it.adjust) {
+                            it.adjust(dir);
+                        }
+                    };
+                    if (!io.WantTextInput) {
+                        const auto pressed = [&](forge::Key k) { return input.wasKeyPressed(k); };
+                        if (pressed(forge::Key::Up) || pressed(forge::Key::W)) {
+                            step(-1);
+                        }
+                        if (pressed(forge::Key::Down) || pressed(forge::Key::S)) {
+                            step(1);
+                        }
+                        const int dir = (pressed(forge::Key::Right) || pressed(forge::Key::D) ? 1 : 0) -
+                                        (pressed(forge::Key::Left) || pressed(forge::Key::A) ? 1 : 0);
+                        if (dir != 0) {
+                            adjustRow(items[static_cast<size_t>(menuSel)], dir);
+                        }
+                        if (pressed(forge::Key::Enter) && !altDown) {
+                            activateRow = menuSel;
+                        }
+                    }
+
                     ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f},
                                             ImGuiCond_Always, {0.5f, 0.5f});
-                    ImGui::SetNextWindowSize({320.0f, 0.0f}, ImGuiCond_Always);
+                    ImGui::SetNextWindowSize({width, 0.0f}, ImGuiCond_Always);
                     ImGui::Begin("##menu", nullptr,
                                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
-                    const auto startRun = [&](bool reset) {
-                        if (reset) {
-                            script.runString("resetGame()");
+                    // Header.
+                    if (menuScreen == MenuScreen::Save && gameState == GameState::Paused) {
+                        ImGui::TextUnformatted("Save Game");
+                        ImGui::Separator();
+                        ImGui::TextWrapped("A save keeps your data cores, run time and mission "
+                                           "progress. Loading resumes at the last checkpoint "
+                                           "reached (the start of the room or area you were in).");
+                        ImGui::Spacing();
+                        if (confirmSlot >= 0) {
+                            ImGui::Text("Overwrite Slot %d?", confirmSlot);
                         }
-                        gameState = GameState::Playing;
-                        cursorForState();
-                    };
-                    if (gameState == GameState::Title) {
+                    } else if (menuScreen == MenuScreen::Load) {
+                        ImGui::TextUnformatted("Load Game");
+                        ImGui::Separator();
+                        ImGui::TextWrapped("Loading resumes at the last checkpoint reached in that "
+                                           "save. Progress since your last save is lost.");
+                        ImGui::Spacing();
+                    } else if (menuScreen == MenuScreen::Options) {
+                        ImGui::TextUnformatted("Options");
+                        ImGui::Separator();
+                    } else if (gameState == GameState::Title) {
                         ImGui::TextUnformatted("VAULT");
                         ImGui::Separator();
                         ImGui::TextWrapped("A physics puzzle in seventeen rooms and the valley "
@@ -1800,56 +2252,76 @@ int main() {
                                            "the bells, ride the belts, bend the light - and "
                                            "trust your drone to catch what you throw.");
                         ImGui::Spacing();
-                        if (ImGui::Button("Play", {-1.0f, 0.0f})) {
-                            startRun(false);
-                        }
-                        // Saved progress (week 10): resume the run where the
-                        // last session's furthest checkpoint left off.
-                        if (settings.savedCheckpoint > 1 &&
-                            ImGui::Button("Continue", {-1.0f, 0.0f})) {
-                            startRun(false);
-                            script.runString("resumeAt(" +
-                                             std::to_string(settings.savedCheckpoint) + ")");
-                        }
-                        if (ImGui::Button("Quit", {-1.0f, 0.0f})) {
-                            window.requestClose();
-                        }
-                        ImGui::Spacing();
-                        ImGui::TextDisabled(settings.savedCheckpoint > 1
-                                                ? "ENTER play   C continue   ESC quit"
-                                                : "ENTER play   ESC quit");
                     } else if (gameState == GameState::Paused) {
                         ImGui::TextUnformatted("Paused");
                         ImGui::Separator();
-                        if (ImGui::Button("Resume", {-1.0f, 0.0f})) {
-                            gameState = GameState::Playing;
-                            cursorForState();
-                        }
-                        if (ImGui::Button("Restart", {-1.0f, 0.0f})) {
-                            startRun(true);
-                        }
-                        if (ImGui::Button("Quit", {-1.0f, 0.0f})) {
-                            window.requestClose();
-                        }
-                        // Settings (week 10): the shippable three. Resolution/
-                        // quality/rebinding are scope-cut with reasons (ADR-026).
-                        ImGui::Spacing();
-                        ImGui::TextDisabled("Settings");
+                    } else { // Won
+                        ImGui::TextUnformatted("SIGNAL SENT");
                         ImGui::Separator();
-                        bool changed = false;
-                        changed |= ImGui::SliderFloat("sensitivity", &settings.mouseSensitivity,
-                                                      0.05f, 0.35f, "%.2f");
-                        changed |= ImGui::Checkbox("invert Y", &settings.invertY);
-                        if (ImGui::SliderFloat("volume", &settings.masterVolume, 0.0f, 1.0f,
-                                               "%.2f")) {
-                            audio.setMasterVolume(settings.masterVolume);
-                            changed = true;
+                        ImGui::TextWrapped("UNIT-7 climbed out of the vault and woke the "
+                                           "relay. Thanks for playing.");
+                        ImGui::Spacing();
+                        for (const auto& [key, value] : stats) {
+                            ImGui::Text("%s  %s", key.c_str(), value.c_str());
                         }
-                        if (changed) {
-                            saveSettings(kSettingsPath, settings);
+                        ImGui::Spacing();
+                    }
+                    // Rows: the selected one gets the hover colour and an
+                    // amber bar (the HUD's prompt colour) on its left.
+                    const bool mouseMoved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
+                    for (int i = 0; i < count; ++i) {
+                        MenuItem& it = items[static_cast<size_t>(i)];
+                        const bool isSel = i == menuSel;
+                        ImGui::PushID(i);
+                        // Only the selected row lights up (hover alone does not:
+                        // moving the mouse onto a row selects it).
+                        if (isSel) {
+                            ImGui::PushStyleColor(ImGuiCol_Button,
+                                                  ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+                            ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                                                  ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered));
+                        } else {
+                            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                                  ImGui::GetStyleColorVec4(ImGuiCol_Button));
+                            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,
+                                                  ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
                         }
+                        ImGui::BeginDisabled(!it.enabled);
+                        if (it.value != nullptr) {
+                            ImGui::SetNextItemWidth(-140.0f);
+                            if (ImGui::SliderFloat(it.label.c_str(), it.value, it.minValue,
+                                                   it.maxValue, "%.2f")) {
+                                settingsChanged = true;
+                            }
+                        } else {
+                            if (it.leftAlign) {
+                                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, {0.0f, 0.5f});
+                            }
+                            if (ImGui::Button(it.label.c_str(), {-1.0f, 0.0f})) {
+                                activateRow = i;
+                            }
+                            if (it.leftAlign) {
+                                ImGui::PopStyleVar();
+                            }
+                        }
+                        ImGui::EndDisabled();
+                        if (it.enabled && mouseMoved && ImGui::IsItemHovered()) {
+                            menuSel = i;
+                        }
+                        ImGui::PopStyleColor(2);
+                        if (isSel) {
+                            const ImVec2 a = ImGui::GetItemRectMin();
+                            const ImVec2 b = ImGui::GetItemRectMax();
+                            ImGui::GetWindowDrawList()->AddRectFilled(
+                                {a.x - 6.0f, a.y + 2.0f}, {a.x - 3.0f, b.y - 2.0f},
+                                IM_COL32(255, 190, 90, 255));
+                        }
+                        ImGui::PopID();
+                    }
+                    // Footer.
+                    ImGui::Spacing();
+                    if (menuScreen == MenuScreen::Main && gameState == GameState::Paused) {
                         if (!missionTitle.empty()) { // ADR-031: the tracked mission
-                            ImGui::Spacing();
                             ImGui::TextDisabled("Mission");
                             ImGui::Separator();
                             ImGui::TextUnformatted(missionTitle.c_str());
@@ -1862,37 +2334,59 @@ int main() {
                                     ImGui::TextUnformatted(line.c_str());
                                 }
                             }
+                            ImGui::Spacing();
                         }
                         if (!stats.empty()) {
-                            ImGui::Spacing();
                             ImGui::TextDisabled("This run");
                             ImGui::Separator();
                             for (const auto& [key, value] : stats) {
                                 ImGui::Text("%s  %s", key.c_str(), value.c_str());
                             }
+                            ImGui::Spacing();
                         }
-                        ImGui::Spacing();
-                        ImGui::TextDisabled("ESC resume");
-                    } else { // Won
-                        ImGui::TextUnformatted("SIGNAL SENT");
-                        ImGui::Separator();
-                        ImGui::TextWrapped("UNIT-7 climbed out of the vault and woke the "
-                                           "relay. Thanks for playing.");
-                        ImGui::Spacing();
-                        for (const auto& [key, value] : stats) {
-                            ImGui::Text("%s  %s", key.c_str(), value.c_str());
+                        ImGui::TextDisabled("ESC resume   F11 fullscreen");
+                    } else if (menuScreen == MenuScreen::Main && gameState == GameState::Title) {
+                        if (newest >= 0) {
+                            const SaveInfo& s = slotInfo[static_cast<size_t>(newest)];
+                            ImGui::TextDisabled("Continue: %s, %s", s.where.c_str(),
+                                                formatPlayTime(s.seconds).c_str());
                         }
-                        ImGui::Spacing();
-                        if (ImGui::Button("Play again", {-1.0f, 0.0f})) {
-                            startRun(true);
-                        }
-                        if (ImGui::Button("Quit", {-1.0f, 0.0f})) {
-                            window.requestClose();
-                        }
-                        ImGui::Spacing();
-                        ImGui::TextDisabled("ENTER play again   ESC quit");
+                        ImGui::TextDisabled("UP/DOWN select   ENTER confirm");
+                        ImGui::TextDisabled("F11 or ALT+ENTER  fullscreen");
+                    } else if (menuScreen == MenuScreen::Options) {
+                        ImGui::TextDisabled("LEFT/RIGHT adjust   ESC back");
+                    } else if (menuScreen != MenuScreen::Main) {
+                        ImGui::TextDisabled(confirmSlot >= 0 ? "ESC cancel" : "ESC back");
+                    } else {
+                        ImGui::TextDisabled("UP/DOWN select   ENTER confirm");
                     }
                     ImGui::End();
+
+                    if (settingsChanged) {
+                        audio.setMasterVolume(settings.masterVolume);
+                        saveSettings(kSettingsPath, settings);
+                    }
+                    if (activateRow >= 0 && activateRow < count) {
+                        const MenuItem& it = items[static_cast<size_t>(activateRow)];
+                        if (it.enabled && it.activate) {
+                            it.activate();
+                        } else if (it.enabled && it.value == nullptr && it.adjust) {
+                            it.adjust(1);
+                        }
+                    }
+                }
+                // "Game saved": the HUD toast look, over whichever screen is up.
+                if (menuToastLeft > 0.0f) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    const float alpha = std::clamp(menuToastLeft / 0.4f, 0.0f, 1.0f);
+                    const ImVec2 sz = ImGui::CalcTextSize(menuToast.c_str());
+                    const ImVec2 at{(io.DisplaySize.x - sz.x) * 0.5f, 66.0f};
+                    ImDrawList* draw = ImGui::GetForegroundDrawList();
+                    draw->AddRectFilled({at.x - 10.0f, at.y - 5.0f},
+                                        {at.x + sz.x + 10.0f, at.y + sz.y + 5.0f},
+                                        IM_COL32(10, 30, 50, static_cast<int>(150 * alpha)), 4.0f);
+                    draw->AddText(at, IM_COL32(150, 215, 255, static_cast<int>(240 * alpha)),
+                                  menuToast.c_str());
                 }
 
                 if (!playMode) {

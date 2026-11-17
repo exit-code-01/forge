@@ -33,24 +33,24 @@ Debug builds enable Vulkan validation automatically when the SDK is present.
 The README says `build/bin`; the presets actually output to `build\debug\bin`.
 
 **Dev harness** (`tools/dev/`, tracked copies of the owner's untracked `build/_*` scripts; use Git Bash for the .sh):
-- Env vars read by the exe: `FORGE_DEV=1` (polls `build/_cmd.lua` as a file-drop Lua console, cursor stays free), `FORGE_AUTOPLAY=1` (skips the menu), `FORGE_TITLE` (window title, to run two instances).
+- Env vars read by the exe: `FORGE_DEV=1` (polls `build/_cmd.lua` as a file-drop Lua console, cursor stays free, TAB editor, never auto-pauses, saves go to `build/_saves/`), `FORGE_AUTOPLAY=1` (skips the menu), `FORGE_EDITOR=1` (TAB editor without dev mode), `FORGE_TITLE` (window title, to run two instances). Dev/autoplay runs always start windowed 1280x720; a normal launch is fullscreen unless `fullscreen=0` in settings.ini (ADR-035).
 - `tools/dev/rundev.sh <seconds> [cap.png]` runs the exe in dev mode for N seconds, logs to `build/_dev.log`, optionally screenshots via `tools/dev/gui.py cap`, kills the exe, and prints error/warn/vuid lines. `FORGE_EXE` overrides the exe path.
 - Run the sequencers (`build/` must exist; it is gitignored):
   ```
-  cp tools/dev/test_all.lua build/_start.lua     && bash tools/dev/rundev.sh 200   # expect 51 PASS
+  cp tools/dev/test_all.lua build/_start.lua     && bash tools/dev/rundev.sh 200   # expect 61 PASS (ADR-035)
   cp tools/dev/test_surface.lua build/_start.lua && bash tools/dev/rundev.sh 400   # expect 126 PASS (slow machine: 400 s)
   cp tools/dev/test_spillway.lua build/_start.lua && bash tools/dev/rundev.sh 420   # expect 111 PASS (ADR-034)
   cp tools/dev/test_mesh.lua build/_start.lua    && bash tools/dev/rundev.sh 30    # expect 16 PASS (ADR-032)
   grep -c "T> PASS" build/_dev.log ; grep "T> FAIL" build/_dev.log
   ```
-  Lines look like `[lua] T> PASS p2 the run ends (win screen) [2.3s]`; a finished run ends with `T> DONE`. Need zero `T> FAIL` and PASS counts of 51 / 126 / 16 (test_all / test_surface / test_mesh). If DONE never appears, raise the seconds argument (slower GPU) and report it.
+  Lines look like `[lua] T> PASS p2 the run ends (win screen) [2.3s]`; a finished run ends with `T> DONE`. Need zero `T> FAIL` and PASS counts of 61 / 126 / 111 / 16 (test_all / test_surface / test_spillway / test_mesh). If DONE never appears, raise the seconds argument (slower GPU) and report it.
 - `tools/dev/gui.py` (Windows, ctypes): `cap <png>`, `key <name>`, `look dx dy`, `resize w h`, `rect`, for the window "Forge Sandbox".
 
 **Gotchas**
 - `cmake`/`ninja`/`cl` fail unless the MSVC environment (vcvars64) is loaded in that shell.
 - The `timeout` command does not kill the exe; use `taskkill //F //IM forge_sandbox.exe`.
 - A freshly built exe may be locked by antivirus for about 15 s; retry.
-- `settings.ini` in the repo root is a real save/settings file (gitignored): back it up before automated runs, restore after.
+- `settings.ini` in the repo root is a real save/settings file (gitignored): back it up before automated runs, restore after. `saves/` (save slots, ADR-035) is real player data too; dev runs write `build/_saves/` instead, but a run without `FORGE_DEV` uses `saves/`.
 - Autoplay tests teleport and run real puzzle logic; do not touch keyboard or mouse during them.
 - Not confirmed from the repo: minimum CMake version, GPU requirements beyond Vulkan 1.3, CI status. (Lane C0 fixes this section where wrong.)
 

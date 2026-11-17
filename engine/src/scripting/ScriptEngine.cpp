@@ -386,6 +386,21 @@ void ScriptEngine::bindScene() {
     });
     gameTable.set_function(
         "load", [this](const std::string& key) { return onLoadValue ? onLoadValue(key) : 0.0; });
+    // Save slots (ADR-035): text blobs by slot name; the host owns the files.
+    gameTable.set_function("write_save", [this](const std::string& slot, const std::string& text) {
+        return onWriteSave ? onWriteSave(slot, text) : false;
+    });
+    gameTable.set_function("read_save", [this](const std::string& slot) -> sol::optional<std::string> {
+        if (onReadSave) {
+            if (auto text = onReadSave(slot)) {
+                return std::move(*text);
+            }
+        }
+        return sol::nullopt;
+    });
+    gameTable.set_function("delete_save", [this](const std::string& slot) {
+        return onDeleteSave ? onDeleteSave(slot) : false;
+    });
     // forge.game.dev() -> bool: FORGE_DEV is set (dev-only verbs, ADR-031).
     gameTable.set_function("dev", [this]() { return onIsDev ? onIsDev() : false; });
 

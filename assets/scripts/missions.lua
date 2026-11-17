@@ -49,6 +49,12 @@ local function bits(def)
     return b
 end
 
+-- The objective bitmask the store keeps, for a save slot (ADR-035).
+function Missions.bits(id)
+    local def = Missions.byId[id]
+    return def and math.floor(bits(def)) or 0
+end
+
 function Missions.save()
     for _, def in ipairs(Missions.list) do
         forge.game.save("mis_" .. def.id .. "_st", mem(def.id).st)

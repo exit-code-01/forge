@@ -1130,3 +1130,72 @@ lights a rail cart in the relay yard. Winning the Spillway calls `VAULT.win`
 - **Faked / open** (docs/ENGINE_GAPS.md): water (no volume, transparency or
   buoyancy), lodged crates (teleported bodies), the beam rig (copied), light
   attachment, trigger volumes, culling.
+
+## ADR-035 — Save slots, a real pause/options menu, fullscreen, and a cursor that stays put
+
+The owner's playtest: "the mouse comes out during play", "fullscreen is not
+proper full screen", "no save mechanic in menu, no load mechanic". All three
+are shell problems, not game rules, so the split stays the usual one: the
+SCRIPT owns what a save means, the HOST owns files, windows and menus.
+
+- **Cursor.** Root causes found: TAB toggled the dev editor in a normal game
+  (cursor freed mid-play, and Esc in the editor quits), and nothing reacted to
+  losing focus (alt-tab/Win key: the run kept going with the cursor out, in a
+  window that never filled the screen). Now: TAB exists only under `FORGE_DEV`
+  or `FORGE_EDITOR=1`; losing focus OR being minimised while Playing pauses
+  (menu up, cursor free; minimised counts because Windows does not always
+  deliver the focus loss: in testing a minimised window stayed the foreground
+  window); the capture is re-asserted every frame from the state (Playing +
+  focused + not dev), so no focus round trip or overlay can leave it loose;
+  `Window::setCursorCaptured` is idempotent. ImGui gets
+  `NoMouse | NoMouseCursorChange` whenever the cursor is captured (its GLFW
+  backend already skips DISABLED, this makes it explicit) and for 0.3 s after
+  the window regains focus, so the click that brings the window back never
+  presses a menu button. Dev runs (`FORGE_DEV`) never auto-pause: the test
+  harness runs unfocused.
+- **Fullscreen.** `Window::setFullscreen/isFullscreen`: `glfwSetWindowMonitor`
+  on the monitor holding most of the window, at its native mode and refresh;
+  leaving restores the windowed rect. A launch in fullscreen creates the
+  window straight on the primary monitor (no windowed flash). F11 and
+  Alt+Enter toggle in every state; `fullscreen=1|0` lives in settings.ini,
+  default ON. `FORGE_DEV`/`FORGE_AUTOPLAY` always start windowed 1280x720 (the
+  screenshot/test harness depends on it). Minimised (GLFW iconifies a
+  fullscreen window on alt-tab) means a 0x0 framebuffer: the loop now sleeps
+  on `glfwWaitEventsTimeout` instead of spinning (dev runs keep ticking at
+  ~60 Hz). The renderer also rebuilds the swapchain whenever the framebuffer
+  size differs from the one it was built for, not only on OUT_OF_DATE.
+- **Saves are script text, host files.** `saveState()` / `loadState(text)` in
+  scene.lua (plus `saveGame(slot)` / `loadGame(slot)`): `key=value` lines with
+  the checkpoint, furthest, a place name, the run clock (and best-time
+  eligibility), the data cores by id, and every mission's status + objective
+  bits (`Missions.bits`). A load is `resetGame()` + the mission store + the
+  existing Continue path (`resumeAt`, which hands Surface/Spillway checkpoints
+  to their modules' `resume`), then cores and clock. So a load resumes at the
+  checkpoint (that room/area starts fresh) with the same cores, time and
+  missions; the menus say so. New `forge.game.write_save(slot, text)`,
+  `read_save(slot)`, `delete_save(slot)` (ScriptEngine hooks, rule 8): the
+  host validates the slot name (`[a-z0-9_]{1,16}`), stamps `saved=` /
+  `saved_unix=`, writes temp-then-rename. Files: `saves/auto.sav` and
+  `saves/slot1..3.sav` (gitignored); under `FORGE_DEV` they go to
+  `build/_saves/` so automated runs never touch the player's saves.
+- **Autosave** on every checkpoint change (facility ladder: once per crossing;
+  module areas: every `setCp`), never during a load or after the win. Continue
+  on the title loads the newest valid save (auto or slot). The pre-slot
+  `checkpoint=` key in settings.ini still drives Continue while no save file
+  exists, so earlier progress is not lost; it is still written.
+- **Menus.** Title: Continue (only with a save) / New Game / Load Game /
+  Options / Quit. Pause: Resume / Save Game / Load Game / Options / Quit to
+  Title / Quit to Desktop (the mission and run stats stay under it). Won: New
+  Game / Quit to Title. Save/Load list three slots (+ Autosave on Load) with
+  place, cores x/14, play time and date; empty slots say Empty; overwriting
+  asks a one-line yes/no (Cancel first); "Game saved" toast. Options:
+  fullscreen, sensitivity, invert Y, volume. Every row is clickable and
+  keyboard-driven (Up/Down or W/S, Enter, Left/Right or A/D for sliders and
+  toggles, Esc backs out; Esc on the title/won main menu only selects Quit).
+  Same ImGui window style as before plus an amber selection bar; only the
+  selected row lights up (moving the mouse onto a row selects it).
+- **Verification.** test_all gains 10 checks (autosave holds the latest
+  checkpoint; save to slot "test", reset, load: checkpoint, position, cores,
+  clock, missions restored; slot deleted). Screenshots of the menus and of
+  fullscreen were taken and looked at; see the COLLAB_LOG entry for what was
+  not verified with real hands.

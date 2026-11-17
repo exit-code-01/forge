@@ -1,7 +1,7 @@
 """GUI drive helper for the renderer work (window titled "Forge Sandbox").
 
   python gui.py cap <out.png>          screenshot of the client area
-  python gui.py key <name> [hold_ms]   single letter, or space/tab/enter/esc
+  python gui.py key <name> [hold_ms]   single letter, or space/tab/enter/esc/f11/up/down/left/right
   python gui.py look <dx> <dy>         relative mouse move
   python gui.py resize <w> <h>         resize the window (outer size)
   python gui.py minimize | restore
@@ -97,14 +97,17 @@ def main():
         # type into whatever application the user is working in.
         name = sys.argv[2].lower()
         hold = int(sys.argv[3]) if len(sys.argv) > 3 else 60
-        vk = {"space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B}.get(name)
+        vk = {"space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "f11": 0x7A,
+              "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}.get(name)
         if vk is None:
             vk = ord(name.upper())
         user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         scan = user32.MapVirtualKeyW(vk, 0)
-        user32.PostMessageW(hwnd, 0x0100, vk, 1 | (scan << 16))
+        # arrows are EXTENDED keys: without bit 24 GLFW reads them as the keypad
+        ext = (1 << 24) if name in ("left", "up", "right", "down") else 0
+        user32.PostMessageW(hwnd, 0x0100, vk, 1 | (scan << 16) | ext)
         time.sleep(hold / 1000.0)
-        user32.PostMessageW(hwnd, 0x0101, vk, 1 | (scan << 16) | (0xC0000000))
+        user32.PostMessageW(hwnd, 0x0101, vk, 1 | (scan << 16) | ext | (0xC0000000))
         print("sent", name, hold)
     elif cmd == "mouse":
         # mouse <l|r> [hold_ms]: a button posted to the window (no focus needed)

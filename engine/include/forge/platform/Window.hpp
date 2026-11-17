@@ -27,8 +27,9 @@ namespace forge {
 
 struct WindowDesc {
     std::string title = "Forge";
-    uint32_t width = 1280;
+    uint32_t width = 1280; // the WINDOWED size (also what leaving fullscreen restores)
     uint32_t height = 720;
+    bool fullscreen = false; // start fullscreen on the primary monitor (ADR-035)
 };
 
 class Window {
@@ -46,8 +47,23 @@ public:
     void requestClose();
 
     // First-person mode (VAULT): hide + lock the cursor so mouse deltas are
-    // unbounded look input. false restores the normal cursor.
+    // unbounded look input. false restores the normal cursor. Idempotent and
+    // cheap: safe to call every frame to re-assert the wanted mode.
     void setCursorCaptured(bool captured);
+    [[nodiscard]] bool isCursorCaptured() const;
+
+    // Fullscreen (ADR-035): on the monitor the window mostly covers, at that
+    // monitor's native mode (size + refresh). false restores the windowed
+    // position/size from before. The renderer follows the framebuffer size.
+    void setFullscreen(bool fullscreen);
+    [[nodiscard]] bool isFullscreen() const;
+
+    // Focus + minimise, tracked by GLFW callbacks (main thread). A minimised
+    // window has a 0x0 framebuffer: skip rendering and waitEvents() instead
+    // of spinning.
+    [[nodiscard]] bool isFocused() const { return m_focused; }
+    [[nodiscard]] bool isMinimized() const;
+    void waitEvents(double timeoutSeconds); // blocks until an event or the timeout
 
     // Input state for this window, valid between pollEvents() calls.
     [[nodiscard]] Input& input() { return m_input; }
@@ -70,6 +86,12 @@ private:
     Input m_input;
     uint32_t m_width = 0;
     uint32_t m_height = 0;
+    bool m_focused = true;
+    // Windowed rect to restore when leaving fullscreen.
+    int m_windowedX = 0;
+    int m_windowedY = 0;
+    int m_windowedW = 0;
+    int m_windowedH = 0;
 };
 
 } // namespace forge
