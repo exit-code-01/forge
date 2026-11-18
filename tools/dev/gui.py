@@ -97,7 +97,7 @@ def main():
         # type into whatever application the user is working in.
         name = sys.argv[2].lower()
         hold = int(sys.argv[3]) if len(sys.argv) > 3 else 60
-        vk = {"space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "f11": 0x7A,
+        vk = {"space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "f3": 0x72, "f11": 0x7A,
               "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}.get(name)
         if vk is None:
             vk = ord(name.upper())

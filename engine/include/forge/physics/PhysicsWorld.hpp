@@ -97,6 +97,13 @@ public:
     // Where the body ended up: rotation + translation, ready for drawFrame().
     // Scale is NOT included — physics bodies are rigid; scale your mesh.
     [[nodiscard]] glm::mat4 bodyTransform(BodyId id) const;
+    // The pose to DRAW (ADR-036): interpolated between the last two fixed
+    // ticks by the time left in the accumulator, so a frame rendered between
+    // ticks (anything above 60 fps) shows a moving body between them instead
+    // of stepping at 60 Hz. One tick behind the simulation: gameplay keeps
+    // reading bodyTransform. A body teleported since the last tick, or asleep
+    // through it, draws where it is.
+    [[nodiscard]] glm::mat4 renderTransform(BodyId id) const;
 
     // Instant velocity change, mass-independent (demo/gameplay kicks).
     // Wakes the body if it was sleeping.

@@ -106,6 +106,16 @@ struct PhysicsWorld::Impl {
 
     // Kinematic targets: consumed tick by tick inside update().
     std::unordered_map<uint32_t, glm::vec3> kinematicTargets;
+
+    // Render interpolation (ADR-036): every awake body's pose just before the
+    // latest tick, and how far the accumulator is into the next one (0..1).
+    struct Pose {
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+    };
+    std::unordered_map<uint32_t, Pose> previousPose;
+    JPH::BodyIDVector activeScratch;
+    float renderAlpha = 1.0f;
 };
 
 PhysicsWorld::PhysicsWorld() : m_impl(std::make_unique<Impl>()) {
@@ -298,12 +308,42 @@ void PhysicsWorld::update(float dtSeconds) {
                                  bodies.GetRotation(body),
                                  kFixedStep * static_cast<float>(std::max(stepsLeft, 1)));
         }
+        // Where every awake body stands before this tick: after the last tick
+        // of the frame, the start of the interpolation span.
+        m_impl->previousPose.clear();
+        m_impl->system->GetActiveBodies(JPH::EBodyType::RigidBody, m_impl->activeScratch);
+        for (const JPH::BodyID body : m_impl->activeScratch) {
+            Impl::Pose& pose = m_impl->previousPose[body.GetIndexAndSequenceNumber()];
+            bodies.GetPositionAndRotation(body, pose.position, pose.rotation);
+        }
         m_impl->system->Update(kFixedStep, 1, m_impl->tempAllocator.get(), m_impl->jobSystem.get());
         m_impl->accumulator -= kFixedStep;
         --stepsLeft;
     }
-    // Render sees the last completed tick; interpolation between ticks is
-    // P8 polish, invisible at 60 Hz render / 60 Hz sim.
+    // Render poses sit this far between the previous tick and the latest
+    // (renderTransform): above 60 fps a frame lands between ticks (ADR-036).
+    m_impl->renderAlpha = std::clamp(m_impl->accumulator / kFixedStep, 0.0f, 1.0f);
+}
+
+glm::mat4 PhysicsWorld::renderTransform(BodyId id) const {
+    const auto it = m_impl->previousPose.find(id.value);
+    if (it == m_impl->previousPose.end()) {
+        return bodyTransform(id);
+    }
+    JPH::RVec3 position;
+    JPH::Quat rotation;
+    m_impl->system->GetBodyInterface().GetPositionAndRotation(JPH::BodyID(id.value), position,
+                                                             rotation);
+    const float a = m_impl->renderAlpha;
+    const JPH::RVec3 p = it->second.position + (position - it->second.position) * a;
+    const JPH::Quat q = it->second.rotation.SLERP(rotation, a).Normalized();
+    const JPH::RMat44 m = JPH::RMat44::sRotationTranslation(q, p);
+    glm::mat4 out{1.0f};
+    for (int c = 0; c < 4; ++c) {
+        const JPH::Vec4 column = m.GetColumn4(c);
+        out[c] = glm::vec4(column.GetX(), column.GetY(), column.GetZ(), column.GetW());
+    }
+    return out;
 }
 
 glm::mat4 PhysicsWorld::bodyTransform(BodyId id) const {
@@ -331,6 +371,7 @@ void PhysicsWorld::teleport(BodyId id, const glm::vec3& position) {
     if (bodies.GetMotionType(body) != JPH::EMotionType::Static) {
         bodies.SetLinearAndAngularVelocity(body, JPH::Vec3::sZero(), JPH::Vec3::sZero());
     }
+    m_impl->previousPose.erase(id.value); // a warp draws where it lands, no slide
     // A teleported kinematic body forgets where it was heading.
     if (const auto it = m_impl->kinematicTargets.find(id.value);
         it != m_impl->kinematicTargets.end()) {
@@ -365,6 +406,7 @@ void PhysicsWorld::removeBody(BodyId id) {
     JPH::BodyInterface& bodies = m_impl->system->GetBodyInterface();
     const JPH::BodyID body(id.value);
     m_impl->kinematicTargets.erase(id.value);
+    m_impl->previousPose.erase(id.value);
     bodies.RemoveBody(body);
     bodies.DestroyBody(body);
 }

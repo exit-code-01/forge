@@ -37,7 +37,7 @@ VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& caps, uint32_t width, ui
 } // namespace
 
 VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surface, uint32_t width,
-                                 uint32_t height)
+                                 uint32_t height, bool vsync)
     : m_device(device.device()) {
     VkSurfaceCapabilitiesKHR caps{};
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical(), surface, &caps);
@@ -62,7 +62,21 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
     createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     createInfo.preTransform = caps.currentTransform;
     createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    createInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR; // vsync; MAILBOX is a P3+ option
+    // FIFO is always there (spec). MAILBOX (ADR-036): the GPU renders
+    // uncapped and the display takes the newest finished image at each
+    // vblank, so input-to-photon latency drops without tearing.
+    m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    if (!vsync) {
+        uint32_t modeCount = 0;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical(), surface, &modeCount, nullptr);
+        std::vector<VkPresentModeKHR> modes(modeCount);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical(), surface, &modeCount,
+                                                  modes.data());
+        if (std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end()) {
+            m_presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+        }
+    }
+    createInfo.presentMode = m_presentMode;
     createInfo.clipped = VK_TRUE;
 
     // Combined family -> exclusive (fast path, ADR-010). Separate families ->
@@ -98,8 +112,9 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
         }
     }
 
-    FORGE_INFO("swapchain: {}x{}, {} images, format {}, FIFO", m_extent.width, m_extent.height,
-               actualCount, m_format == VK_FORMAT_B8G8R8A8_SRGB ? "B8G8R8A8_SRGB" : "fallback");
+    FORGE_INFO("swapchain: {}x{}, {} images, format {}, {}", m_extent.width, m_extent.height,
+               actualCount, m_format == VK_FORMAT_B8G8R8A8_SRGB ? "B8G8R8A8_SRGB" : "fallback",
+               m_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "FIFO");
 }
 
 VulkanSwapchain::~VulkanSwapchain() {

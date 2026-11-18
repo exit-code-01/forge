@@ -35,6 +35,13 @@ public:
     // Starts a UI frame. Call once per loop iteration, before any ImGui::*.
     void beginFrame();
 
+    // UI scale (ADR-036). ImGui then lays out in points of a screen
+    // 1/scale the framebuffer's size (io.DisplaySize), and glyphs bake at
+    // `scale` density, so text stays crisp: scale 1.5 at 1080p looks like
+    // 1.0 at 720p. Mouse input is converted to points. Takes effect at the
+    // next beginFrame(). 1 = plain pixels (and the classic bitmap font).
+    void setScale(float scale);
+
     // True while the UI owns the keyboard/mouse (typing in a field, dragging
     // a widget) — gameplay input should be ignored then.
     [[nodiscard]] bool wantCaptureKeyboard() const;

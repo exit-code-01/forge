@@ -9,12 +9,15 @@
 // volk is loaded by the renderer; IMGUI_IMPL_VULKAN_USE_VOLK (defined on the
 // imgui target) makes the backend share that dispatch table.
 #include <imgui.h>
+#include <imgui_internal.h> // InputEventsQueue: mouse pixels -> points (setScale)
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
+#include <cfloat>
 #include <stdexcept>
 
 namespace forge {
@@ -24,6 +27,13 @@ struct EditorUi::Impl final : internal::UiRenderHook {
     VkDevice device = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     bool frameOpen = false; // NewFrame'd but not yet Render'd
+    // ADR-036: UI scale, the two default fonts it picks between, and the
+    // newest input event already converted to points (each converts once:
+    // ImGui may keep an event queued across frames).
+    float scale = 1.0f;
+    ImFont* bitmapFont = nullptr; // ProggyClean: exact at 13 px, scale 1
+    ImFont* vectorFont = nullptr; // ProggyVector: smooth at any density
+    ImU32 lastEventId = 0;
 
     explicit Impl(Renderer& r) : renderer(r) {}
 
@@ -60,6 +70,8 @@ EditorUi::EditorUi(Window& window, Renderer& renderer) : m_impl(std::make_unique
     ImGui::CreateContext();
     ImGui::StyleColorsDark();
     ImGui::GetIO().IniFilename = nullptr; // no imgui.ini litter in the repo
+    m_impl->bitmapFont = ImGui::GetIO().Fonts->AddFontDefaultBitmap(); // first = default
+    m_impl->vectorFont = ImGui::GetIO().Fonts->AddFontDefaultVector();
 
     // install_callbacks=true CHAINS our Window's GLFW callbacks (they were
     // installed first), so engine Input keeps working alongside the UI.
@@ -110,10 +122,35 @@ void EditorUi::beginFrame() {
         ImGui::EndFrame(); // drawFrame skipped (minimized): discard cleanly
     }
     ImGui_ImplVulkan_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
+    ImGui_ImplGlfw_NewFrame(); // sets DisplaySize/FramebufferScale in pixels
+    // ADR-036: points = pixels / scale. The Vulkan backend maps DisplaySize
+    // onto the whole framebuffer and scales clip rects by FramebufferScale;
+    // fonts bake at the viewport's FramebufferScale (crisp, not stretched).
+    ImGuiIO& io = ImGui::GetIO();
+    const float s = m_impl->scale;
+    io.FontDefault = s > 1.05f ? m_impl->vectorFont : m_impl->bitmapFont;
+    if (s != 1.0f) {
+        io.DisplaySize = ImVec2(io.DisplaySize.x / s, io.DisplaySize.y / s);
+        io.DisplayFramebufferScale =
+            ImVec2(io.DisplayFramebufferScale.x * s, io.DisplayFramebufferScale.y * s);
+    }
+    // The GLFW backend queues mouse positions in window pixels.
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    for (ImGuiInputEvent& e : g.InputEventsQueue) {
+        if (e.EventId <= m_impl->lastEventId) {
+            continue;
+        }
+        m_impl->lastEventId = e.EventId;
+        if (s != 1.0f && e.Type == ImGuiInputEventType_MousePos && e.MousePos.PosX != -FLT_MAX) {
+            e.MousePos.PosX /= s;
+            e.MousePos.PosY /= s;
+        }
+    }
     ImGui::NewFrame();
     m_impl->frameOpen = true;
 }
+
+void EditorUi::setScale(float scale) { m_impl->scale = std::clamp(scale, 0.5f, 4.0f); }
 
 bool EditorUi::wantCaptureKeyboard() const { return ImGui::GetIO().WantCaptureKeyboard; }
 bool EditorUi::wantCaptureMouse() const { return ImGui::GetIO().WantCaptureMouse; }

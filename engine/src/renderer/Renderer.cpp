@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -457,6 +458,33 @@ struct Renderer::Impl {
 
     uint32_t frameIndex = 0;
     bool needRecreate = false;
+    bool vsync = true; // ADR-036: false asks for MAILBOX (see setVsync)
+
+    // ADR-036: GPU frame timing (2 timestamps per frame slot; none when the
+    // graphics queue has no timestamp bits) and the overlay's counters.
+    VkQueryPool timestampPool = VK_NULL_HANDLE;
+    float timestampPeriodNs = 0.0f;
+    uint64_t timestampMask = 0;
+    std::array<bool, kFramesInFlight> timestampsPending{};
+    Renderer::FrameStats stats;
+    // Camera frustum planes (xyz inward normal, w offset; world space),
+    // fitted in drawFrame, read by record()'s scene-pass culling.
+    std::array<glm::vec4, 6> frustum{};
+    // Per-frame scratch, kept to reuse capacity (no per-frame allocation).
+    struct ItemSphere {
+        float x, y, z, r; // world bounding sphere; r < 0 = never culled
+    };
+    struct Caster {
+        const DrawItem* item;
+        bool skinned;
+        bool cullable;
+        float x, y, z; // light-view space centre
+        float radius;
+    };
+    std::vector<ItemSphere> itemSpheres;
+    std::vector<Caster> casters;
+    std::vector<Caster> skinnedCasters;
+    std::vector<uint64_t> drawKeys;
     // The framebuffer size the swapchain was built for. A change (fullscreen
     // toggle, resize) rebuilds it even on drivers that never report
     // OUT_OF_DATE/SUBOPTIMAL for it (ADR-035).
@@ -507,7 +535,7 @@ struct Renderer::Impl {
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
     void recordBloom(VkCommandBuffer cmd) const;
     void record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
-                std::span<const DrawItem> items) const;
+                std::span<const DrawItem> items);
 };
 
 void Renderer::Impl::createDepthResources() {
@@ -1382,7 +1410,8 @@ void Renderer::Impl::recreateSwapchain() {
     swapchain.reset(); // old swapchain must die before the surface is reused
 
     const VkExtent2D extent = framebufferExtent(window);
-    swapchain = std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height);
+    swapchain =
+        std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height, vsync);
     swapchainFor = extent;
     createDepthResources(); // depth must always match the swapchain extent
     createPostTargets();    // ...and so must the HDR scene target + bloom chain
@@ -1491,10 +1520,14 @@ void Renderer::Impl::recordBloom(VkCommandBuffer cmd) const {
 }
 
 void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
-                            std::span<const DrawItem> items) const {
+                            std::span<const DrawItem> items) {
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     vkBeginCommandBuffer(cmd, &beginInfo);
+    if (timestampPool != VK_NULL_HANDLE) { // ADR-036: GPU frame time
+        vkCmdResetQueryPool(cmd, timestampPool, frame * 2, 2);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestampPool, frame * 2);
+    }
 
     // Skinned draw = a skinned mesh whose palette slice fits in this frame's
     // upload; anything else (incl. kNoJoints) takes the static path, which
@@ -1514,20 +1547,59 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         }
     };
     const VkDeviceSize vbOffsets[2] = {0, 0};
-    // `transform` is what the vertex stage sees as push.model: the item's
-    // model matrix in the scene pass, cascade view-proj * model in shadows.
-    const auto drawItemMesh = [&](const DrawItem& item, bool skinned, const glm::mat4& transform) {
+    // Vertex/index buffers rebind only when the mesh (or its skinned-ness)
+    // changes: both passes walk their draws grouped by mesh (ADR-036).
+    uint64_t boundMesh = ~0ull;
+    const auto bindMesh = [&](const DrawItem& item, bool skinned) {
+        const uint64_t want = (static_cast<uint64_t>(skinned) << 32) | item.mesh.value;
+        if (want == boundMesh) {
+            return;
+        }
+        boundMesh = want;
         const MeshEntry& mesh = meshes[item.mesh.value];
         const VkBuffer vbs[2] = {mesh.vertexBuffer.handle(),
                                  skinned ? mesh.skinBuffer.handle() : VK_NULL_HANDLE};
         vkCmdBindVertexBuffers(cmd, 0, skinned ? 2u : 1u, vbs, vbOffsets);
         vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle(), 0, VK_INDEX_TYPE_UINT32);
+    };
+    // `transform` is what the vertex stage sees as push.model: the item's
+    // model matrix in the scene pass, cascade view-proj * model in shadows.
+    const auto drawItemMesh = [&](const DrawItem& item, bool skinned, const glm::mat4& transform) {
+        bindMesh(item, skinned);
         const DrawPush push{transform, glm::vec4(item.emissive, item.roughness),
                             glm::vec4(item.tint, item.metallic),
                             glm::uvec4(skinned ? item.jointOffset : 0u, 0u, 0u, 0u)};
         vkCmdPushConstants(cmd, pipelineLayout, kDrawPushStages, 0, sizeof(DrawPush), &push);
-        vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
+        vkCmdDrawIndexed(cmd, meshes[item.mesh.value].indexCount, 1, 0, 0, 0);
     };
+
+    // World bounding spheres, once per item for both passes (ADR-036).
+    // Plain float math on purpose: this runs per item per frame, and glm's
+    // operators are function calls in the debug build. r = -1: never culled
+    // (skinned: a pose can leave the bind-pose bounds; or no bounds); r = -2:
+    // a stale/foreign mesh handle, drawn by neither pass.
+    itemSpheres.resize(items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+        const DrawItem& item = items[i];
+        ItemSphere& sphere = itemSpheres[i];
+        sphere = {0.0f, 0.0f, 0.0f, -1.0f};
+        if (item.mesh.value >= meshes.size()) {
+            sphere.r = -2.0f;
+            continue;
+        }
+        const float* b = glm::value_ptr(meshes[item.mesh.value].bounds);
+        if (b[3] < 0.0f || isSkinned(item)) {
+            continue;
+        }
+        const float* m = glm::value_ptr(item.model); // column-major: m[col * 4 + row]
+        sphere.x = m[0] * b[0] + m[4] * b[1] + m[8] * b[2] + m[12];
+        sphere.y = m[1] * b[0] + m[5] * b[1] + m[9] * b[2] + m[13];
+        sphere.z = m[2] * b[0] + m[6] * b[1] + m[10] * b[2] + m[14];
+        const float sx = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+        const float sy = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
+        const float sz = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
+        sphere.r = b[3] * std::sqrt(std::max(sx, std::max(sy, sz)));
+    }
 
     // ---- Pass 1: shadow cascades, from the light's point of view (ADR-014,
     // ADR-033). Casters: everything but bright emitters — laser beams and
@@ -1538,41 +1610,25 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     // shadowed (shadowReceivers: no shadow can land in view from outside
     // it), then per cascade against that cascade's box. Far-off geometry
     // (the other location, 400 m away) costs no shadow draws at all.
-    // Plain float math on purpose: this runs per item per frame, and glm's
-    // operators are function calls in the debug build.
-    struct Caster {
-        const DrawItem* item;
-        bool skinned;
-        bool cullable;
-        float x, y, z; // light-view space centre
-        float radius;
-    };
-    std::vector<Caster> casters;
-    casters.reserve(items.size());
-    std::vector<Caster> skinnedCasters; // drawn last: one pipeline switch per cascade
+    casters.clear();
+    skinnedCasters.clear(); // drawn last: one pipeline switch per cascade
     const float* rot = glm::value_ptr(lightRot);
-    for (const DrawItem& item : items) {
+    for (size_t i = 0; i < items.size(); ++i) {
+        const DrawItem& item = items[i];
+        const ItemSphere& sphere = itemSpheres[i];
         const glm::vec3& e = item.emissive;
-        if (item.mesh.value >= meshes.size() || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f) {
+        if (sphere.r == -2.0f || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f) {
             continue;
         }
         Caster caster{&item, isSkinned(item), false, 0.0f, 0.0f, 0.0f, 0.0f};
-        const float* b = glm::value_ptr(meshes[item.mesh.value].bounds);
-        if (caster.skinned || b[3] < 0.0f) {
+        if (sphere.r < 0.0f) {
             (caster.skinned ? skinnedCasters : casters).push_back(caster);
             continue;
         }
-        const float* m = glm::value_ptr(item.model); // column-major: m[col * 4 + row]
-        const float wx = m[0] * b[0] + m[4] * b[1] + m[8] * b[2] + m[12];
-        const float wy = m[1] * b[0] + m[5] * b[1] + m[9] * b[2] + m[13];
-        const float wz = m[2] * b[0] + m[6] * b[1] + m[10] * b[2] + m[14];
-        caster.x = rot[0] * wx + rot[4] * wy + rot[8] * wz + rot[12];
-        caster.y = rot[1] * wx + rot[5] * wy + rot[9] * wz + rot[13];
-        caster.z = rot[2] * wx + rot[6] * wy + rot[10] * wz + rot[14];
-        const float sx = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
-        const float sy = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
-        const float sz = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
-        caster.radius = b[3] * std::sqrt(std::max(sx, std::max(sy, sz)));
+        caster.x = rot[0] * sphere.x + rot[4] * sphere.y + rot[8] * sphere.z + rot[12];
+        caster.y = rot[1] * sphere.x + rot[5] * sphere.y + rot[9] * sphere.z + rot[13];
+        caster.z = rot[2] * sphere.x + rot[6] * sphere.y + rot[10] * sphere.z + rot[14];
+        caster.radius = sphere.r;
         caster.cullable = true;
         const float r = caster.radius;
         if (caster.x + r < shadowReceivers.lo.x || caster.x - r > shadowReceivers.hi.x ||
@@ -1582,7 +1638,12 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         }
         casters.push_back(caster);
     }
+    // Grouped by mesh, so each cascade rebinds buffers once per mesh run.
+    std::sort(casters.begin(), casters.end(), [](const Caster& a, const Caster& b) {
+        return a.item->mesh.value < b.item->mesh.value;
+    });
     casters.insert(casters.end(), skinnedCasters.begin(), skinnedCasters.end());
+    stats.shadowDraws = 0;
 
     // UNDEFINED discard is fine (cleared every frame) and doubles as the
     // frame-N/N+1 execution barrier on the shared map (all layers).
@@ -1637,6 +1698,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
             // No material set: depth doesn't care about albedo.
             drawItemMesh(*caster.item, caster.skinned,
                          multiplyRaw(cascade.viewProj, caster.item->model));
+            ++stats.shadowDraws;
         }
         vkCmdEndRendering(cmd);
     }
@@ -1719,20 +1781,56 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
                             &textures[panorama].set, 0, nullptr);
     vkCmdDraw(cmd, 3, 1, 0, 0);
 
-    if (!items.empty()) {
-        for (const DrawItem& item : items) {
-            if (item.mesh.value >= meshes.size()) {
-                continue; // stale/foreign handle: draw nothing rather than crash
+    // Scene-pass culling and ordering (ADR-036): each item's world sphere
+    // against the camera frustum, far plane = Camera::farPlane (the other
+    // locations, 400 m off, and everything behind the camera cost nothing).
+    // Survivors draw sorted by (pipeline, texture, mesh), so set 1 and the
+    // buffers rebind only when they change. The scene pass is opaque, depth
+    // LESS: order only decides which of two exactly coplanar faces wins, and
+    // the index tie-break keeps that stable frame to frame. Key: skinned 1 |
+    // texture 15 | mesh 24 | item index 24 bits.
+    drawKeys.clear();
+    for (size_t i = 0; i < items.size() && i < (1u << 24); ++i) {
+        const ItemSphere& s = itemSpheres[i];
+        if (s.r == -2.0f) {
+            continue; // stale/foreign handle: draw nothing rather than crash
+        }
+        if (s.r >= 0.0f) {
+            bool outside = false;
+            for (const glm::vec4& p : frustum) {
+                if (p.x * s.x + p.y * s.y + p.z * s.z + p.w < -s.r) {
+                    outside = true;
+                    break;
+                }
             }
-            const bool skinned = isSkinned(item);
-            bindFor(skinned, pipeline, skinnedPipeline);
-            // Set 1 rebinds per item; sorting draws by texture is the P8-era
-            // optimization this layout is already shaped for.
-            const uint32_t texture = item.texture.value < textures.size() ? item.texture.value : 0u;
+            if (outside) {
+                continue;
+            }
+        }
+        const DrawItem& item = items[i];
+        const uint64_t texture = item.texture.value < textures.size() ? item.texture.value : 0u;
+        drawKeys.push_back((static_cast<uint64_t>(isSkinned(item)) << 63) |
+                           ((texture & 0x7FFFu) << 48) |
+                           ((static_cast<uint64_t>(item.mesh.value) & 0xFFFFFFu) << 24) |
+                           static_cast<uint64_t>(i));
+    }
+    std::sort(drawKeys.begin(), drawKeys.end());
+    stats.drawn = static_cast<uint32_t>(drawKeys.size());
+    stats.textureBinds = 0;
+    uint32_t boundTexture = ~0u;
+    boundMesh = ~0ull; // be explicit across the pass boundary
+    for (const uint64_t key : drawKeys) {
+        const DrawItem& item = items[key & 0xFFFFFFu];
+        const bool skinned = (key >> 63) != 0;
+        const auto texture = static_cast<uint32_t>((key >> 48) & 0x7FFFu);
+        bindFor(skinned, pipeline, skinnedPipeline);
+        if (texture != boundTexture) {
+            boundTexture = texture;
+            ++stats.textureBinds;
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1,
                                     &textures[texture].set, 0, nullptr);
-            drawItemMesh(item, skinned, item.model);
         }
+        drawItemMesh(item, skinned, item.model);
     }
     vkCmdEndRendering(cmd);
 
@@ -1796,6 +1894,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
                     VK_ACCESS_2_NONE);
 
+    if (timestampPool != VK_NULL_HANDLE) {
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool,
+                            frame * 2 + 1);
+    }
     vkEndCommandBuffer(cmd);
 }
 
@@ -1815,6 +1917,30 @@ Renderer::Renderer(Window& window, VulkanContext& context)
     m_impl->swapchainFor = extent;
     m_impl->createDepthResources();
     m_impl->createFrameObjects(); // command pool first: texture upload needs it
+    { // ADR-036: GPU timestamps, when the graphics queue has them
+        uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(m_impl->device->physical(), &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> families(familyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(m_impl->device->physical(), &familyCount,
+                                                 families.data());
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(m_impl->device->physical(), &props);
+        const uint32_t bits = m_impl->device->graphicsFamily() < familyCount
+                                  ? families[m_impl->device->graphicsFamily()].timestampValidBits
+                                  : 0u;
+        if (bits > 0 && props.limits.timestampPeriod > 0.0f) {
+            VkQueryPoolCreateInfo queryInfo{};
+            queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            queryInfo.queryCount = kFramesInFlight * 2;
+            if (vkCreateQueryPool(m_impl->device->device(), &queryInfo, nullptr,
+                                  &m_impl->timestampPool) != VK_SUCCESS) {
+                m_impl->timestampPool = VK_NULL_HANDLE; // overlay shows no GPU time
+            }
+            m_impl->timestampPeriodNs = props.limits.timestampPeriod;
+            m_impl->timestampMask = bits >= 64 ? ~0ull : ((1ull << bits) - 1ull);
+        }
+    }
     m_impl->createShadowResources();
     m_impl->createDescriptors();
     m_impl->createPipelineLayout();
@@ -1854,6 +1980,9 @@ Renderer::~Renderer() {
             vkDestroyFence(dev, m_impl->inFlight[i], nullptr);
         }
         vkDestroyCommandPool(dev, m_impl->commandPool, nullptr);
+        if (m_impl->timestampPool != VK_NULL_HANDLE) {
+            vkDestroyQueryPool(dev, m_impl->timestampPool, nullptr);
+        }
         vkDestroyPipeline(dev, m_impl->pipeline, nullptr);
         vkDestroyPipeline(dev, m_impl->shadowPipeline, nullptr);
         vkDestroyPipeline(dev, m_impl->skinnedPipeline, nullptr);
@@ -2024,13 +2153,29 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
         impl.recreateSwapchain();
     }
 
+    using Clock = std::chrono::steady_clock;
+    const auto msSince = [](Clock::time_point t0) {
+        return std::chrono::duration<float, std::milli>(Clock::now() - t0).count();
+    };
+    const auto waitStart = Clock::now();
     const uint32_t frame = impl.frameIndex;
     vkWaitForFences(dev, 1, &impl.inFlight[frame], VK_TRUE, UINT64_MAX);
+    // This slot's previous submit is done: its timestamps are final.
+    if (impl.timestampsPending[frame]) {
+        uint64_t stamps[2] = {0, 0};
+        if (vkGetQueryPoolResults(dev, impl.timestampPool, frame * 2, 2, sizeof(stamps), stamps,
+                                  sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            impl.stats.gpuMs = static_cast<float>((stamps[1] - stamps[0]) & impl.timestampMask) *
+                               impl.timestampPeriodNs * 1e-6f;
+        }
+    }
 
     uint32_t imageIndex = 0;
     const VkResult acquire =
         vkAcquireNextImageKHR(dev, impl.swapchain->handle(), UINT64_MAX, impl.imageAvailable[frame],
                               VK_NULL_HANDLE, &imageIndex);
+    impl.stats.waitMs = msSince(waitStart);
+    const auto recordStart = Clock::now();
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
         impl.recreateSwapchain();
         return; // retry next frame with the new swapchain
@@ -2048,6 +2193,22 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     glm::mat4 proj = glm::perspective(glm::radians(camera.fovYDegrees), aspect, camera.nearPlane,
                                       camera.farPlane);
     proj[1][1] *= -1.0f; // GL's Y-up clip space -> Vulkan's Y-down (ADR-012)
+    // Frustum planes from the rows of view-proj (Gribb-Hartmann), normalised
+    // so a sphere test is one dot product (ADR-036). The Y flip only swaps
+    // top and bottom; near uses w+z (the looser GL form: conservative).
+    {
+        const glm::mat4 vp = proj * view;
+        const auto row = [&](int r) { return glm::vec4(vp[0][r], vp[1][r], vp[2][r], vp[3][r]); };
+        const glm::vec4 r0 = row(0);
+        const glm::vec4 r1 = row(1);
+        const glm::vec4 r2 = row(2);
+        const glm::vec4 r3 = row(3);
+        impl.frustum = {r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 + r2, r3 - r2};
+        for (glm::vec4& p : impl.frustum) {
+            const float len = glm::length(glm::vec3(p));
+            p = len > 1e-6f ? p / len : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+    }
 
     // Shadow cascades (ADR-014, ADR-033). The key light comes from Impl
     // (app-settable per room, week 5). The cascades cover the camera's own
@@ -2161,6 +2322,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
 
     const VkCommandBuffer cmd = impl.commandBuffers[frame];
     vkResetCommandBuffer(cmd, 0);
+    impl.stats.items = static_cast<uint32_t>(items.size());
     impl.record(cmd, imageIndex, frame, items);
 
     VkSemaphoreSubmitInfo waitInfo{};
@@ -2187,6 +2349,9 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
         VK_SUCCESS) {
         throw std::runtime_error("vkQueueSubmit2 failed");
     }
+    impl.timestampsPending[frame] = impl.timestampPool != VK_NULL_HANDLE;
+    impl.stats.recordMs = msSince(recordStart);
+    const auto presentStart = Clock::now();
 
     const VkSwapchainKHR swapchainHandle = impl.swapchain->handle();
     VkPresentInfoKHR present{};
@@ -2197,6 +2362,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     present.pSwapchains = &swapchainHandle;
     present.pImageIndices = &imageIndex;
     const VkResult presented = vkQueuePresentKHR(impl.device->presentQueue(), &present);
+    impl.stats.presentMs = msSince(presentStart);
     if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR ||
         acquire == VK_SUBOPTIMAL_KHR) {
         impl.needRecreate = true; // rebuild at the TOP of the next frame
@@ -2208,6 +2374,21 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
 }
 
 void Renderer::setUiHook(internal::UiRenderHook* hook) { m_impl->uiHook = hook; }
+
+const Renderer::FrameStats& Renderer::frameStats() const { return m_impl->stats; }
+
+void Renderer::setVsync(bool on) {
+    if (on != m_impl->vsync) {
+        m_impl->vsync = on;
+        m_impl->needRecreate = true; // rebuilt at the top of the next frame
+    }
+}
+
+const char* Renderer::presentModeName() const {
+    return m_impl->swapchain && m_impl->swapchain->presentMode() == VK_PRESENT_MODE_MAILBOX_KHR
+               ? "MAILBOX"
+               : "FIFO";
+}
 
 void Renderer::setLighting(glm::vec3 color, glm::vec3 direction) {
     m_impl->lightColor = color;

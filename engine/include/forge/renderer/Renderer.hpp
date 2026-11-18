@@ -208,6 +208,28 @@ public:
     void drawFrame(const Camera& camera, std::span<const DrawItem> items,
                    std::span<const glm::mat4> joints = {});
 
+    // What the last drawFrame cost (ADR-036), for the F3 overlay. CPU times
+    // in ms; gpuMs is the GPU time of the last frame whose timestamps came
+    // back (one or two frames old), < 0 when the queue has no timestamps.
+    struct FrameStats {
+        float waitMs = 0.0f;   // blocked on the frame fence + swapchain acquire
+        float recordMs = 0.0f;  // culling, sorting, recording, submit
+        float presentMs = 0.0f; // vkQueuePresentKHR (a FIFO driver may block here)
+        float gpuMs = -1.0f;
+        uint32_t items = 0;        // DrawItems handed in
+        uint32_t drawn = 0;        // ...that survived the camera frustum
+        uint32_t shadowDraws = 0;  // caster draws, all cascades together
+        uint32_t textureBinds = 0; // material-set binds in the scene pass
+    };
+    [[nodiscard]] const FrameStats& frameStats() const;
+
+    // Present mode (ADR-036). vsync on = FIFO (capped to the display);
+    // off = MAILBOX where the surface has it (uncapped, no tearing), else
+    // FIFO. Applied by a swapchain rebuild at the next frame.
+    void setVsync(bool on);
+    // "FIFO" / "MAILBOX": what the live swapchain actually uses.
+    [[nodiscard]] const char* presentModeName() const;
+
     // Engine-internal (EditorUi). nullptr to detach. The hook must outlive
     // every drawFrame that runs while it is set.
     void setUiHook(internal::UiRenderHook* hook);

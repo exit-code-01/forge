@@ -45,6 +45,8 @@ filled from the ADR log so the ledger is complete.
 | 15   | Outdoor location support | `forge.render.set_view_distance(m)` (camera far plane, 20-1000 m); `forge.player.set_yaw(yaw[, pitch])` (face the valley after a location cut); `forge.scene.has_model(name)` (dressing skips assets that failed to import instead of drawing the cube fallback) | 0.1 d |
 | 16   | Save slots (ADR-035) | `forge.game.write_save(slot, text)` / `read_save(slot)` / `delete_save(slot)`: the script owns the text (`saveState`/`loadState`), the host owns `saves/<slot>.sav` (stamped, temp-then-rename) | 0.5 d |
 | 16   | Real fullscreen + focus handling (ADR-035) | `Window::setFullscreen/isFullscreen` (native mode of the window's monitor), `isFocused`, `isMinimized`, `waitEvents`; the renderer rebuilds on any framebuffer size change | 0.5 d |
+| 16   | Frame rate + frame stats (ADR-036) | far-plane entity cull in the draw build + camera-frustum cull per DrawItem in the renderer; scene pass sorted by pipeline/texture/mesh; `Renderer::setVsync` (MAILBOX when off) / `presentModeName`; `Renderer::frameStats()` (wait, record, present, GPU timestamps, drawn/items, shadow draws, binds); `PhysicsWorld::renderTransform` (interpolated draw pose); F3 overlay, `FORGE_PERFLOG=1` | 1 d |
+| 16   | HUD/menu scale with resolution (ADR-036) | `EditorUi::setScale(s)`: ImGui lays out in 720p points, glyphs baked at the scaled density (crisp); the host passes framebuffer height / 720 | 0.25 d |
 
 ## Considered and cut (week 12 — cheaper answers existed)
 
@@ -67,12 +69,6 @@ filled from the ADR log so the ledger is complete.
   overlap parity, but nothing does yet.
 
 ## Open (filed, not scheduled)
-
-- **HUD/menu scaling with resolution** (found 2026-11-18, ADR-035) — the HUD and
-  menus use ImGui's default 13 px font and fixed pixel offsets, anchored to the
-  display size: they lay out correctly at 1280x720 and 1920x1080, but text gets
-  small at 1080p and above. Needs a real UI font loaded at a size picked from
-  the framebuffer height, with the HUD offsets scaled by the same factor. ~0.5 d.
 
 - **Material maps beyond base colour** (found week 14) — glTF normal,
   metallic-roughness, occlusion and emissive maps/factors are not imported;

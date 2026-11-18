@@ -20,8 +20,9 @@ class VulkanDevice;
 
 class VulkanSwapchain {
 public:
+    // vsync: FIFO; otherwise MAILBOX when the surface offers it, else FIFO.
     VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surface, uint32_t width,
-                    uint32_t height);
+                    uint32_t height, bool vsync = true);
     ~VulkanSwapchain();
 
     VulkanSwapchain(const VulkanSwapchain&) = delete;
@@ -35,12 +36,14 @@ public:
     [[nodiscard]] uint32_t imageCount() const { return static_cast<uint32_t>(m_images.size()); }
     [[nodiscard]] VkImage image(uint32_t i) const { return m_images[i]; }
     [[nodiscard]] VkImageView view(uint32_t i) const { return m_views[i]; }
+    [[nodiscard]] VkPresentModeKHR presentMode() const { return m_presentMode; }
 
 private:
     VkDevice m_device = VK_NULL_HANDLE; // borrowed, for the dtor
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
     VkFormat m_format = VK_FORMAT_UNDEFINED;
     VkExtent2D m_extent{};
+    VkPresentModeKHR m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
     std::vector<VkImage> m_images; // owned by the swapchain, not destroyed by us
     std::vector<VkImageView> m_views;
 };

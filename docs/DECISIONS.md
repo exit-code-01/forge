@@ -1199,3 +1199,80 @@ SCRIPT owns what a save means, the HOST owns files, windows and menus.
   clock, missions restored; slot deleted). Screenshots of the menus and of
   fullscreen were taken and looked at; see the COLLAB_LOG entry for what was
   not verified with real hands.
+
+## ADR-036 — Frame rate: two-level culling, bind-sorted draws, location-gated scripts, MAILBOX, render interpolation, UI scale
+
+The owner's playtest: "the fps also feels laggy". Measured first
+(`tools/dev/perf_probe.lua`, RTX 3050 Laptop, 1280x720, FIFO): debug 65 / 65 /
+70 / 74 ms per frame at facility R1 / R17 / Surface arrival / Spillway plaza;
+release 33.3 ms (30 fps) at all four. Nothing was culled: ~1150 draw items
+(all 17 rooms and both outdoor locations) went through both passes every
+frame, the scene pass rebound the texture set per item, and the facility's
+per-frame scripts ran for every room and location wherever the player stood.
+Debug split once culling was in: script 19 ms (sockets alone 7.8: a name
+lookup per crate per socket), draw build 10.5 ms, render 4-9 ms.
+
+- **Culling, two levels.** The draw build (sandbox) skips any entity whose
+  bounding sphere (model bounds x max scale, around its transform or physics
+  pose) lies wholly past the camera far plane: another location never becomes
+  a DrawItem. The renderer then tests each item's world sphere (the per-mesh
+  sphere of ADR-033, now computed once per item for both passes) against the
+  six camera-frustum planes (Gribb-Hartmann from view-proj; far =
+  `Camera::farPlane`). Skinned items and items without bounds are never
+  culled. R1 went from 1143 items to 158 (156 drawn); R17 208 (42 drawn).
+- **Bind-sorted scene pass.** Survivors draw sorted by one 64-bit key
+  (skinned | texture | mesh | item index): pipeline, material set and
+  vertex/index buffers rebind only on change (R1: 10 texture binds, was one
+  per item). Opaque pass, depth LESS: order only picks the winner between
+  exactly coplanar faces, stable through the index tie-break. Shadow casters
+  are grouped by mesh too. Per-frame vectors (spheres, casters, keys, the
+  app's item/joint/light lists) keep their capacity.
+- **Scripts idle elsewhere.** scene.lua's per-entry systems skip entries in
+  another location (`ELSEWHERE_X`, 150 m off in x): plates, beams, panes and
+  door motion hold their state until the player is back (door conditions
+  still evaluate). Crate tracking reads every position each frame but skips
+  the physics read for crates elsewhere. Sockets use the frame's tracked
+  positions with a reach prefilter; void recovery and the R16 pit read
+  tracked positions; settled plate slabs and doors at rest are not re-written;
+  cores more than 60 m off keep their last bob. Debug script time 19 -> 7 ms.
+- **Present mode.** `Renderer::setVsync(bool)`: off (the default) asks for
+  MAILBOX where the surface has it, else FIFO; on is FIFO. Options > VSync,
+  `vsync=` in settings.ini; the swapchain rebuilds at the next frame.
+- **Render interpolation.** Mouse look and the character controller already
+  run once per rendered frame with that frame's dt, so the camera never
+  stepped. Dynamic and kinematic bodies did: drawn at the last 60 Hz tick, a
+  held crate stepped against a faster camera. `PhysicsWorld::renderTransform`
+  draws each awake body between its pose before the latest tick and its
+  current pose by the accumulator fraction (one tick behind; gameplay keeps
+  `bodyTransform`); a teleport drops the stored pose, so warps never slide.
+- **Low-fps hit checks.** At 15 fps the physics runs four ticks per script
+  update, so a crate can reach a bell or a pane and bounce off between two
+  samples (test_all "Glass 17 shatters" ~1 in 2; the cliff bell rang 14/20).
+  `sweptHitsBox` also tests the segment the crate's approach velocity
+  predicts (last position + last velocity x (dt + one tick)); a real segment
+  longer than any speed could cover (a warp) is ignored. Bells use it; panes
+  break on a tracked crate's swept strike as well as the old in-pane test.
+- **Frame stats + F3.** `Renderer::frameStats()`: fence+acquire wait, record,
+  present, GPU time (two timestamps per frame slot, read after the slot's
+  fence), items in / drawn, shadow draws, texture binds. The host times
+  script, physics (character + step), draw build and render (drawFrame,
+  waits included). F3 or Options > Show FPS (`show_fps=`) shows the last
+  half-second bottom-left in the HUD style; `FORGE_PERFLOG=1` logs it every
+  2 s for the harness.
+- **UI scale.** `EditorUi::setScale(s)`: ImGui lays out in points of a
+  720-px-tall screen (`DisplaySize / s`, `FramebufferScale x s`) and bakes
+  glyphs at that density, so text is rasterised at the scaled size, not
+  stretched; queued mouse positions are converted to points. The host passes
+  framebuffer height / 720 (at least 1). Above 1 the embedded ProggyVector
+  font replaces ProggyClean, which stays pixel-exact at 1. HUD offsets are
+  unchanged: they are 720p points now.
+- **Room 1 (the tutorial)** lost the engine-demo leftovers (P5 hot-reload
+  torus and its watcher, the P8 elevator/ledge/step, the indicator laser) and
+  gained the facility floor texture; data core 1 moved from the old ledge to
+  the path to the door.
+- **Measured after** (1280x720, MAILBOX, on mains power): debug 15.5 / 13.5 /
+  19.5 / 16.6 ms; release at the 60 Hz display rate (16.7 ms) at all four,
+  CPU 1.6-1.9 ms a frame, R1 ~2 ms a frame when not display-bound. On
+  battery this laptop's NVIDIA driver holds every mode (FIFO, MAILBOX, even
+  IMMEDIATE) at exactly 33.3 ms; release at 1920x1080 then shows CPU
+  1.4-1.9 ms and GPU 2-10 ms per frame.

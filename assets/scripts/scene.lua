@@ -48,14 +48,6 @@ local door = {
     open   = vec3(0.0, 3.55, -7.2),
     speed  = 2.2,
 }
-local laser = {
-    origin   = vec3(-6.7, 1.1, -5.0),
-    dir      = vec3(1.0, 0.0, 0.0),
-    maxDist  = 13.5,
-    beamName = "Laser Beam",
-    receiver = "Laser Receiver",
-    blocked  = false,
-}
 local glass = {
     name   = "Glass",
     center = vec3(0.0, 1.05, -7.9),
@@ -707,9 +699,11 @@ local function buildReactor()
     end
 end
 
--- Data cores (8 hidden collectibles). #8 sits in R17's battery alcove.
+-- Data cores (8 hidden collectibles). #8 sits in R17's battery alcove. #1
+-- floats on the tutorial's path to the door: the first pickup teaches the
+-- CORES counter (it sat on the old elevator ledge, removed in ADR-036).
 CORE_POS = {
-    vec3(5.5, 2.9, -5.5), vec3(-4.2, 0.9, -42.6), vec3(4.2, 0.9, -78.6),
+    vec3(0.9, 0.9, -4.6), vec3(-4.2, 0.9, -42.6), vec3(4.2, 0.9, -78.6),
     vec3(6.0, 0.9, -118.0), vec3(-6.8, 0.9, -136.6), vec3(-5.2, 0.9, -156.6),
     vec3(5.2, 2.1, -190.6), vec3(-9.0, 0.9, -253.9),
 }
@@ -868,16 +862,22 @@ end
 -- Generic plates rest at y 0.1; the tutorial slab ("Plate T") rests at 0.05.
 local function updatePlateVisuals(dt)
     local step = 0.25 * dt
+    -- (ADR-036: a settled slab is not re-written every frame)
     for _, pl in ipairs(plates2) do
-        local name = "Plate " .. pl.id
+        local name = pl.visName or ("Plate " .. pl.id)
+        pl.visName = name
         local at = forge.scene.getPosition(name)
         local base = pl.visY or 0.1
         local ty = plateOn(pl.id) and (base - 0.08) or base
-        forge.scene.setPosition(name, moveTowards(at, vec3(at.x, ty, at.z), step))
+        if math.abs(at.y - ty) > 1e-4 then
+            forge.scene.setPosition(name, moveTowards(at, vec3(at.x, ty, at.z), step))
+        end
     end
     local tAt = forge.scene.getPosition("Plate T")
     local tTy = plate.pressed and 0.01 or 0.05
-    forge.scene.setPosition("Plate T", moveTowards(tAt, vec3(tAt.x, tTy, tAt.z), step))
+    if math.abs(tAt.y - tTy) > 1e-4 then
+        forge.scene.setPosition("Plate T", moveTowards(tAt, vec3(tAt.x, tTy, tAt.z), step))
+    end
 end
 
 -- =========================================================================
@@ -890,8 +890,12 @@ end
 -- WITHOUT body ids — the same samples feed bells (swept segment), sockets
 -- (rest detection) and SPARK's catch. Teleports (respawn/reset warps) read
 -- as impossible speeds and are discarded.
-local crateTrack = {} -- name -> {id, px..pz cur, qx..qz prev, vx..vz, speed}
+local crateTrack = {} -- name -> {id, px..pz cur, qx..qz prev, vx..vz, ox..oz prev v, speed}
+-- ADR-036: the locations sit 400 m apart in x; past this, a thing is in
+-- another location and its per-frame systems idle (state kept as it was).
+local ELSEWHERE_X = 150
 local function updateCrateTracking(dt)
+    local ppx = forge.player.position().x
     for _, c in ipairs(roomCrates) do
         local at = forge.scene.getPosition(c.name)
         local tr = crateTrack[c.name]
@@ -911,7 +915,9 @@ local function updateCrateTracking(dt)
             if bid ~= 0 then tr.id = bid end -- 0 = unknown (not spawned yet)
         end
         tr.sfxT = math.max((tr.sfxT or 0) - dt, 0)
-        if tr.id and drone.carrying ~= c.name then
+        tr.ox, tr.oy, tr.oz, tr.dt = tr.vx, tr.vy, tr.vz, dt -- the approach (sweptHitsBox)
+        local elsewhere = math.abs(at.x - ppx) > ELSEWHERE_X
+        if tr.id and drone.carrying ~= c.name and not elsewhere then
             local v = forge.physics.velocity(tr.id)
             local prev = tr.speed or 0
             tr.vx, tr.vy, tr.vz = v.x, v.y, v.z
@@ -1017,6 +1023,43 @@ local function segmentHitsBox(x0, y0, z0, x1, y1, z1, c, hx, hy, hz)
     return true
 end
 
+-- Did a tracked crate's motion since the last frame cross a box? Two
+-- segments: the real one (last position -> this one) and the one its
+-- APPROACH velocity predicts (last position + last velocity * (dt + one
+-- physics tick)). The second catches a hit that bounced back inside one
+-- frame: at a low frame rate the physics runs several 60 Hz ticks per script
+-- update, so a crate can reach a target and leave it again between two
+-- samples, and neither sample (nor the segment joining them) touches it.
+-- A warp (respawn, reset, a test's teleport) is not a sweep: a real segment
+-- longer than any speed could cover is ignored.
+local TICK = 1.0 / 60.0
+local function sweptHitsBox(tr, c, hx, hy, hz)
+    if not tr.qx then return false end
+    local t = (tr.dt or 0) + TICK
+    local ox, oy, oz = tr.ox or 0, tr.oy or 0, tr.oz or 0
+    local dx, dy, dz = tr.px - tr.qx, tr.py - tr.qy, tr.pz - tr.qz
+    local reach = (math.max(tr.speed or 0, math.sqrt(ox * ox + oy * oy + oz * oz)) + 2.0) * t
+    if dx * dx + dy * dy + dz * dz <= reach * reach
+       and segmentHitsBox(tr.qx, tr.qy, tr.qz, tr.px, tr.py, tr.pz, c, hx, hy, hz) then
+        return true
+    end
+    return segmentHitsBox(tr.qx, tr.qy, tr.qz, tr.qx + ox * t, tr.qy + oy * t, tr.qz + oz * t,
+                          c, hx, hy, hz)
+end
+
+-- A fast tracked crate that struck a pane's detection box this frame (glass
+-- breaking, ADR-036): its impact speed when the sweep hits, else nil.
+local function crateStrike(center, half, minSpeed)
+    for _, c in ipairs(roomCrates) do
+        local tr = crateTrack[c.name]
+        if tr and (tr.impact or 0) > minSpeed
+           and sweptHitsBox(tr, center, half.x + 0.3, half.y + 0.3, half.z + 0.3) then
+            return tr.impact, c.name
+        end
+    end
+    return nil
+end
+
 -- Resonance bells: hit hard enough and they RING (latched green signal any
 -- door can read); too soft answers a dull thunk — "harder". relatch bells
 -- re-arm after N seconds (R14's timed gate). Instruments, not enemies.
@@ -1040,8 +1083,7 @@ local function updateBells(dt)
             for _, c in ipairs(roomCrates) do
                 local tr = crateTrack[c.name]
                 if tr and tr.qx and (tr.impact or 0) > 6.0 then
-                    if segmentHitsBox(tr.qx, tr.qy, tr.qz, tr.px, tr.py, tr.pz, b.center,
-                                      b.half.x + 0.3, b.half.y + 0.3, b.half.z + 0.3) then
+                    if sweptHitsBox(tr, b.center, b.half.x + 0.3, b.half.y + 0.3, b.half.z + 0.3) then
                         if tr.impact >= b.ringSpeed then
                             state.bells[b.id] = true
                             b.relatchT = b.relatch
@@ -1103,9 +1145,22 @@ local function updateSockets(dt, pp)
         if state.sockets[s.id] == true then
             keepD2, keepDy = 0.30, 0.55
         end
+        -- ADR-036: crate positions come from this frame's tracking (read once
+        -- per crate, not once per crate per socket); only crates within the
+        -- seat's largest reach (keep or magnet) are looked at at all.
+        local reachMax = math.max(keepD2, 0.64)
+        if s.magnet and state.sockets[s.id] ~= true then
+            reachMax = math.max(reachMax, s.magnet * s.magnet)
+        end
+        local sx, sz = s.seat.x, s.seat.z
         for _, c in ipairs(roomCrates) do
-            if socketAccepts(s, c.name) and drone.carrying ~= c.name then
-                local at = forge.scene.getPosition(c.name)
+            local tr = crateTrack[c.name]
+            local qx, qz = sx, sz
+            if tr then qx, qz = tr.px, tr.pz end
+            local fx, fz = qx - sx, qz - sz
+            if fx * fx + fz * fz < reachMax and socketAccepts(s, c.name)
+               and drone.carrying ~= c.name then
+                local at = tr and vec3(tr.px, tr.py, tr.pz) or forge.scene.getPosition(c.name)
                 local dx, dy, dz = at.x - s.seat.x, at.y - s.seat.y, at.z - s.seat.z
                 local d2 = dx * dx + dz * dz
                 if d2 < keepD2 and math.abs(dy) < keepDy then
@@ -1125,7 +1180,9 @@ local function updateSockets(dt, pp)
                     end
                     if d2 < reach and math.abs(dy) < reachY and (tr and tr.speed or 0) < 3.5
                        and not nearPlayer then
-                        forge.scene.setPosition(c.name, moveTowards(at, s.seat, 3.0 * dt))
+                        local eased = moveTowards(at, s.seat, 3.0 * dt)
+                        forge.scene.setPosition(c.name, eased)
+                        if tr then tr.px, tr.py, tr.pz = eased.x, eased.y, eased.z end
                         for _, body in ipairs(forge.physics.overlap(at, vec3(0.3, 0.3, 0.3))) do
                             forge.physics.set_velocity(body, vec3(0, 0, 0))
                         end
@@ -1631,7 +1688,10 @@ local cores = { got = {}, n = 0, t = 0 }
 local function updateCores(dt, pp)
     cores.t = cores.t + dt
     for i, base in ipairs(CORE_POS) do
-        if not cores.got[i] then
+        -- ADR-036: a core more than 60 m off is out of sight (facility far
+        -- plane 100 m, rooms walled): it keeps its last bob until you return.
+        local fx, fz = base.x - pp.x, base.z - pp.z
+        if not cores.got[i] and fx * fx + fz * fz < 3600 then
             local name = "Core " .. i
             local pos = vec3(base.x, base.y + math.sin(cores.t * 1.7 + i) * 0.1, base.z)
             forge.scene.setPosition(name, pos)
@@ -1754,7 +1814,8 @@ local function updatePit(dt, pp)
         respawnPlayer()
     end
     for _, c in ipairs(roomCrates) do
-        local at = forge.scene.getPosition(c.name)
+        local tr = crateTrack[c.name] -- this frame's position (ADR-036)
+        local at = tr and vec3(tr.px, tr.py, tr.pz) or forge.scene.getPosition(c.name)
         if at.y < -0.9 and at.y > -4.0 and inPit(at) then
             forge.audio.play_at("assets/sounds/zap.wav", at, 1.0)
             forge.fx.burst(at, 24, ZAP_COL)
@@ -2088,7 +2149,6 @@ function onStart()
                            roomLight(r.z0 - 1.0) * 0.55, 9.0)
     end
     local red = vec3(2.5, 0.25, 0.15)
-    forge.render.light("emit_tut", laser.origin, red, 3.5)
     for _, lz in ipairs(lasers2) do
         forge.render.light("emit_" .. lz.id, lz.origin, red, 3.5)
     end
@@ -2165,7 +2225,8 @@ local function updateRespawn(p)
     end
     -- Crates that fell out come home (closes the corridor-void loss bug).
     for _, c in ipairs(roomCrates) do
-        if forge.scene.getPosition(c.name).y < voidY then
+        local tr = crateTrack[c.name] -- last frame's tracked height (ADR-036)
+        if (tr and tr.py or forge.scene.getPosition(c.name).y) < voidY then
             forge.scene.setPosition(c.name, c.pos)
         end
     end
@@ -2214,7 +2275,6 @@ function resetGame()
     drone.celebrateT = 0
     drone.trust = false -- the arc restarts with the run
     plate.pressed = false
-    laser.blocked = false
     curHint = nil -- re-push the hint on the first frame back
     -- Colour language resets EXPLICITLY: clearing the latches above skips the
     -- state-change handlers, so green things would stay green without this.
@@ -2236,7 +2296,6 @@ function resetGame()
     end
     forge.scene.setTexture("Exit Door", "metal_red")
     forge.scene.setTexture("Plate T", "metal_orange")
-    forge.scene.setTexture("Laser Receiver", "laser")
     -- Re-spawn shattered panes (each pane knows its own scale — Glass 10
     -- faces sideways, so the old shared z-thin scale no longer fits all).
     for _, gl in ipairs(glasses2) do
@@ -2312,33 +2371,26 @@ function onUpdate(dt)
                             moveTowards(forge.scene.getPosition(door.name), target,
                                         door.speed * dt))
 
-    local hitBody, hitDist = forge.physics.raycast(laser.origin, laser.dir, laser.maxDist)
-    local dist = hitDist or laser.maxDist
-    forge.scene.setPosition(laser.beamName,
-                            vec3(laser.origin.x + dist * 0.5, laser.origin.y, laser.origin.z))
-    forge.scene.setScale(laser.beamName, vec3(dist, 0.05, 0.05))
-    local receiverPos = forge.scene.getPosition(laser.receiver)
-    local blockedNow = dist < (receiverPos.x - laser.origin.x) - 0.3
-    if blockedNow ~= laser.blocked then
-        laser.blocked = blockedNow
-        forge.audio.play(blockedNow and "assets/sounds/grab.wav" or "assets/sounds/jump.wav")
-        forge.scene.setTexture(laser.receiver, blockedNow and "metal_green" or "laser")
-        forge.fx.burst(receiverPos, 8)
-        forge.log(blockedNow and "laser: BLOCKED" or "laser: circuit restored")
-    end
-
     if not glass.broken then
-        for _, body in ipairs(forge.physics.overlap(glass.center, glass.half)) do
-            local v = forge.physics.velocity(body)
-            local speed = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-            if speed > glass.breakSpeed then
-                glass.broken = true
-                forge.scene.destroy(glass.name)
-                forge.fx.burst(glass.center, 40)
-                forge.audio.play("assets/sounds/shatter.wav")
-                forge.log("glass: SHATTERED (impact " .. string.format("%.1f", speed) .. " m/s)")
-                break
+        -- ADR-036: a tracked crate whose sweep struck the pane counts even
+        -- when the physics already stopped it (a slow frame runs several ticks)
+        local speed = crateStrike(glass.center, glass.half, glass.breakSpeed)
+        if not speed then
+            for _, body in ipairs(forge.physics.overlap(glass.center, glass.half)) do
+                local v = forge.physics.velocity(body)
+                local sp = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+                if sp > glass.breakSpeed then
+                    speed = sp
+                    break
+                end
             end
+        end
+        if speed then
+            glass.broken = true
+            forge.scene.destroy(glass.name)
+            forge.fx.burst(glass.center, 40)
+            forge.audio.play("assets/sounds/shatter.wav")
+            forge.log("glass: SHATTERED (impact " .. string.format("%.1f", speed) .. " m/s)")
         end
     end
 
@@ -2356,7 +2408,10 @@ function onUpdate(dt)
     forge.render.light("spark", forge.scene.getPosition("Drone Eye"), vec3(0.3, 0.8, 2.2), 4.0)
 
     -- ---- Rooms 1-8 generic systems ----
+    -- ADR-036: plates, beams, doors and panes in another location (> 150 m
+    -- off in x) idle: their state holds until the player is back.
     for _, pl in ipairs(plates2) do
+        if math.abs(pl.center.x - pp.x) > ELSEWHERE_X then goto nextPlate end
         local raw = #forge.physics.overlap(pl.center, pl.half) > 0
                     or (pl.parkId ~= nil and droneAt(pl.parkId))
                     or (not pl.noPlayer and playerNear(pl.center, pl.half, pp))
@@ -2385,8 +2440,10 @@ function onUpdate(dt)
             forge.fx.burst(vec3(pl.center.x, pl.center.y + 0.15, pl.center.z), 8)
             forge.log("plate " .. pl.id .. (now and ": on" or ": off"))
         end
+        ::nextPlate::
     end
     for _, lz in ipairs(lasers2) do
+        if math.abs(lz.origin.x - pp.x) > ELSEWHERE_X then goto nextLaser end
         local range = lz.maxDist or 9.2
         local _, hd = forge.physics.raycast(lz.origin, vec3(1, 0, 0), range)
         local d2 = hd or range
@@ -2403,6 +2460,7 @@ function onUpdate(dt)
             forge.fx.burst(forge.scene.getPosition(rname), 8)
             forge.log("laser " .. lz.id .. (cut and ": blocked" or ": restored"))
         end
+        ::nextLaser::
     end
     for name, d in pairs(doors2) do
         local wantNow = d.cond()
@@ -2418,23 +2476,31 @@ function onUpdate(dt)
                 drone.celebrateT = 6.0
             end
         end
-        forge.scene.setPosition(name,
-                                moveTowards(forge.scene.getPosition(name),
-                                            d.want and d.open or d.closed, d.speed * dt))
+        local dTo = d.want and d.open or d.closed
+        local dAt = math.abs(dTo.x - pp.x) <= ELSEWHERE_X and forge.scene.getPosition(name) or dTo
+        if math.abs(dAt.x - dTo.x) + math.abs(dAt.y - dTo.y) + math.abs(dAt.z - dTo.z) > 1e-4 then
+            -- (ADR-036: a door at rest is not re-written every frame)
+            forge.scene.setPosition(name, moveTowards(dAt, dTo, d.speed * dt))
+        end
     end
     for _, gl in ipairs(glasses2) do
-        if not gl.broken then
-            for _, body in ipairs(forge.physics.overlap(gl.center, gl.half)) do
-                local v2 = forge.physics.velocity(body)
-                local sp = math.sqrt(v2.x * v2.x + v2.y * v2.y + v2.z * v2.z)
-                if sp > 4.5 then
-                    gl.broken = true
-                    forge.scene.destroy(gl.name)
-                    forge.fx.burst(gl.center, 40)
-                    forge.audio.play("assets/sounds/shatter.wav")
-                    forge.log(gl.name .. " SHATTERED")
-                    break
+        if not gl.broken and math.abs(gl.center.x - pp.x) <= ELSEWHERE_X then
+            local hit = crateStrike(gl.center, gl.half, 4.5) -- swept first (ADR-036)
+            if not hit then
+                for _, body in ipairs(forge.physics.overlap(gl.center, gl.half)) do
+                    local v2 = forge.physics.velocity(body)
+                    if math.sqrt(v2.x * v2.x + v2.y * v2.y + v2.z * v2.z) > 4.5 then
+                        hit = true
+                        break
+                    end
                 end
+            end
+            if hit then
+                gl.broken = true
+                forge.scene.destroy(gl.name)
+                forge.fx.burst(gl.center, 40)
+                forge.audio.play("assets/sounds/shatter.wav")
+                forge.log(gl.name .. " SHATTERED")
             end
         end
     end

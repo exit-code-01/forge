@@ -347,6 +347,8 @@ struct GameSettings {
     bool invertY = false;
     float masterVolume = 1.0f;
     bool fullscreen = true;  // ADR-035: a normal launch starts fullscreen
+    bool vsync = false;      // ADR-036: off = MAILBOX where the GPU has it, on = FIFO
+    bool showFps = false;    // ADR-036: the F3 frame-time overlay
     int savedCheckpoint = 1; // legacy Continue (pre save slots): >1 and no save file
     // Script-owned numbers (best time, data cores...) via forge.game.save.
     std::map<std::string, double> values;
@@ -374,6 +376,10 @@ GameSettings loadSettings(const char* path) {
                 s.masterVolume = std::clamp(std::stof(value), 0.0f, 1.0f);
             } else if (key == "fullscreen") {
                 s.fullscreen = value == "1";
+            } else if (key == "vsync") {
+                s.vsync = value == "1";
+            } else if (key == "show_fps") {
+                s.showFps = value == "1";
             } else if (key == "checkpoint") {
                 s.savedCheckpoint = std::max(1, std::stoi(value));
             } else if (!key.empty()) {
@@ -392,6 +398,8 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "invert_y=" << (s.invertY ? 1 : 0) << "\n"
         << "volume=" << s.masterVolume << "\n"
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
+        << "vsync=" << (s.vsync ? 1 : 0) << "\n"
+        << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
         << "checkpoint=" << s.savedCheckpoint << "\n";
     for (const auto& [key, value] : s.values) {
         out << key << "=" << value << "\n";
@@ -659,13 +667,13 @@ int main() {
         try {
             vulkan = std::make_unique<forge::VulkanContext>(window.requiredVulkanExtensions());
             renderer = std::make_unique<forge::Renderer>(window, *vulkan);
+            renderer->setVsync(settings.vsync); // ADR-036 (rebuilt at the first frame)
             ui = std::make_unique<forge::EditorUi>(window, *renderer);
         } catch (const std::exception& e) {
             FORGE_WARN("renderer unavailable: {} — running windowed without rendering", e.what());
         }
 
         forge::MeshHandle cubeMesh{};
-        forge::MeshHandle torusMesh{};
         forge::TextureHandle crateTexture{};
         forge::TextureHandle laserTexture{};
         forge::TextureHandle glassTexture{};
@@ -679,7 +687,6 @@ int main() {
         std::vector<forge::Model> models;
         std::unordered_map<std::string, uint32_t> modelByName;
         constexpr uint32_t cubeModel = 0;
-        uint32_t torusModel = cubeModel;
         std::unordered_map<std::string, forge::TextureHandle> textureByName;
         if (renderer) {
             std::vector<forge::Vertex> vertices;
@@ -716,9 +723,6 @@ int main() {
                     FORGE_ERROR("model '{}' skipped: {}", stem, e.what());
                 }
             }
-            // The P5 hot-reload demo mesh: the torus OBJ's single part.
-            torusModel = modelByName.at("torus");
-            torusMesh = models[torusModel].parts.at(0).mesh;
             // Every PNG in assets/textures/ is addressable by its stem, like
             // the models (upgrade pass) — new art lands with no host edits.
             for (const auto& entry : std::filesystem::directory_iterator("assets/textures")) {
@@ -832,7 +836,7 @@ int main() {
             const auto it = textureByName.find(name);
             return it != textureByName.end() ? it->second : checker;
         };
-        spawnEntity("Floor", {0.0f, -0.2f, 0.0f}, {14.0f, 0.4f, 14.0f}, cubeModel, concreteTexture,
+        spawnEntity("Floor", {0.0f, -0.2f, 0.0f}, {14.0f, 0.4f, 14.0f}, cubeModel, floorTexture,
                     {7.0f, 0.2f, 7.0f}, false);
         // North wall has the DOORWAY: two segments + a sliding Exit Door.
         spawnEntity("Wall NW", {-4.25f, 1.6f, -7.2f}, {6.3f, 3.6f, 0.4f}, cubeModel,
@@ -846,29 +850,16 @@ int main() {
         spawnEntity("Exit Door", {0.0f, 1.25f, -7.2f}, {2.2f, 2.5f, 0.32f}, meshOr("door"),
                     crateTexture, {1.1f, 1.25f, 0.16f}, false);
         spawnEntity("Exit Pad", {0.0f, -0.2f, -8.6f}, {3.0f, 0.4f, 2.6f}, cubeModel,
-                    concreteTexture, {1.5f, 0.2f, 1.3f}, false);
+                    floorTexture, {1.5f, 0.2f, 1.3f}, false);
         // Glass pane just behind the exit door: throw a crate through it.
         spawnEntity("Glass", {0.0f, 1.05f, -7.9f}, {2.2f, 2.1f, 0.12f}, cubeModel, glassTexture,
                     {1.1f, 1.05f, 0.06f}, false);
-        // Laser circuit across the room at chest height (indicator for now;
-        // rooms 1-3 wire it into puzzles). Beam is visual-only, Lua-driven.
-        spawnEntity("Laser Emitter", {-6.9f, 1.1f, -5.0f}, {0.3f, 0.3f, 0.3f}, meshOr("emitter"),
-                    laserTexture, {0.15f, 0.15f, 0.15f}, false);
-        spawnEntity("Laser Receiver", {6.9f, 1.1f, -5.0f}, {0.3f, 0.3f, 0.3f}, meshOr("receiver"),
-                    laserTexture, {0.15f, 0.15f, 0.15f}, false);
-        spawnEntity("Laser Beam", {0.0f, 1.1f, -5.0f}, {13.2f, 0.05f, 0.05f}, cubeModel,
-                    laserTexture, glm::vec3(0.0f), false); // no collider
         spawnEntity("Wall S", {0.0f, 1.6f, 7.2f}, {14.8f, 3.6f, 0.4f}, cubeModel, concreteTexture,
                     {7.4f, 1.8f, 0.2f}, false);
         spawnEntity("Wall E", {7.2f, 1.6f, 0.0f}, {0.4f, 3.6f, 14.8f}, cubeModel, concreteTexture,
                     {0.2f, 1.8f, 7.4f}, false);
         spawnEntity("Wall W", {-7.2f, 1.6f, 0.0f}, {0.4f, 3.6f, 14.8f}, cubeModel, concreteTexture,
                     {0.2f, 1.8f, 7.4f}, false);
-        // Step (walkable, tests step-offset) and ledge (needs the elevator).
-        spawnEntity("Step", {3.0f, 0.15f, 2.0f}, {2.4f, 0.3f, 2.4f}, cubeModel, concreteTexture,
-                    {1.2f, 0.15f, 1.2f}, false);
-        spawnEntity("Ledge", {5.5f, 1.1f, -5.5f}, {3.0f, 2.2f, 3.0f}, cubeModel, concreteTexture,
-                    {1.5f, 1.1f, 1.5f}, false);
         // Throwables — Crate A sits dead ahead of the spawn look direction.
         spawnEntity("Crate A", {0.0f, 0.4f, 2.5f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"),
                     crateTexture, {0.25f, 0.25f, 0.25f}, true, 0.3f);
@@ -876,11 +867,9 @@ int main() {
                     crateTexture, {0.25f, 0.25f, 0.25f}, true, 0.3f);
         spawnEntity("Crate C", {1.3f, 0.4f, 0.8f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"),
                     crateTexture, {0.25f, 0.25f, 0.25f}, true, 0.3f);
-        // Tutorial pressure plate (scene.lua animates it sinking) + the mascot.
+        // Tutorial pressure plate (scene.lua animates it sinking).
         spawnEntity("Plate T", {-3.0f, 0.05f, 2.0f}, {1.4f, 0.1f, 1.4f}, meshOr("plate"),
                     crateTexture, {0.7f, 0.05f, 0.7f}, false);
-        spawnEntity("Torus", {-3.5f, 0.27f, -3.5f}, {1.0f, 1.0f, 1.0f}, torusModel, crateTexture,
-                    {0.85f, 0.25f, 0.85f}, false);
         // UNIT-7's gravity glove (week 11): the first-person viewmodel. No
         // collider — pure presentation, re-posed every frame from the camera.
         // Orange by the colour law: the glove IS the interact verb.
@@ -890,22 +879,6 @@ int main() {
 
         forge::Audio audio;
         forge::fx::ParticleEmitter sparks;
-
-        // The elevator: keyframe-animated platform (P8) rides up to the ledge.
-        // Upgrade pass: a KINEMATIC body now — it carries its rider with a real
-        // velocity instead of teleporting out from under them (ADR-020 debt).
-        const forge::SpawnOptions platformOptions{.kinematic = true};
-        const auto platformEntity =
-            spawnEntity("Elevator", {3.2f, 0.15f, -5.5f}, {1.8f, 0.3f, 1.8f}, cubeModel,
-                        crateTexture, {0.9f, 0.15f, 0.9f}, false, 0.3f, &platformOptions);
-        forge::anim::Clip platformClip;
-        platformClip.positionKeys = {
-            {0.0f, {3.2f, 0.15f, -5.5f}},
-            {3.0f, {3.2f, 2.05f, -5.5f}},
-            {4.5f, {3.2f, 2.05f, -5.5f}}, // dwell at the top
-            {7.5f, {3.2f, 0.15f, -5.5f}},
-        };
-        float animTime = 0.0f;
 
         // Glove viewmodel clips (week 11): keys live in CAMERA space
         // (x = right, y = up, z = along look) and both clips end back at
@@ -1355,7 +1328,8 @@ int main() {
         script.onSaveValue = [&](const std::string& key, double value) {
             // Reserved keys belong to the host's own settings.
             if (key == "sensitivity" || key == "invert_y" || key == "volume" ||
-                key == "fullscreen" || key == "checkpoint" ||
+                key == "fullscreen" || key == "checkpoint" || key == "vsync" ||
+                key == "show_fps" ||
                 key.find('=') != std::string::npos) {
                 return;
             }
@@ -1512,10 +1486,9 @@ int main() {
         float camDist = 7.0f;
         const glm::vec3 camTarget{0.0f, 0.3f, 0.0f};
 
-        // Edit assets/textures/crate.png, assets/models/torus.obj, or
-        // assets/scripts/scene.lua while this runs — changes land in ~0.5 s.
+        // Edit assets/textures/crate.png or assets/scripts/scene.lua while
+        // this runs — changes land in ~0.5 s.
         FileWatcher crateWatch{"assets/textures/crate.png"};
-        FileWatcher torusWatch{"assets/models/torus.obj"};
         FileWatcher scriptWatch{mainScript};
         // Script modules (ADR-031): every forge.include'd file is watched too.
         // A changed module re-runs the MAIN script, which re-includes it —
@@ -1534,6 +1507,29 @@ int main() {
         auto lastTime = std::chrono::steady_clock::now();
         auto lastPoll = lastTime;
         auto lastDevPoll = lastTime;
+        // ---- ADR-036: frame-time accounting for the F3 overlay. Sums over a
+        // half-second window, shown as that window's averages (and max).
+        // FORGE_PERFLOG=1 also logs a line every 2 s (the harness reads it).
+        struct PerfWindow {
+            int frames = 0;
+            float frameMs = 0, maxMs = 0, scriptMs = 0, physicsMs = 0, buildMs = 0,
+                  renderMs = 0, waitMs = 0, gpuMs = 0;
+        };
+        PerfWindow perfAcc;
+        PerfWindow perfShown;
+        float perfClock = 0.0f;
+        float perfLogClock = 0.0f;
+        PerfWindow perfLogAcc;
+        const bool perfLog = std::string(envOr("FORGE_PERFLOG", "")) == "1";
+        using PerfClock = std::chrono::steady_clock;
+        const auto msSince = [](PerfClock::time_point t0) {
+            return std::chrono::duration<float, std::milli>(PerfClock::now() - t0).count();
+        };
+        float physicsMsFrame = 0.0f; // character move + physics step, this frame
+        // Reused every frame (capacity kept: no per-frame allocation).
+        std::vector<forge::DrawItem> frameItems;
+        std::vector<glm::mat4> frameJoints;
+        std::vector<forge::PointLight> frameLights;
         auto& input = window.input();
         while (!window.shouldClose()) {
             window.pollEvents();
@@ -1576,6 +1572,11 @@ int main() {
                 (altDown && input.wasKeyPressed(forge::Key::Enter))) {
                 setFullscreen(!window.isFullscreen());
             }
+            // F3: frame-time overlay (ADR-036), in every state; persisted.
+            if (input.wasKeyPressed(forge::Key::F3)) {
+                settings.showFps = !settings.showFps;
+                saveSettings(kSettingsPath, settings);
+            }
             // ---- Menu FSM input. In the editor (TAB, dev only), Esc keeps
             // its old meaning: quit. In play: Playing -> Paused; in a menu,
             // Esc backs out (confirm -> screen -> main); on the pause main
@@ -1613,7 +1614,8 @@ int main() {
             const auto now = std::chrono::steady_clock::now();
             // Clamp: a hitch (window drag, breakpoint) must not hand gameplay a
             // multi-second step — timers and springs explode on those.
-            const float dt = std::min(std::chrono::duration<float>(now - lastTime).count(), 0.1f);
+            const float dtRaw = std::chrono::duration<float>(now - lastTime).count();
+            const float dt = std::min(dtRaw, 0.1f);
             lastTime = now;
 
             forge::Camera camera{};
@@ -1666,7 +1668,11 @@ int main() {
                     } else {
                         player.jumpBuffer = std::max(player.jumpBuffer - dt, 0.0f);
                     }
-                    if (physics.moveCharacter(move * speed, player.jumpBuffer > 0.0f, dt)) {
+                    const auto moveStart = PerfClock::now();
+                    const bool jumpedNow =
+                        physics.moveCharacter(move * speed, player.jumpBuffer > 0.0f, dt);
+                    physicsMsFrame += msSince(moveStart);
+                    if (jumpedNow) {
                         player.jumpBuffer = 0.0f;
                         audio.play("assets/sounds/jump.wav");
                     }
@@ -1935,6 +1941,9 @@ int main() {
                 } else {
                     uiIo.ConfigFlags &= ~kNoMouse;
                 }
+                // ADR-036: HUD + menus are laid out for a 720-px-tall screen
+                // and scaled to the framebuffer (1080p = 1.5x, crisp text).
+                ui->setScale(std::max(static_cast<float>(window.height()) / 720.0f, 1.0f));
                 ui->beginFrame();
                 ImGuizmo::BeginFrame();
 
@@ -2022,6 +2031,44 @@ int main() {
                         toast.left -= simRun ? dt : 0.0f;
                     }
                     std::erase_if(toasts, [](const Toast& t) { return t.left <= 0.0f; });
+                }
+
+                // ---- F3 frame-time overlay (ADR-036), HUD style, bottom-left
+                // above the controls legend: last half-second's averages.
+                if (settings.showFps && perfShown.frames > 0) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    ImDrawList* draw = ImGui::GetForegroundDrawList();
+                    const PerfWindow& w = perfShown;
+                    const float n = static_cast<float>(w.frames);
+                    const float avg = w.frameMs / n;
+                    const forge::Renderer::FrameStats* rs =
+                        renderer ? &renderer->frameStats() : nullptr;
+                    char lines[3][160];
+                    std::snprintf(lines[0], sizeof(lines[0]),
+                                  "%.0f fps   %.1f ms  (max %.1f)   %s", 1000.0f / std::max(avg, 0.01f),
+                                  avg, w.maxMs, renderer ? renderer->presentModeName() : "-");
+                    std::snprintf(lines[1], sizeof(lines[1]),
+                                  "cpu  script %.1f  physics %.1f  draw build %.1f  render %.1f",
+                                  w.scriptMs / n, w.physicsMs / n, w.buildMs / n, w.renderMs / n);
+                    std::snprintf(lines[2], sizeof(lines[2]),
+                                  "gpu %.1f  wait %.1f   draws %u/%u  shadow %u", w.gpuMs / n,
+                                  w.waitMs / n, rs ? rs->drawn : 0u, rs ? rs->items : 0u,
+                                  rs ? rs->shadowDraws : 0u);
+                    float width = 0.0f;
+                    for (const char* l : lines) {
+                        width = std::max(width, ImGui::CalcTextSize(l).x);
+                    }
+                    const float lineH = ImGui::GetTextLineHeight() + 3.0f;
+                    const ImVec2 a{12.0f, io.DisplaySize.y - 40.0f - 3.0f * lineH - 12.0f};
+                    draw->AddRectFilled({a.x - 6.0f, a.y - 6.0f},
+                                        {a.x + width + 6.0f, a.y + 3.0f * lineH + 3.0f},
+                                        IM_COL32(0, 0, 0, 115), 5.0f);
+                    const ImU32 fpsCol = avg <= 17.5f   ? IM_COL32(120, 220, 140, 235)
+                                         : avg <= 34.0f ? IM_COL32(255, 200, 110, 235)
+                                                        : IM_COL32(255, 120, 100, 235);
+                    draw->AddText(a, fpsCol, lines[0]);
+                    draw->AddText({a.x, a.y + lineH}, IM_COL32(255, 255, 255, 200), lines[1]);
+                    draw->AddText({a.x, a.y + 2.0f * lineH}, IM_COL32(255, 255, 255, 200), lines[2]);
                 }
 
                 // ---- Menu overlays (week 6; save/load + options, ADR-035).
@@ -2144,6 +2191,25 @@ int main() {
                             .adjust = [toggleInvert](int) { toggleInvert(); };
                         MenuItem& vol = row("Volume", nullptr);
                         vol.value = &settings.masterVolume;
+                        // ADR-036: VSync On = FIFO; Off = MAILBOX (no tearing,
+                        // lower latency) where the GPU offers it.
+                        const auto toggleVsync = [&]() {
+                            settings.vsync = !settings.vsync;
+                            if (renderer) {
+                                renderer->setVsync(settings.vsync);
+                            }
+                            saveSettings(kSettingsPath, settings);
+                        };
+                        row(std::string("VSync    ") + (settings.vsync ? "On" : "Off"),
+                            toggleVsync)
+                            .adjust = [toggleVsync](int) { toggleVsync(); };
+                        const auto toggleFps = [&]() {
+                            settings.showFps = !settings.showFps;
+                            saveSettings(kSettingsPath, settings);
+                        };
+                        row(std::string("Show FPS    ") + (settings.showFps ? "On" : "Off"),
+                            toggleFps)
+                            .adjust = [toggleFps](int) { toggleFps(); };
                         row("Back", back);
                     } else if (gameState == GameState::Title) {
                         if (newest >= 0) {
@@ -2344,7 +2410,7 @@ int main() {
                             }
                             ImGui::Spacing();
                         }
-                        ImGui::TextDisabled("ESC resume   F11 fullscreen");
+                        ImGui::TextDisabled("ESC resume   F11 fullscreen   F3 fps");
                     } else if (menuScreen == MenuScreen::Main && gameState == GameState::Title) {
                         if (newest >= 0) {
                             const SaveInfo& s = slotInfo[static_cast<size_t>(newest)];
@@ -2488,30 +2554,22 @@ int main() {
             // menu (or the editor's Pause). Step runs exactly one 60 Hz tick.
             // Typing in the UI suppresses gameplay input (the script polls keys).
             const bool typing = ui && ui->wantCaptureKeyboard();
+            float scriptMsFrame = 0.0f;
             if (simRun) {
                 if (!typing) {
+                    const auto scriptStart = PerfClock::now();
                     script.update(dt); // gameplay decides first...
+                    scriptMsFrame = msSince(scriptStart);
                 }
+                const auto physicsStart = PerfClock::now();
                 physics.update(dt); // ...then the world reacts
+                physicsMsFrame += msSince(physicsStart);
             } else if (stepOnce) {
                 stepOnce = false;
                 physics.update(1.0f / 60.0f);
             }
             audio.update(); // reap finished one-shot voices (loops persist)
 
-            // Keyframe animation drives the platform; the collider rides
-            // along via teleport (a kinematic body is the proper follow-up,
-            // noted in ADR-020). A frozen sim freezes animation too.
-            if (simRun || stepOnce) {
-                animTime += dt;
-            }
-            if (scene.alive(platformEntity)) {
-                auto& pt = scene.get<TransformC>(platformEntity);
-                pt.position = platformClip.samplePosition(animTime);
-                if (auto* pb = scene.tryGet<BodyC>(platformEntity)) {
-                    physics.moveKinematic(pb->id, pt.position);
-                }
-            }
             sparks.update(simRun ? dt : 0.0f);
             // Skeletal animation advances with the sim (frozen behind menus),
             // after the script had its say this frame.
@@ -2525,10 +2583,6 @@ int main() {
                 crateWatch.poll([&](const std::string& path) {
                     const auto img = forge::assets::loadImage(path);
                     renderer->updateTexture(crateTexture, img.width, img.height, img.rgba);
-                });
-                torusWatch.poll([&](const std::string& path) {
-                    const auto data = forge::assets::loadMesh(path);
-                    renderer->updateMesh(torusMesh, data.vertices, data.indices);
                 });
                 scriptWatch.poll([&](const std::string& path) {
                     if (script.runFile(path)) {
@@ -2562,20 +2616,61 @@ int main() {
                 }
             }
 
+            float buildMsFrame = 0.0f;
+            float renderMsFrame = 0.0f;
             if (renderer) {
+                const auto buildStart = PerfClock::now();
                 // The frame's draw list, straight from the scene: physics
                 // owns dynamic transforms, TransformC owns everything else.
-                std::vector<forge::DrawItem> items;
                 // Every animated entity's palette, back to back (ADR-030).
-                std::vector<glm::mat4> joints;
+                // Culling (ADR-036): here, a coarse distance test per entity
+                // (nothing past the far plane becomes a DrawItem: the other
+                // locations cost no build work); the renderer then culls the
+                // survivors against the camera frustum.
+                frameItems.clear();
+                frameJoints.clear();
+                const glm::vec3 camPos = camera.position;
+                const float farPlane = camera.farPlane;
                 scene.each<TransformC, MeshRendererC>([&](forge::ecs::Entity e, TransformC& t,
                                                           MeshRendererC& mr) {
+                    if (mr.model >= models.size()) {
+                        return;
+                    }
+                    const forge::Model& m = models[mr.model];
                     glm::mat4 model;
-                    if (auto* body = scene.tryGet<BodyC>(e);
-                        body != nullptr && (body->dynamic || body->kinematic)) {
-                        model =
-                            physics.bodyTransform(body->id) * glm::scale(glm::mat4(1.0f), t.scale);
-                    } else {
+                    float px = t.position.x;
+                    float py = t.position.y;
+                    float pz = t.position.z;
+                    const auto* body = scene.tryGet<BodyC>(e);
+                    const bool moving = body != nullptr && (body->dynamic || body->kinematic);
+                    if (moving) { // the interpolated render pose (ADR-036)
+                        model = physics.renderTransform(body->id) *
+                                glm::scale(glm::mat4(1.0f), t.scale);
+                        px = model[3][0];
+                        py = model[3][1];
+                        pz = model[3][2];
+                    }
+                    { // plain floats: this runs per entity per frame (debug build)
+                        const float cx = 0.5f * (m.boundsMin.x + m.boundsMax.x);
+                        const float cy = 0.5f * (m.boundsMin.y + m.boundsMax.y);
+                        const float cz = 0.5f * (m.boundsMin.z + m.boundsMax.z);
+                        const float hx = 0.5f * (m.boundsMax.x - m.boundsMin.x);
+                        const float hy = 0.5f * (m.boundsMax.y - m.boundsMin.y);
+                        const float hz = 0.5f * (m.boundsMax.z - m.boundsMin.z);
+                        const float sc = std::max(std::abs(t.scale.x),
+                                                  std::max(std::abs(t.scale.y), std::abs(t.scale.z)));
+                        const float reach = (std::sqrt(cx * cx + cy * cy + cz * cz) +
+                                             std::sqrt(hx * hx + hy * hy + hz * hz)) *
+                                            sc;
+                        const float dx = px - camPos.x;
+                        const float dy = py - camPos.y;
+                        const float dz = pz - camPos.z;
+                        const float lim = farPlane + reach;
+                        if (dx * dx + dy * dy + dz * dz > lim * lim) {
+                            return; // wholly past the far plane
+                        }
+                    }
+                    if (!moving) {
                         model = trs(t);
                     }
                     glm::vec3 emissive = mr.emissive;
@@ -2584,10 +2679,10 @@ int main() {
                     }
                     uint32_t jointOffset = forge::DrawItem::kNoJoints;
                     if (const auto* a = scene.tryGet<AnimatorC>(e); a != nullptr) {
-                        if (joints.size() + a->animator.jointCount() <=
+                        if (frameJoints.size() + a->animator.jointCount() <=
                             forge::Renderer::kMaxJoints) {
-                            jointOffset = static_cast<uint32_t>(joints.size());
-                            a->animator.appendPalette(joints);
+                            jointOffset = static_cast<uint32_t>(frameJoints.size());
+                            a->animator.appendPalette(frameJoints);
                         } else if (!jointBudgetWarned) {
                             jointBudgetWarned = true; // the rest draw in bind pose
                             FORGE_WARN("joint palette full ({} matrices): extra animated "
@@ -2595,17 +2690,14 @@ int main() {
                                        forge::Renderer::kMaxJoints);
                         }
                     }
-                    if (mr.model < models.size()) {
-                        forge::appendModelDraws(items, models[mr.model], model,
-                                                forge::ModelLook{mr.texture, mr.textureOverride,
-                                                                 emissive, mr.tint, mr.roughness,
-                                                                 mr.metallic},
-                                                jointOffset);
-                    }
+                    forge::appendModelDraws(frameItems, m, model,
+                                            forge::ModelLook{mr.texture, mr.textureOverride,
+                                                             emissive, mr.tint, mr.roughness,
+                                                             mr.metallic},
+                                            jointOffset);
                 });
                 // Local lights: nearest-first to the camera, capped.
-                std::vector<forge::PointLight> frameLights;
-                frameLights.reserve(lights.size());
+                frameLights.clear();
                 for (const auto& [id, light] : lights) {
                     frameLights.push_back(light);
                 }
@@ -2623,8 +2715,54 @@ int main() {
                     frameLights.resize(forge::Renderer::kMaxPointLights);
                 }
                 renderer->setPointLights(frameLights);
-                sparks.appendDrawItems(items, cubeMesh, crateTexture);
-                renderer->drawFrame(camera, items, joints);
+                sparks.appendDrawItems(frameItems, cubeMesh, crateTexture);
+                buildMsFrame = msSince(buildStart);
+                const auto renderStart = PerfClock::now();
+                renderer->drawFrame(camera, frameItems, frameJoints);
+                renderMsFrame = msSince(renderStart);
+            }
+
+            // ---- ADR-036 frame accounting (shown by the F3 overlay next frame).
+            {
+                const forge::Renderer::FrameStats* rs =
+                    renderer ? &renderer->frameStats() : nullptr;
+                const float frameMs = dtRaw * 1000.0f;
+                for (PerfWindow* w : {&perfAcc, &perfLogAcc}) {
+                    ++w->frames;
+                    w->frameMs += frameMs;
+                    w->maxMs = std::max(w->maxMs, frameMs);
+                    w->scriptMs += scriptMsFrame;
+                    w->physicsMs += physicsMsFrame;
+                    w->buildMs += buildMsFrame;
+                    w->renderMs += renderMsFrame;
+                    w->waitMs += rs ? rs->waitMs + rs->presentMs : 0.0f;
+                    w->gpuMs += rs ? std::max(rs->gpuMs, 0.0f) : 0.0f;
+                }
+                physicsMsFrame = 0.0f;
+                perfClock += dtRaw;
+                if (perfClock >= 0.5f) {
+                    perfShown = perfAcc;
+                    perfAcc = PerfWindow{};
+                    perfClock = 0.0f;
+                }
+                perfLogClock += dtRaw;
+                if (perfLog && perfLogClock >= 2.0f) {
+                    const PerfWindow& w = perfLogAcc;
+                    const float n = static_cast<float>(std::max(w.frames, 1));
+                    const glm::vec3 eye = camera.position;
+                    FORGE_INFO("perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
+                               "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
+                               "{:.2f} | items {} drawn {} shadow {} texbinds {} {} | at "
+                               "({:.0f} {:.0f} {:.0f})",
+                               w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n,
+                               w.physicsMs / n, w.buildMs / n, w.renderMs / n, w.waitMs / n,
+                               w.gpuMs / n, rs ? rs->items : 0u, rs ? rs->drawn : 0u,
+                               rs ? rs->shadowDraws : 0u, rs ? rs->textureBinds : 0u,
+                               renderer ? renderer->presentModeName() : "-", eye.x, eye.y,
+                               eye.z);
+                    perfLogAcc = PerfWindow{};
+                    perfLogClock = 0.0f;
+                }
             }
         }
     } catch (const std::exception& e) {

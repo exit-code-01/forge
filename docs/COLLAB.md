@@ -45,6 +45,7 @@ The README says `build/bin`; the presets actually output to `build\debug\bin`.
   ```
   Lines look like `[lua] T> PASS p2 the run ends (win screen) [2.3s]`; a finished run ends with `T> DONE`. Need zero `T> FAIL` and PASS counts of 61 / 126 / 111 / 16 (test_all / test_surface / test_spillway / test_mesh). If DONE never appears, raise the seconds argument (slower GPU) and report it.
 - `tools/dev/gui.py` (Windows, ctypes): `cap <png>`, `key <name>`, `look dx dy`, `resize w h`, `rect`, for the window "Forge Sandbox".
+- Frame time (ADR-036): `cp tools/dev/perf_probe.lua build/_start.lua && FORGE_PERFLOG=1 bash tools/dev/rundev.sh 55` prints `T> PERF` for R1, R17, Surface, Spillway; `FORGE_PERFLOG=1` adds a `perf:` CPU/GPU split every 2 s. In-game: F3. A laptop on battery may be driver-capped (this one: 30 fps in every present mode).
 
 **Gotchas**
 - `cmake`/`ninja`/`cl` fail unless the MSVC environment (vcvars64) is loaded in that shell.

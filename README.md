@@ -35,6 +35,7 @@ sudo apt install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
 | Q, F, E, R | park/recall SPARK, send SPARK where you aim, use, respawn (and reset the room) |
 | ESC | pause menu (Resume, Save Game, Load Game, Options, Quit to Title, Quit to Desktop); in a menu: back |
 | F11 or Alt+Enter | toggle fullscreen (saved in `settings.ini`, on by default) |
+| F3 | frame-time overlay: fps, frame ms, CPU split, GPU ms (also Options > Show FPS; saved) |
 
 Menus work with the mouse or the keyboard: Up/Down (or W/S) select, Enter
 confirms, Left/Right (or A/D) change a setting. The title menu offers Continue
@@ -44,6 +45,8 @@ data cores, run time and mission progress, and loading resumes at the last
 checkpoint reached. Saves are `saves/auto.sav` and `saves/slot1..3.sav` next to
 `settings.ini` (`build/_saves/` in dev runs). Losing focus (alt-tab) pauses the
 game. TAB (the scene editor) exists only with `FORGE_DEV` or `FORGE_EDITOR=1`.
+Options also has VSync: Off (the default) presents in MAILBOX mode where the GPU
+offers it (no tearing, lowest latency), On is classic FIFO vsync.
 
 ## Packaging
 
