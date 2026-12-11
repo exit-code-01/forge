@@ -62,6 +62,13 @@ public:
     // window has a 0x0 framebuffer: skip rendering and waitEvents() instead
     // of spinning.
     [[nodiscard]] bool isFocused() const { return m_focused; }
+    // True once per focus loss, even if focus came back within the same poll
+    // (the latch is set by the callback; reading clears it).
+    [[nodiscard]] bool consumeFocusLost() {
+        const bool lost = m_focusLost;
+        m_focusLost = false;
+        return lost;
+    }
     [[nodiscard]] bool isMinimized() const;
     void waitEvents(double timeoutSeconds); // blocks until an event or the timeout
 
@@ -87,6 +94,7 @@ private:
     uint32_t m_width = 0;
     uint32_t m_height = 0;
     bool m_focused = true;
+    bool m_focusLost = false;
     // Windowed rect to restore when leaving fullscreen.
     int m_windowedX = 0;
     int m_windowedY = 0;

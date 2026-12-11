@@ -1276,3 +1276,60 @@ lookup per crate per socket), draw build 10.5 ms, render 4-9 ms.
   battery this laptop's NVIDIA driver holds every mode (FIFO, MAILBOX, even
   IMMEDIATE) at exactly 33.3 ms; release at 1920x1080 then shows CPU
   1.4-1.9 ms and GPU 2-10 ms per frame.
+
+## ADR-037 — Review fixes to ADR-035/036: whole-file saves, the outro save, conservative culling, VSync on, menu frame cap
+
+An external review of ADR-035 (saves/menus) and ADR-036 (frame rate) found
+eight problems; each was confirmed in the code and fixed. Amends ADR-036
+(2026-12-11): the present-mode default and the CPU cull below replace what
+ADR-036 says about them.
+
+- **Saves are written whole.** The temp file is flushed and closed with each
+  step checked, then renamed over the old save; any failure deletes the temp,
+  keeps the previous file and returns false. A failed autosave shows one
+  "Autosave failed" toast per failure streak; the next checkpoint retries.
+- **Saves are checked whole before a load touches the run.** The payload
+  (after the host's `saved=`/`saved_unix=` stamp) starts `version=1` and ends
+  with the sentinel `end=1`; `parseSave` (scene.lua) also needs every
+  required key, parseable numbers and a checkpoint this build has.
+  `loadGame` returns false and changes nothing on a bad file. The host asks
+  the script (`ScriptEngine::evalBool/evalString`, new): `saveValid(slot)`
+  labels a slot "Damaged", `continueSlot()` names the newest VALID save
+  (none: the legacy settings.ini `checkpoint=` Continue, as before), and the
+  menu enters Playing only when `loadGame` returned true (else a toast).
+  ADR-035 saves without `end=1` count as damaged (no player has any).
+- **The outro save.** Talking to the caravan completes CROSSING and starts a
+  4.5 s timer to the win screen; a save made inside those seconds loaded into
+  a run with nothing left to do. `SPILLWAY.resume` now re-arms the finale
+  when CROSSING is complete and the run is not won.
+- **Hit sweeps respect the level.** `sweptHitsBox` no longer counts a segment
+  (real or extrapolated) whose path to the target's box is blocked by a
+  static/kinematic body: `forge.physics.raycast(o, d, max, true)` (new
+  optional argument, `PhysicsWorld::raycast(..., ignoreDynamic)`) sees only
+  the level, so the crate itself and other props never block. Tracking drops
+  a crate's history on a warp (a jump no seen speed covers, `sendHome`, void
+  recovery) and on a pickup, so nothing is extrapolated across either.
+- **The CPU pre-cull is conservative.** ADR-036 compared radial distance with
+  the far plane, which drops things near the screen corners. An entity is now
+  kept if it lies within the shadowed range (min(shadow distance, far) x
+  sqrt(1 + k^2), k = tan(half vFOV) x sqrt(1 + aspect^2): the farthest point
+  a cascade shades, so off-screen casters stay), or if its sphere is not
+  wholly past the far plane in view depth and not wholly outside the cone of
+  half-angle atan(k) that holds the frustum. Animated entities are never
+  pre-culled. The renderer's frustum and per-cascade caster culls stay the
+  precise tests. `Renderer::shadowDistance()` (new) exposes the range.
+- **Swapchain rebuild at 0x0.** `recreateSwapchain` re-checks the framebuffer
+  and the surface's current extent after `vkDeviceWaitIdle` and before
+  destroying anything; at 0x0 it returns false with `needRecreate` kept, and
+  the frame retries after restore.
+- **A charge never survives a pause.** Focus loss and every menu state disarm
+  the glove charge (`chargePress`, `chargeTime`, throw speed) and call
+  scene.lua `cancelCharge()` (the whine stops now: scripts are frozen behind
+  a menu). The held prop stays held; the next throw needs a fresh press.
+- **Present mode and frame cap.** VSync is ON by default (FIFO); Options >
+  VSync Off asks for MAILBOX where available. Whatever the mode, the
+  Title/Paused/Won menus and an unfocused window render at ~30 fps (the rest
+  of each 33 ms is slept, not spun); minimised already sleeps on the event
+  queue. Dev/autoplay harness runs are never capped and keep simulating
+  unfocused. A settings.ini written by the ADR-036 build already holds
+  `vsync=0`; that file keeps MAILBOX until changed in Options.

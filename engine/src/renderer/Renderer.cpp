@@ -529,7 +529,7 @@ struct Renderer::Impl {
                                               VkFormat colorFormat, bool additive) const;
     void createFrameObjects();
     void createImageSemaphores();
-    void recreateSwapchain();
+    [[nodiscard]] bool recreateSwapchain();
     void writeMaterialSet(TextureEntry& entry) const;
     void buildMeshEntry(std::span<const Vertex> vertices, std::span<const uint32_t> indices,
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
@@ -1399,8 +1399,51 @@ void Renderer::Impl::createImageSemaphores() {
     }
 }
 
-void Renderer::Impl::recreateSwapchain() {
+// false: the surface is 0x0 (minimised, possibly DURING the wait below) or
+// creation failed retryably: needRecreate stays set and the next frame
+// retries (after a failed CREATE the swapchain and its targets stay absent
+// until then; drawFrame returns early while that is so).
+bool Renderer::Impl::recreateSwapchain() {
     device->waitIdle();
+    // Re-check AFTER the wait and BEFORE destroying anything: a minimise can
+    // land while the GPU drains, and the surface caps (what the swapchain is
+    // built from) may read 0x0 even when GLFW's size has not caught up.
+    const VkExtent2D extent = framebufferExtent(window);
+    VkSurfaceCapabilitiesKHR caps{};
+    VkResult capsResult =
+        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), surface, &caps);
+    if (capsResult == VK_ERROR_SURFACE_LOST_KHR) {
+        // The surface itself is gone (not a minimise): the swapchain must die
+        // first, then the surface is rebuilt from the window exactly as in the
+        // constructor, and the query retried once.
+        FORGE_WARN("surface lost; recreating VkSurfaceKHR");
+        for (const VkSemaphore s : renderFinished) {
+            vkDestroySemaphore(device->device(), s, nullptr);
+        }
+        renderFinished.clear();
+        destroyPostTargets();
+        destroyDepthResources();
+        swapchain.reset();
+        swapchainFor = {0, 0};
+        vkDestroySurfaceKHR(context.instance(), surface, nullptr);
+        surface = VK_NULL_HANDLE;
+        if (glfwCreateWindowSurface(context.instance(), window.nativeHandle(), nullptr, &surface) !=
+            VK_SUCCESS) {
+            throw std::runtime_error("fatal: surface lost and glfwCreateWindowSurface failed");
+        }
+        caps = {};
+        capsResult = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), surface, &caps);
+    }
+    if (capsResult != VK_SUCCESS) {
+        throw std::runtime_error("fatal: vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed (" +
+                                 std::to_string(static_cast<int>(capsResult)) + ")");
+    }
+    const bool capsZero = caps.currentExtent.width != UINT32_MAX &&
+                          (caps.currentExtent.width == 0 || caps.currentExtent.height == 0);
+    if (extent.width == 0 || extent.height == 0 || capsZero) {
+        needRecreate = true;
+        return false;
+    }
     for (const VkSemaphore s : renderFinished) {
         vkDestroySemaphore(device->device(), s, nullptr);
     }
@@ -1409,9 +1452,17 @@ void Renderer::Impl::recreateSwapchain() {
     destroyDepthResources();
     swapchain.reset(); // old swapchain must die before the surface is reused
 
-    const VkExtent2D extent = framebufferExtent(window);
-    swapchain =
-        std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height, vsync);
+    try {
+        swapchain =
+            std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height, vsync);
+    } catch (const SwapchainRetry& e) {
+        // Pending rebuild: no swapchain, no targets; drawFrame skips frames
+        // (this returns false) until a later attempt succeeds.
+        FORGE_WARN("swapchain rebuild deferred: {}", e.what());
+        swapchainFor = {0, 0};
+        needRecreate = true;
+        return false;
+    }
     swapchainFor = extent;
     createDepthResources(); // depth must always match the swapchain extent
     createPostTargets();    // ...and so must the HDR scene target + bloom chain
@@ -1419,6 +1470,7 @@ void Renderer::Impl::recreateSwapchain() {
     needRecreate = false;
     // Pipeline survives: viewport/scissor are dynamic and the attachment
     // formats do not change in practice (if they ever do, recreate it here).
+    return true;
 }
 
 // Bloom (dual filter): bright-pass + 13-tap downsample of the HDR scene into
@@ -1917,7 +1969,7 @@ Renderer::Renderer(Window& window, VulkanContext& context)
     m_impl->swapchainFor = extent;
     m_impl->createDepthResources();
     m_impl->createFrameObjects(); // command pool first: texture upload needs it
-    { // ADR-036: GPU timestamps, when the graphics queue has them
+    {                             // ADR-036: GPU timestamps, when the graphics queue has them
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(m_impl->device->physical(), &familyCount, nullptr);
         std::vector<VkQueueFamilyProperties> families(familyCount);
@@ -2148,9 +2200,10 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     if (extent.width == 0 || extent.height == 0) {
         return;
     }
-    if (impl.needRecreate || extent.width != impl.swapchainFor.width ||
-        extent.height != impl.swapchainFor.height) {
-        impl.recreateSwapchain();
+    if ((impl.needRecreate || extent.width != impl.swapchainFor.width ||
+         extent.height != impl.swapchainFor.height) &&
+        !impl.recreateSwapchain()) {
+        return; // minimised mid-rebuild: deferred, retried after restore
     }
 
     using Clock = std::chrono::steady_clock;
@@ -2177,8 +2230,10 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     impl.stats.waitMs = msSince(waitStart);
     const auto recordStart = Clock::now();
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
-        impl.recreateSwapchain();
-        return; // retry next frame with the new swapchain
+        // Rebuilt now, or (0x0) deferred with needRecreate kept set; either
+        // way the next frame retries with whatever swapchain exists then.
+        (void)impl.recreateSwapchain();
+        return;
     }
     if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
         throw std::runtime_error("vkAcquireNextImageKHR failed");
@@ -2383,6 +2438,8 @@ void Renderer::setVsync(bool on) {
         m_impl->needRecreate = true; // rebuilt at the top of the next frame
     }
 }
+
+float Renderer::shadowDistance() { return kShadowFar; }
 
 const char* Renderer::presentModeName() const {
     return m_impl->swapchain && m_impl->swapchain->presentMode() == VK_PRESENT_MODE_MAILBOX_KHR

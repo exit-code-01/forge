@@ -11,6 +11,7 @@
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -333,7 +334,7 @@ glm::mat4 PhysicsWorld::renderTransform(BodyId id) const {
     JPH::RVec3 position;
     JPH::Quat rotation;
     m_impl->system->GetBodyInterface().GetPositionAndRotation(JPH::BodyID(id.value), position,
-                                                             rotation);
+                                                              rotation);
     const float a = m_impl->renderAlpha;
     const JPH::RVec3 p = it->second.position + (position - it->second.position) * a;
     const JPH::Quat q = it->second.rotation.SLERP(rotation, a).Normalized();
@@ -384,13 +385,27 @@ void PhysicsWorld::setLinearVelocity(BodyId id, const glm::vec3& velocity) {
         JPH::BodyID(id.value), JPH::Vec3(velocity.x, velocity.y, velocity.z));
 }
 
+namespace {
+// Static + kinematic only: the level, not the loose props in it.
+class IgnoreDynamicFilter final : public JPH::BodyFilter {
+public:
+    [[nodiscard]] bool ShouldCollideLocked(const JPH::Body& body) const override {
+        return !body.IsDynamic();
+    }
+};
+} // namespace
+
 std::optional<PhysicsWorld::RaycastHit> PhysicsWorld::raycast(const glm::vec3& origin,
                                                               const glm::vec3& direction,
-                                                              float maxDistance) const {
+                                                              float maxDistance,
+                                                              bool ignoreDynamic) const {
     const JPH::RRayCast ray{JPH::RVec3(origin.x, origin.y, origin.z),
                             JPH::Vec3(direction.x, direction.y, direction.z) * maxDistance};
     JPH::RayCastResult hit;
-    if (m_impl->system->GetNarrowPhaseQuery().CastRay(ray, hit)) {
+    const IgnoreDynamicFilter staticOnly;
+    const JPH::BodyFilter anyBody;
+    const JPH::BodyFilter& filter = ignoreDynamic ? staticOnly : anyBody;
+    if (m_impl->system->GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, filter)) {
         return RaycastHit{BodyId{hit.mBodyID.GetIndexAndSequenceNumber()},
                           hit.mFraction * maxDistance};
     }

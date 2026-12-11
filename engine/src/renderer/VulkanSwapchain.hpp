@@ -12,11 +12,20 @@
 #include "VulkanCommon.hpp"
 
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 namespace forge {
 
 class VulkanDevice;
+
+// Thrown (nothing created) when a swapchain cannot be built right now but
+// will be later: a 0x0 surface (minimised) or OUT_OF_DATE / SURFACE_LOST /
+// NATIVE_WINDOW_IN_USE at creation. The renderer defers and retries.
+class SwapchainRetry : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 class VulkanSwapchain {
 public:

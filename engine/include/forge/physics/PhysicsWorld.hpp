@@ -125,8 +125,11 @@ public:
         BodyId body{};
         float distance = 0.0f; // meters along the (normalized) direction
     };
-    [[nodiscard]] std::optional<RaycastHit>
-    raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance) const;
+    // ignoreDynamic: see only static and kinematic bodies (walls, doors,
+    // panes): "is this path blocked by the level?" past loose props.
+    [[nodiscard]] std::optional<RaycastHit> raycast(const glm::vec3& origin,
+                                                    const glm::vec3& direction, float maxDistance,
+                                                    bool ignoreDynamic = false) const;
 
     // Week 2 (glass): remove a body permanently. The caller owns forgetting
     // the handle — using it afterward is a stale-handle bug by definition.

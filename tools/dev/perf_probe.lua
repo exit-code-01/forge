@@ -1,6 +1,7 @@
 -- tools/dev/perf_probe.lua - frame time at four fixed views (facility R1, R17,
 -- Surface arrival, Spillway plaza). Teleports only; no puzzle logic.
--- cp tools/dev/perf_probe.lua build/_start.lua && bash tools/dev/rundev.sh 45
+-- cp tools/dev/perf_probe.lua build/_start.lua && FORGE_VSYNC=0 FORGE_PERFLOG=1 bash tools/dev/rundev.sh 55
+-- (FORGE_VSYNC=0 requests MAILBOX so frame times are not capped to the display)
 -- (FORGE_EXE=build/release/bin/forge_sandbox.exe for the release build)
 -- Prints "T> PERF <spot> frame avg X ms, max Y ms over N frames" per spot.
 local Q = {}

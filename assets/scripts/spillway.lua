@@ -1212,6 +1212,14 @@ function Z.resume(cp)
     setCartLamp(Missions.status("crossing") ~= 0)
     m.hallK = 0
     applyMoodNow()
+    -- ADR-037: a save made during the outro (caravan talk done, win screen not
+    -- yet up) resumes with CROSSING complete and nothing left to do: the
+    -- finale is scheduled again. Z.update counts it down from the next frame,
+    -- i.e. after the load has applied the whole snapshot (cores, run clock).
+    if Missions.status("crossing") == 2 and not K.isWon() then
+        m.winT = 4.5
+        forge.log("spillway: CROSSING already complete - the finale plays again")
+    end
     forge.log("spillway: resumed at checkpoint " .. cp .. " (" .. seatedCount() .. " keys seated)")
 end
 

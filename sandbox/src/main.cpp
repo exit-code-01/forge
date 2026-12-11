@@ -46,8 +46,17 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
+
+#if defined(_WIN32)
+#include <process.h>
+#define FORGE_GETPID _getpid
+#else
+#include <unistd.h>
+#define FORGE_GETPID getpid
+#endif
 
 namespace {
 
@@ -347,7 +356,7 @@ struct GameSettings {
     bool invertY = false;
     float masterVolume = 1.0f;
     bool fullscreen = true;  // ADR-035: a normal launch starts fullscreen
-    bool vsync = false;      // ADR-036: off = MAILBOX where the GPU has it, on = FIFO
+    bool vsync = true;       // ADR-037: on (FIFO) by default; off = MAILBOX where the GPU has it
     bool showFps = false;    // ADR-036: the F3 frame-time overlay
     int savedCheckpoint = 1; // legacy Continue (pre save slots): >1 and no save file
     // Script-owned numbers (best time, data cores...) via forge.game.save.
@@ -414,20 +423,19 @@ void saveSettings(const char* path, const GameSettings& s) {
 // touch the player's saves).
 struct SaveInfo {
     bool exists = false;
-    bool valid = false; // has a checkpoint: loadable
+    bool valid = false; // passes the script's whole-file check (saveValid): loadable
     std::string where;
     int cores = 0;
     int coresTotal = 0;
     double seconds = 0.0;
     std::string stamp;      // local "YYYY-MM-DD HH:MM"
-    long long unixTime = 0; // newest wins Continue
+    long long unixTime = 0; // saved_unix (scene.lua continueSlot picks the newest valid)
 };
 
 bool validSlotName(const std::string& slot) {
-    return !slot.empty() && slot.size() <= 16 &&
-           std::all_of(slot.begin(), slot.end(), [](char c) {
-               return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-           });
+    return !slot.empty() && slot.size() <= 16 && std::all_of(slot.begin(), slot.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+    });
 }
 
 std::string localStamp(std::time_t t) {
@@ -472,9 +480,7 @@ SaveInfo readSaveInfo(const std::filesystem::path& path) {
             value.pop_back();
         }
         try {
-            if (key == "checkpoint") {
-                info.valid = std::stoi(value) >= 1;
-            } else if (key == "where") {
+            if (key == "where") {
                 info.where = value;
             } else if (key == "cores_n") {
                 info.cores = std::stoi(value);
@@ -649,6 +655,8 @@ int main() {
 
         // Week 10 (ship): user settings + run progress survive restarts.
         GameSettings settings = loadSettings(kSettingsPath);
+        bool sessionVsync =
+            settings.vsync; // effective this run (FORGE_VSYNC may override; never saved)
 
         // FORGE_TITLE lets two instances coexist under the GUI-drive helper
         // scripts (they find the window by title). Fullscreen per settings
@@ -667,7 +675,11 @@ int main() {
         try {
             vulkan = std::make_unique<forge::VulkanContext>(window.requiredVulkanExtensions());
             renderer = std::make_unique<forge::Renderer>(window, *vulkan);
-            renderer->setVsync(settings.vsync); // ADR-036 (rebuilt at the first frame)
+            // ADR-036 (rebuilt at the first frame). FORGE_VSYNC=0|1 overrides the
+            // setting for this run only (never written back to settings.ini).
+            const std::string vsyncEnv = envOr("FORGE_VSYNC", "");
+            sessionVsync = vsyncEnv == "0" ? false : vsyncEnv == "1" ? true : settings.vsync;
+            renderer->setVsync(sessionVsync);
             ui = std::make_unique<forge::EditorUi>(window, *renderer);
         } catch (const std::exception& e) {
             FORGE_WARN("renderer unavailable: {} — running windowed without rendering", e.what());
@@ -849,8 +861,8 @@ int main() {
         // OPEN door's faces never sit coplanar with "Wall N Top" (z-fighting).
         spawnEntity("Exit Door", {0.0f, 1.25f, -7.2f}, {2.2f, 2.5f, 0.32f}, meshOr("door"),
                     crateTexture, {1.1f, 1.25f, 0.16f}, false);
-        spawnEntity("Exit Pad", {0.0f, -0.2f, -8.6f}, {3.0f, 0.4f, 2.6f}, cubeModel,
-                    floorTexture, {1.5f, 0.2f, 1.3f}, false);
+        spawnEntity("Exit Pad", {0.0f, -0.2f, -8.6f}, {3.0f, 0.4f, 2.6f}, cubeModel, floorTexture,
+                    {1.5f, 0.2f, 1.3f}, false);
         // Glass pane just behind the exit door: throw a crate through it.
         spawnEntity("Glass", {0.0f, 1.05f, -7.9f}, {2.2f, 2.1f, 0.12f}, cubeModel, glassTexture,
                     {1.1f, 1.05f, 0.06f}, false);
@@ -996,14 +1008,15 @@ int main() {
         enum class MenuScreen { Main, Save, Load, Options };
         MenuScreen menuScreen = MenuScreen::Main;
         int menuSel = 0;
-        int confirmSlot = -1;      // Save screen: slot awaiting the overwrite yes/no
-        std::string menuToast;     // "Game saved", shown over the menu
+        int confirmSlot = -1;  // Save screen: slot awaiting the overwrite yes/no
+        std::string menuToast; // "Game saved", shown over the menu
         float menuToastLeft = 0.0f;
-        float clickGuard = 0.0f;   // after refocus: the activating click is not a menu click
+        float clickGuard = 0.0f; // after refocus: the activating click is not a menu click
         bool wasFocused = window.isFocused();
         const std::filesystem::path saveDir = devMode ? "build/_saves" : "saves";
         const std::array<std::string, 4> slotNames{"auto", "slot1", "slot2", "slot3"};
         std::array<SaveInfo, 4> slotInfo{};
+        int continueIdx = -1; // the newest VALID save (scene.lua continueSlot), -1: none
         bool slotsDirty = true;
         bool lastWriteOk = false;
         const auto refreshSlots = [&]() {
@@ -1328,8 +1341,7 @@ int main() {
         script.onSaveValue = [&](const std::string& key, double value) {
             // Reserved keys belong to the host's own settings.
             if (key == "sensitivity" || key == "invert_y" || key == "volume" ||
-                key == "fullscreen" || key == "checkpoint" || key == "vsync" ||
-                key == "show_fps" ||
+                key == "fullscreen" || key == "checkpoint" || key == "vsync" || key == "show_fps" ||
                 key.find('=') != std::string::npos) {
                 return;
             }
@@ -1402,8 +1414,12 @@ int main() {
             }
         };
         // Save slots (ADR-035): the script hands over the text, we stamp it
-        // and write it whole (temp file + rename: a crash mid-write never
-        // leaves a half save behind).
+        // and write it whole: temp file, flushed and closed with every step
+        // checked, and only then renamed over the old save (ADR-037). Any
+        // failure removes the temp and leaves the previous save untouched.
+        // An autosave failure says so once per failure streak (a toast);
+        // the next checkpoint simply tries again.
+        bool autosaveFailShown = false;
         script.onWriteSave = [&](const std::string& slot, const std::string& text) {
             lastWriteOk = false;
             if (!validSlotName(slot)) {
@@ -1413,23 +1429,47 @@ int main() {
             std::error_code ec;
             std::filesystem::create_directories(saveDir, ec);
             const auto path = saveDir / (slot + ".sav");
+            // a unique temp per write (pid + counter), so overlapping writers
+            // or a stale temp never collide
+            static unsigned saveTmpCounter = 0;
             auto tmp = path;
-            tmp += ".tmp";
+            tmp += "." + std::to_string(FORGE_GETPID()) + "." + std::to_string(++saveTmpCounter) +
+                   ".tmp";
+            const auto fail = [&](const std::string& why) {
+                std::error_code rmEc;
+                std::filesystem::remove(tmp, rmEc);
+                FORGE_WARN("save: {} ({}); the previous save is kept", why, path.string());
+                if (slot == "auto" && !autosaveFailShown) {
+                    autosaveFailShown = true;
+                    script.onToast("Autosave failed", 2.5f);
+                }
+                return false;
+            };
             {
                 std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
+                if (!out.is_open()) {
+                    return fail("could not open " + tmp.string());
+                }
                 const std::time_t nowT = std::time(nullptr);
                 out << "saved=" << localStamp(nowT) << "\n"
                     << "saved_unix=" << static_cast<long long>(nowT) << "\n"
                     << text;
+                out.flush();
                 if (!out) {
-                    FORGE_WARN("save: could not write {}", tmp.string());
-                    return false;
+                    out.close(); // Windows cannot delete an open file (fail() removes tmp)
+                    return fail("could not write " + tmp.string());
+                }
+                out.close();
+                if (out.fail()) {
+                    return fail("could not close " + tmp.string());
                 }
             }
             std::filesystem::rename(tmp, path, ec);
             if (ec) {
-                FORGE_WARN("save: could not replace {}: {}", path.string(), ec.message());
-                return false;
+                return fail("could not replace it: " + ec.message());
+            }
+            if (slot == "auto") {
+                autosaveFailShown = false;
             }
             slotsDirty = true;
             lastWriteOk = true;
@@ -1503,6 +1543,19 @@ int main() {
         };
         syncIncludeWatches();
 
+        // ADR-037: an armed glove charge dies with any pause or focus loss
+        // (the release may never arrive); the held prop stays held, the whine
+        // stops now (scripts are frozen behind a menu) and the next throw
+        // needs a fresh press.
+        const auto disarmCharge = [&]() {
+            if (!player.chargePress && player.chargeTime <= 0.0f) {
+                return;
+            }
+            player.chargePress = false;
+            player.chargeTime = 0.0f;
+            player.throwSpeed = 11.0f;
+            script.runString("if cancelCharge then cancelCharge() end");
+        };
         bool jointBudgetWarned = false;
         auto lastTime = std::chrono::steady_clock::now();
         auto lastPoll = lastTime;
@@ -1512,8 +1565,8 @@ int main() {
         // FORGE_PERFLOG=1 also logs a line every 2 s (the harness reads it).
         struct PerfWindow {
             int frames = 0;
-            float frameMs = 0, maxMs = 0, scriptMs = 0, physicsMs = 0, buildMs = 0,
-                  renderMs = 0, waitMs = 0, gpuMs = 0;
+            float frameMs = 0, maxMs = 0, scriptMs = 0, physicsMs = 0, buildMs = 0, renderMs = 0,
+                  waitMs = 0, gpuMs = 0;
         };
         PerfWindow perfAcc;
         PerfWindow perfShown;
@@ -1531,6 +1584,7 @@ int main() {
         std::vector<glm::mat4> frameJoints;
         std::vector<forge::PointLight> frameLights;
         auto& input = window.input();
+        auto capDeadline = lastTime; // ADR-037 menu/unfocused pacing (end of loop)
         while (!window.shouldClose()) {
             window.pollEvents();
             // ---- Focus (ADR-035). Losing focus mid-play (alt-tab, the Win
@@ -1542,15 +1596,24 @@ int main() {
             if (focused && !wasFocused) {
                 clickGuard = 0.3f;
             }
+            // The latch also catches a loss+regain inside one poll.
+            const bool focusLostEvent = window.consumeFocusLost();
+            if ((!focused && wasFocused) || focusLostEvent) {
+                disarmCharge(); // ADR-037: alt-tab never leaves a throw armed
+            }
             wasFocused = focused;
             // (Minimised counts as unfocused: Windows does not always send the
             // focus loss, e.g. a window that never became the foreground one.)
             const bool minimized = window.isMinimized();
             if (!devMode && playMode && gameState == GameState::Playing &&
-                (!focused || minimized)) {
+                (!focused || minimized || focusLostEvent)) {
                 gameState = GameState::Paused;
                 openMenu(MenuScreen::Main);
+                disarmCharge(); // at the state change itself
                 FORGE_INFO("{}: paused", minimized ? "minimised" : "focus lost");
+            }
+            if (playMode && gameState != GameState::Playing) {
+                disarmCharge(); // any menu state: a fresh press after resume
             }
             cursorForState();
             // Minimised (fullscreen alt-tab iconifies): 0x0 framebuffer, so
@@ -1587,6 +1650,7 @@ int main() {
                 } else if (gameState == GameState::Playing) {
                     gameState = GameState::Paused;
                     openMenu(MenuScreen::Main);
+                    disarmCharge(); // at the state change itself
                 } else if (confirmSlot >= 0) {
                     confirmSlot = -1;
                 } else if (menuScreen != MenuScreen::Main) {
@@ -2044,9 +2108,9 @@ int main() {
                     const forge::Renderer::FrameStats* rs =
                         renderer ? &renderer->frameStats() : nullptr;
                     char lines[3][160];
-                    std::snprintf(lines[0], sizeof(lines[0]),
-                                  "%.0f fps   %.1f ms  (max %.1f)   %s", 1000.0f / std::max(avg, 0.01f),
-                                  avg, w.maxMs, renderer ? renderer->presentModeName() : "-");
+                    std::snprintf(lines[0], sizeof(lines[0]), "%.0f fps   %.1f ms  (max %.1f)   %s",
+                                  1000.0f / std::max(avg, 0.01f), avg, w.maxMs,
+                                  renderer ? renderer->presentModeName() : "-");
                     std::snprintf(lines[1], sizeof(lines[1]),
                                   "cpu  script %.1f  physics %.1f  draw build %.1f  render %.1f",
                                   w.scriptMs / n, w.physicsMs / n, w.buildMs / n, w.renderMs / n);
@@ -2068,7 +2132,8 @@ int main() {
                                                         : IM_COL32(255, 120, 100, 235);
                     draw->AddText(a, fpsCol, lines[0]);
                     draw->AddText({a.x, a.y + lineH}, IM_COL32(255, 255, 255, 200), lines[1]);
-                    draw->AddText({a.x, a.y + 2.0f * lineH}, IM_COL32(255, 255, 255, 200), lines[2]);
+                    draw->AddText({a.x, a.y + 2.0f * lineH}, IM_COL32(255, 255, 255, 200),
+                                  lines[2]);
                 }
 
                 // ---- Menu overlays (week 6; save/load + options, ADR-035).
@@ -2080,6 +2145,21 @@ int main() {
                 if (playMode && gameState != GameState::Playing) {
                     if (slotsDirty) {
                         refreshSlots();
+                        // ADR-037: the script owns the format, so it says
+                        // which files are whole (version, sentinel, keys,
+                        // numbers, checkpoint range) and which one Continue
+                        // takes: the newest valid save.
+                        for (size_t i = 0; i < slotNames.size(); ++i) {
+                            const std::string query = "saveValid('" + slotNames[i] + "')";
+                            slotInfo[i].valid = slotInfo[i].exists && script.evalBool(query);
+                        }
+                        const std::string cont = script.evalString("continueSlot()");
+                        continueIdx = -1;
+                        for (size_t i = 0; i < slotNames.size(); ++i) {
+                            if (slotNames[i] == cont && slotInfo[i].valid) {
+                                continueIdx = static_cast<int>(i);
+                            }
+                        }
                     }
                     const ImGuiIO& io = ImGui::GetIO();
                     const auto startPlaying = [&]() {
@@ -2093,9 +2173,16 @@ int main() {
                         script.runString("resetGame()"); // soft restart the run
                         startPlaying();
                     };
+                    // Play only on a load that worked (ADR-037): loadGame
+                    // validates the whole file before it touches the run.
                     const auto loadSlot = [&](size_t i) {
-                        script.runString("loadGame('" + slotNames[i] + "')");
-                        startPlaying();
+                        if (script.evalBool("loadGame('" + slotNames[i] + "')")) {
+                            startPlaying();
+                            return;
+                        }
+                        menuToast = "That save is damaged and cannot be loaded";
+                        menuToastLeft = 2.5f;
+                        slotsDirty = true;
                     };
                     const auto saveTo = [&](size_t i) {
                         lastWriteOk = false;
@@ -2109,16 +2196,9 @@ int main() {
                         openMenu(MenuScreen::Main);
                         cursorForState();
                     };
-                    // Continue = the newest loadable save (auto or a slot);
+                    // Continue = the newest valid save (auto or a slot);
                     // with none, the pre-slot settings.ini checkpoint once.
-                    int newest = -1;
-                    for (size_t i = 0; i < slotInfo.size(); ++i) {
-                        if (slotInfo[i].valid &&
-                            (newest < 0 ||
-                             slotInfo[i].unixTime > slotInfo[static_cast<size_t>(newest)].unixTime)) {
-                            newest = static_cast<int>(i);
-                        }
-                    }
+                    const int newest = continueIdx;
                     const bool legacyContinue = newest < 0 && settings.savedCheckpoint > 1;
                     const auto slotLabel = [&](size_t i) {
                         const std::string name = i == 0 ? "Autosave" : "Slot " + std::to_string(i);
@@ -2127,10 +2207,10 @@ int main() {
                             return name + "    Empty";
                         }
                         if (!s.valid) {
-                            return name + "    (unreadable)";
+                            return name + "    Damaged";
                         }
-                        return name + "    " + s.where + "\nCores " + std::to_string(s.cores) + "/" +
-                               std::to_string(s.coresTotal) + "    Time " +
+                        return name + "    " + s.where + "\nCores " + std::to_string(s.cores) +
+                               "/" + std::to_string(s.coresTotal) + "    Time " +
                                formatPlayTime(s.seconds) + "    " + s.stamp;
                     };
 
@@ -2168,7 +2248,8 @@ int main() {
                     } else if (menuScreen == MenuScreen::Load) {
                         width = 460.0f;
                         for (size_t i = 0; i < slotNames.size(); ++i) {
-                            row(slotLabel(i), [&, i]() { loadSlot(i); }, slotInfo[i].valid)
+                            row(
+                                slotLabel(i), [&, i]() { loadSlot(i); }, slotInfo[i].valid)
                                 .leftAlign = true;
                         }
                         row("Back", back);
@@ -2194,14 +2275,14 @@ int main() {
                         // ADR-036: VSync On = FIFO; Off = MAILBOX (no tearing,
                         // lower latency) where the GPU offers it.
                         const auto toggleVsync = [&]() {
-                            settings.vsync = !settings.vsync;
+                            sessionVsync = !sessionVsync;
+                            settings.vsync = sessionVsync; // the player's choice is what persists
                             if (renderer) {
-                                renderer->setVsync(settings.vsync);
+                                renderer->setVsync(sessionVsync);
                             }
                             saveSettings(kSettingsPath, settings);
                         };
-                        row(std::string("VSync    ") + (settings.vsync ? "On" : "Off"),
-                            toggleVsync)
+                        row(std::string("VSync    ") + (sessionVsync ? "On" : "Off"), toggleVsync)
                             .adjust = [toggleVsync](int) { toggleVsync(); };
                         const auto toggleFps = [&]() {
                             settings.showFps = !settings.showFps;
@@ -2213,7 +2294,8 @@ int main() {
                         row("Back", back);
                     } else if (gameState == GameState::Title) {
                         if (newest >= 0) {
-                            row("Continue", [&, newest]() { loadSlot(static_cast<size_t>(newest)); });
+                            row("Continue",
+                                [&, newest]() { loadSlot(static_cast<size_t>(newest)); });
                         } else if (legacyContinue) {
                             row("Continue", [&]() {
                                 startPlaying(); // the pre-slot path, as before
@@ -2274,8 +2356,9 @@ int main() {
                         if (pressed(forge::Key::Down) || pressed(forge::Key::S)) {
                             step(1);
                         }
-                        const int dir = (pressed(forge::Key::Right) || pressed(forge::Key::D) ? 1 : 0) -
-                                        (pressed(forge::Key::Left) || pressed(forge::Key::A) ? 1 : 0);
+                        const int dir =
+                            (pressed(forge::Key::Right) || pressed(forge::Key::D) ? 1 : 0) -
+                            (pressed(forge::Key::Left) || pressed(forge::Key::A) ? 1 : 0);
                         if (dir != 0) {
                             adjustRow(items[static_cast<size_t>(menuSel)], dir);
                         }
@@ -2344,8 +2427,8 @@ int main() {
                         if (isSel) {
                             ImGui::PushStyleColor(ImGuiCol_Button,
                                                   ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-                            ImGui::PushStyleColor(ImGuiCol_FrameBg,
-                                                  ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered));
+                            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyleColorVec4(
+                                                                        ImGuiCol_FrameBgHovered));
                         } else {
                             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                                                   ImGui::GetStyleColorVec4(ImGuiCol_Button));
@@ -2378,9 +2461,9 @@ int main() {
                         if (isSel) {
                             const ImVec2 a = ImGui::GetItemRectMin();
                             const ImVec2 b = ImGui::GetItemRectMax();
-                            ImGui::GetWindowDrawList()->AddRectFilled(
-                                {a.x - 6.0f, a.y + 2.0f}, {a.x - 3.0f, b.y - 2.0f},
-                                IM_COL32(255, 190, 90, 255));
+                            ImGui::GetWindowDrawList()->AddRectFilled({a.x - 6.0f, a.y + 2.0f},
+                                                                      {a.x - 3.0f, b.y - 2.0f},
+                                                                      IM_COL32(255, 190, 90, 255));
                         }
                         ImGui::PopID();
                     }
@@ -2623,14 +2706,42 @@ int main() {
                 // The frame's draw list, straight from the scene: physics
                 // owns dynamic transforms, TransformC owns everything else.
                 // Every animated entity's palette, back to back (ADR-030).
-                // Culling (ADR-036): here, a coarse distance test per entity
-                // (nothing past the far plane becomes a DrawItem: the other
-                // locations cost no build work); the renderer then culls the
-                // survivors against the camera frustum.
+                // Culling (ADR-036, made conservative by ADR-037): here, a
+                // coarse per-entity pre-cull so the other locations cost no
+                // build work; the renderer then culls the survivors against
+                // the frustum (scene pass) and per cascade (shadow casters),
+                // the precise tests. An entity is KEPT when its bounding
+                // sphere is within the shadowed range (the farthest point a
+                // cascade can shade: off-screen casters stay), or could touch
+                // the view frustum: not wholly past the far plane in VIEW
+                // DEPTH and not wholly outside the cone that holds the
+                // frustum's corners (half-angle = the half-diagonal FOV).
+                // Skinned/animated entities are never pre-culled (a pose can
+                // leave its bind-pose bounds).
                 frameItems.clear();
                 frameJoints.clear();
                 const glm::vec3 camPos = camera.position;
                 const float farPlane = camera.farPlane;
+                glm::vec3 camFwd = camera.target - camera.position;
+                const float camFwdLen = glm::length(camFwd);
+                camFwd = camFwdLen > 1e-6f ? camFwd / camFwdLen : glm::vec3(0.0f, 0.0f, -1.0f);
+                const float viewAspect =
+                    window.width() > 0 && window.height() > 0
+                        ? static_cast<float>(window.width()) / static_cast<float>(window.height())
+                        : 16.0f / 9.0f;
+                // half-diagonal / depth, 5 % slack for an aspect that lags a resize
+                const float kDiag = 1.05f * std::tan(glm::radians(camera.fovYDegrees) * 0.5f) *
+                                    std::sqrt(1.0f + viewAspect * viewAspect);
+                const float coneCos = 1.0f / std::sqrt(1.0f + kDiag * kDiag);
+                const float coneSin = kDiag * coneCos;
+                // Casters upstream of a visible receiver (low sun, long shadows)
+                // can sit well outside the view: keep them out to the shadow
+                // distance plus a 100 m caster reach. Hundreds of metres away
+                // (other locations) is still culled.
+                const float casterReach = forge::Renderer::shadowDistance() + 100.0f;
+                const float shadowKeep = std::min(forge::Renderer::shadowDistance(), farPlane) *
+                                             std::sqrt(1.0f + kDiag * kDiag) +
+                                         casterReach;
                 scene.each<TransformC, MeshRendererC>([&](forge::ecs::Entity e, TransformC& t,
                                                           MeshRendererC& mr) {
                     if (mr.model >= models.size()) {
@@ -2657,17 +2768,26 @@ int main() {
                         const float hx = 0.5f * (m.boundsMax.x - m.boundsMin.x);
                         const float hy = 0.5f * (m.boundsMax.y - m.boundsMin.y);
                         const float hz = 0.5f * (m.boundsMax.z - m.boundsMin.z);
-                        const float sc = std::max(std::abs(t.scale.x),
-                                                  std::max(std::abs(t.scale.y), std::abs(t.scale.z)));
+                        const float sc =
+                            std::max(std::abs(t.scale.x),
+                                     std::max(std::abs(t.scale.y), std::abs(t.scale.z)));
                         const float reach = (std::sqrt(cx * cx + cy * cy + cz * cz) +
                                              std::sqrt(hx * hx + hy * hy + hz * hz)) *
                                             sc;
                         const float dx = px - camPos.x;
                         const float dy = py - camPos.y;
                         const float dz = pz - camPos.z;
-                        const float lim = farPlane + reach;
-                        if (dx * dx + dy * dy + dz * dz > lim * lim) {
-                            return; // wholly past the far plane
+                        const float dist2 = dx * dx + dy * dy + dz * dz;
+                        const float keep = shadowKeep + reach;
+                        if (dist2 > keep * keep && scene.tryGet<AnimatorC>(e) == nullptr) {
+                            const float depth = dx * camFwd.x + dy * camFwd.y + dz * camFwd.z;
+                            if (depth - reach > farPlane) {
+                                return; // wholly past the far plane
+                            }
+                            const float lateral = std::sqrt(std::max(dist2 - depth * depth, 0.0f));
+                            if (lateral * coneCos - depth * coneSin > reach) {
+                                return; // wholly outside the view cone
+                            }
                         }
                     }
                     if (!moving) {
@@ -2754,14 +2874,34 @@ int main() {
                                "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
                                "{:.2f} | items {} drawn {} shadow {} texbinds {} {} | at "
                                "({:.0f} {:.0f} {:.0f})",
-                               w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n,
-                               w.physicsMs / n, w.buildMs / n, w.renderMs / n, w.waitMs / n,
-                               w.gpuMs / n, rs ? rs->items : 0u, rs ? rs->drawn : 0u,
-                               rs ? rs->shadowDraws : 0u, rs ? rs->textureBinds : 0u,
-                               renderer ? renderer->presentModeName() : "-", eye.x, eye.y,
-                               eye.z);
+                               w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
+                               w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
+                               rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->shadowDraws : 0u,
+                               rs ? rs->textureBinds : 0u,
+                               renderer ? renderer->presentModeName() : "-", eye.x, eye.y, eye.z);
                     perfLogAcc = PerfWindow{};
                     perfLogClock = 0.0f;
+                }
+            }
+
+            // ADR-037: behind a menu (Title/Paused/Won) or unfocused, render
+            // at ~30 fps whatever the present mode (MAILBOX would spin
+            // uncapped): sleep out the rest of the frame. (Minimised already
+            // sleeps on the event queue above.) Dev/autoplay harness runs are
+            // never capped: tests and perf probes run unfocused at full speed.
+            const bool idleCap =
+                !devMode && !autoPlay &&
+                ((playMode && gameState != GameState::Playing) || !window.isFocused());
+            // Deadlines on a fixed 33.3 ms grid, so a late wake (Windows
+            // sleeps overshoot) is made up by the next, shorter sleep.
+            const auto nowEnd = std::chrono::steady_clock::now();
+            constexpr auto kIdleFrame = std::chrono::microseconds(33333);
+            if (!idleCap || nowEnd - capDeadline > kIdleFrame) {
+                capDeadline = nowEnd; // not capped, or fell behind: restart the grid
+            } else {
+                capDeadline += kIdleFrame;
+                if (nowEnd < capDeadline) {
+                    std::this_thread::sleep_for(capDeadline - nowEnd);
                 }
             }
         }

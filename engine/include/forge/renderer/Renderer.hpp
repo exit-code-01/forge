@@ -212,7 +212,7 @@ public:
     // in ms; gpuMs is the GPU time of the last frame whose timestamps came
     // back (one or two frames old), < 0 when the queue has no timestamps.
     struct FrameStats {
-        float waitMs = 0.0f;   // blocked on the frame fence + swapchain acquire
+        float waitMs = 0.0f;    // blocked on the frame fence + swapchain acquire
         float recordMs = 0.0f;  // culling, sorting, recording, submit
         float presentMs = 0.0f; // vkQueuePresentKHR (a FIFO driver may block here)
         float gpuMs = -1.0f;
@@ -229,6 +229,9 @@ public:
     void setVsync(bool on);
     // "FIFO" / "MAILBOX": what the live swapchain actually uses.
     [[nodiscard]] const char* presentModeName() const;
+    // How far from the camera (view depth) the shadow cascades reach. An
+    // app-side pre-cull must keep casters around that range (ADR-037).
+    [[nodiscard]] static float shadowDistance();
 
     // Engine-internal (EditorUi). nullptr to detach. The hook must outlive
     // every drawFrame that runs while it is set.

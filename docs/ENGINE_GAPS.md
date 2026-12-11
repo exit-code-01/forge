@@ -47,6 +47,7 @@ filled from the ADR log so the ledger is complete.
 | 16   | Real fullscreen + focus handling (ADR-035) | `Window::setFullscreen/isFullscreen` (native mode of the window's monitor), `isFocused`, `isMinimized`, `waitEvents`; the renderer rebuilds on any framebuffer size change | 0.5 d |
 | 16   | Frame rate + frame stats (ADR-036) | far-plane entity cull in the draw build + camera-frustum cull per DrawItem in the renderer; scene pass sorted by pipeline/texture/mesh; `Renderer::setVsync` (MAILBOX when off) / `presentModeName`; `Renderer::frameStats()` (wait, record, present, GPU timestamps, drawn/items, shadow draws, binds); `PhysicsWorld::renderTransform` (interpolated draw pose); F3 overlay, `FORGE_PERFLOG=1` | 1 d |
 | 16   | HUD/menu scale with resolution (ADR-036) | `EditorUi::setScale(s)`: ImGui lays out in 720p points, glyphs baked at the scaled density (crisp); the host passes framebuffer height / 720 | 0.25 d |
+| 16   | Review fixes (ADR-037) | `ScriptEngine::evalBool/evalString` (host queries of script state: save validity, Continue, load result); `forge.physics.raycast(o, d, max, true)` / `PhysicsWorld::raycast(..., ignoreDynamic)` (level-only ray: hit sweeps never count through a wall or closed door); CPU pre-cull made conservative (view depth + view cone + shadowed range; `Renderer::shadowDistance()`); swapchain rebuild defers at 0x0; menu/unfocused 30 fps cap | 0.5 d |
 
 ## Considered and cut (week 12 — cheaper answers existed)
 

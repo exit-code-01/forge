@@ -169,6 +169,131 @@ chk("load: mission progress restored", function()
 act(function() SV.del = forge.game.delete_save("test") end)
 chk("save: test slot deleted", function() return SV.del == true and forge.game.read_save("test") == nil end)
 
+-- ---- ADR-037: no hit through the level. The old sweep extrapolated a crate's
+-- approach velocity straight through the CLOSED tutorial door into the pane's
+-- box behind it. DBG.swept is the real sweep on a hand-made track (25 m/s,
+-- 30 fps); the throws are real bodies.
+act(function() resetGame() end); wait(0.5)
+tp(0, 1.0, 3.0); wait(0.5)
+local GLC, GLH = vec3(0.0, 1.05, -7.9), vec3(1.6, 1.5, 0.7) -- the pane's sweep box (half + 0.3)
+local function track()
+    return { qx = 0, qy = 1.0, qz = -6.6, px = 0, py = 1.0, pz = -6.75, ox = 0, oy = 0, oz = -25,
+             dt = 1 / 30, speed = 25 }
+end
+local function throwA()
+    act(function()
+        forge.scene.setPosition("Crate A", vec3(0.0, 1.2, -4.5))
+        forge.physics.set_velocity(forge.scene.bodyId("Crate A"), vec3(0, 0, -24))
+    end)
+end
+chk("sweep: tutorial door closed, pane up", function()
+    return forge.scene.exists("Glass") and pos("Exit Door").y < 1.5, pos("Exit Door").y end)
+chk("sweep: a 25 m/s approach is no hit through the closed door", function()
+    return DBG.swept(track(), GLC, GLH.x, GLH.y, GLH.z) == false end)
+throwA(); wait(1.0)
+chk("sweep: a crate thrown at the closed door leaves the pane behind it whole", function()
+    return forge.scene.exists("Glass") and pos("Crate A").z > -7.0, pos("Crate A").z end)
+put("Crate B", -3.0, 0.6, 2.0); wait(1.6) -- onto plate T: the door opens
+chk("sweep: the same approach through the open doorway is a hit", function()
+    return pos("Exit Door").y > 3.0 and DBG.swept(track(), GLC, GLH.x, GLH.y, GLH.z) == true end)
+throwA()
+untilC("sweep: a real throw through the open door shatters the pane", function()
+    return not forge.scene.exists("Glass") end, 2)
+
+-- ---- ADR-037: Room 11, a charged crate through Glass 11 rings Bell C (the pane
+-- it breaks this update must not block its own bell sweep). Real bodies at the
+-- normal frame rate; the same-update ordering is by construction (tracking,
+-- glass, then bells in update).
+act(function() resetGame() end); wait(0.5)
+tp(-3.0, 1.5, -146.5); wait(0.6)
+act(function()
+    forge.scene.setPosition("Crate R11a", vec3(-3.0, 1.2, -152.0))
+    forge.physics.set_velocity(forge.scene.bodyId("Crate R11a"), vec3(0, 0, -25))
+end)
+untilC("r11: a charged crate shatters Glass 11 AND rings Bell C", function()
+    return not forge.scene.exists("Glass 11") and S.bells.bC == true end, 3)
+
+-- ---- ADR-037: damaged saves. A cut-short newest autosave is skipped by
+-- Continue and shows as Damaged; a corrupt slot fails to load and leaves the
+-- run as it was; with no valid save at all, Continue is the legacy settings
+-- checkpoint. Dev saves (build/_saves); every file made here is removed.
+local DM = { pre = {} }
+act(function()
+    -- isolate: back up and clear EVERY dev slot (Continue reads them all)
+    for _, s in ipairs({ "slot1", "slot2", "slot3", "auto" }) do
+        DM.pre[s] = forge.game.read_save(s)
+        forge.game.delete_save(s)
+    end
+    DM.ok1 = saveGame("slot1") -- an older, whole save
+end)
+wait(1.1) -- the cut autosave below is the NEWEST file (saved_unix is in seconds)
+act(function()
+    local full = saveState()
+    local _, e = full:find("checkpoint=", 1, true)
+    DM.cutOk = forge.game.write_save("auto", full:sub(1, e)) -- cut right after "checkpoint="
+    DM.bad = forge.game.write_save("slot2", (saveState():gsub("time=[^\n]*", "time=abc")))
+end)
+chk("damaged: a whole save checks out", function() return DM.ok1 == true and saveValid("slot1") end)
+chk("damaged: the cut-short autosave exists but is not valid (Damaged)", function()
+    return DM.cutOk == true and forge.game.read_save("auto") ~= nil and saveValid("auto") == false end)
+chk("damaged: Continue skips it for the older whole slot", function() return continueSlot() == "slot1", continueSlot() end)
+chk("damaged: an out-of-range checkpoint is rejected", function()
+    return parseSave((saveState():gsub("checkpoint=%d+", "checkpoint=999"))) == nil end)
+chk("damaged: a complete mission with no objective bits is rejected", function()
+    local t = saveState():gsub("mis_ascend_st=[^\n]*", "mis_ascend_st=2"):gsub("mis_ascend_obj=[^\n]*", "mis_ascend_obj=0")
+    return parseSave(t) == nil end)
+chk("damaged: mission status 3 is rejected", function()
+    return parseSave((saveState():gsub("mis_ascend_st=[^\n]*", "mis_ascend_st=3"))) == nil end)
+chk("damaged: seq=2147483648 is rejected", function()
+    return parseSave((saveState():gsub("seq=%d+", "seq=2147483648"))) == nil
+        and parseSave((saveState():gsub("seq=%d+", "seq=2147483647"))) ~= nil end)
+act(function()
+    DM.cp, DM.n, DM.t, DM.at = DBG.cp(), DBG.cores.n, DBG.run.t, P()
+    DM.loaded = loadGame("slot2")
+end)
+chk("damaged: a corrupt slot fails to load", function() return DM.bad == true and DM.loaded == false end)
+chk("damaged: ...and the run is unchanged", function()
+    return DBG.cp() == DM.cp and DBG.cores.n == DM.n and DBG.run.t == DM.t and near(P(), DM.at) < 0.01 end)
+act(function()
+    forge.game.delete_save("slot1") -- now only damaged saves are left
+    DM.cont = continueSlot()
+end)
+chk("legacy: no valid save -> Continue falls back to the settings checkpoint", function() return DM.cont == nil end)
+act(function() resetGame(); resumeAt(4) end); wait(0.5) -- what the host's legacy Continue runs
+chk("legacy: that Continue lands on the checkpoint", function()
+    return DBG.cp() == 4 and near(P(), DBG.checkpoints[4].pos) < 1.5, DBG.cp() end)
+-- implausible snapshot (time=1e30): Damaged, fails to load, run untouched,
+-- and the next checkpoint still autosaves (saveBusy never stuck)
+act(function()
+    forge.game.delete_save("auto")
+    DM.huge = forge.game.write_save("slot3", (saveState():gsub("time=[^\n]*", "time=1e30")))
+    DM.cp, DM.n, DM.t, DM.at = DBG.cp(), DBG.cores.n, DBG.run.t, P()
+    DM.hugeLoad = loadGame("slot3")
+end)
+chk("damaged: time=1e30 is reported Damaged", function() return DM.huge == true and saveValid("slot3") == false end)
+chk("damaged: time=1e30 fails to load and the run is unchanged", function()
+    return DM.hugeLoad == false and DBG.cp() == DM.cp and DBG.cores.n == DM.n and DBG.run.t >= DM.t
+        and near(P(), DM.at) < 0.5 end)
+act(function() VAULT.setCp(DBG.cp() + 1, true) end)
+chk("damaged: the next checkpoint still autosaves", function() return saveValid("auto") end)
+-- same-second saves: Continue picks the later one (seq tie-break)
+act(function()
+    forge.game.delete_save("auto"); forge.game.delete_save("slot3")
+    forge.game.write_save("slot2", saveState())
+    forge.game.write_save("slot1", saveState())
+    DM.c1 = continueSlot()
+    forge.game.write_save("slot2", saveState())
+    DM.c2 = continueSlot()
+end)
+chk("continue: two saves in one second -> the later one (slot1, then slot2)", function()
+    return DM.c1 == "slot1" and DM.c2 == "slot2", tostring(DM.c1) .. "," .. tostring(DM.c2) end)
+act(function()
+    for _, s in ipairs({ "slot1", "slot2", "slot3", "auto" }) do
+        forge.game.delete_save(s)
+        if DM.pre[s] then forge.game.write_save(s, DM.pre[s]) end -- (dev dir) put back what was there
+    end
+end)
+
 act(function() log("DONE") end)
 
 -- ---- scheduler

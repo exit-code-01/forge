@@ -120,7 +120,11 @@ Window::Window(const WindowDesc& desc) {
     // Installed BEFORE any UI backend so it chains these (ImGui does).
     m_focused = glfwGetWindowAttrib(m_handle, GLFW_FOCUSED) == GLFW_TRUE;
     glfwSetWindowFocusCallback(m_handle, [](GLFWwindow* w, int focused) {
-        static_cast<Window*>(glfwGetWindowUserPointer(w))->m_focused = focused == GLFW_TRUE;
+        auto* self = static_cast<Window*>(glfwGetWindowUserPointer(w));
+        self->m_focused = focused == GLFW_TRUE;
+        if (focused != GLFW_TRUE) {
+            self->m_focusLost = true;
+        }
     });
     glfwSetFramebufferSizeCallback(m_handle, [](GLFWwindow* w, int width, int height) {
         auto* self = static_cast<Window*>(glfwGetWindowUserPointer(w));
@@ -188,8 +192,7 @@ void Window::setFullscreen(bool fullscreen) {
         }
         glfwGetWindowPos(m_handle, &m_windowedX, &m_windowedY);
         glfwGetWindowSize(m_handle, &m_windowedW, &m_windowedH);
-        glfwSetWindowMonitor(m_handle, monitor, 0, 0, mode->width, mode->height,
-                             mode->refreshRate);
+        glfwSetWindowMonitor(m_handle, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
         FORGE_INFO("fullscreen: {}x{} @ {} Hz on \"{}\"", mode->width, mode->height,
                    mode->refreshRate, glfwGetMonitorName(monitor));
     } else {

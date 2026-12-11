@@ -45,6 +45,9 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
     const VkSurfaceFormatKHR surfaceFormat = chooseFormat(device.physical(), surface);
     m_format = surfaceFormat.format;
     m_extent = chooseExtent(caps, width, height);
+    if (m_extent.width == 0 || m_extent.height == 0) {
+        throw SwapchainRetry("surface is 0x0 (minimised)");
+    }
 
     uint32_t imageCount = caps.minImageCount + 1;
     if (caps.maxImageCount > 0) { // 0 means "no maximum"
@@ -90,7 +93,13 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
         createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     }
 
-    if (vkCreateSwapchainKHR(m_device, &createInfo, nullptr, &m_swapchain) != VK_SUCCESS) {
+    const VkResult created = vkCreateSwapchainKHR(m_device, &createInfo, nullptr, &m_swapchain);
+    if (created == VK_ERROR_OUT_OF_DATE_KHR || created == VK_ERROR_SURFACE_LOST_KHR ||
+        created == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) {
+        m_swapchain = VK_NULL_HANDLE;
+        throw SwapchainRetry("vkCreateSwapchainKHR: surface not ready, will retry");
+    }
+    if (created != VK_SUCCESS) {
         throw std::runtime_error("vkCreateSwapchainKHR failed");
     }
 

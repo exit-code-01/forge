@@ -267,8 +267,23 @@ tp(849.2, 9.95, -31.5, 90); wait(0.6)
 act(function() Interact.press() end)
 untilC("h4 CROSSING complete", function() return Missions.status("crossing") == 2 end, 3)
 chk("h4 Wren talks", function() return M().talk ~= nil end)
+-- ADR-037: a save made in the outro (the talk done, the win screen not up yet)
+-- used to load into a run with nothing left to do. It must still end.
+local OUT = {}
+act(function()
+    forge.game.delete_save("test")
+    OUT.saved, OUT.wins = saveGame("test"), winCalls
+end)
+chk("h5 saved during the outro, before the win", function() return OUT.saved == true and OUT.wins == 0, OUT.wins end)
 untilC("h4 the run ends once (win screen)", function() return winCalls == 1 end, 8)
-act(function() forge.game.win = realWin end)
+act(function() OUT.loaded = loadGame("test") end); wait(0.2)
+chk("h5 the outro save loads: CROSSING complete, not won", function()
+    return OUT.loaded == true and Missions.status("crossing") == 2 and not DBG.isWon() end)
+untilC("h5 ...and the win screen still arrives", function() return winCalls == 2 end, 8)
+act(function()
+    forge.game.delete_save("test")
+    forge.game.win = realWin
+end)
 
 -- ======================= I. Continue lands on a Spillway checkpoint =======================
 act(function()

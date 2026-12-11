@@ -147,14 +147,17 @@ void ScriptEngine::bindPhysics(PhysicsWorld& physics) {
     phys.set_function("velocity",
                       [&physics](uint32_t body) { return physics.linearVelocity(BodyId{body}); });
     // Returns (bodyId, distance) or nil: the laser line-of-sight query.
-    phys.set_function("raycast",
-                      [&physics](const glm::vec3& origin, const glm::vec3& dir,
-                                 float maxDist) -> std::optional<std::tuple<uint32_t, float>> {
-                          if (const auto hit = physics.raycast(origin, dir, maxDist)) {
-                              return std::make_tuple(hit->body.value, hit->distance);
-                          }
-                          return std::nullopt;
-                      });
+    // raycast(o, d, max, true) sees only static/kinematic bodies (the level).
+    phys.set_function(
+        "raycast",
+        [&physics](const glm::vec3& origin, const glm::vec3& dir, float maxDist,
+                   sol::optional<bool> staticOnly) -> std::optional<std::tuple<uint32_t, float>> {
+            if (const auto hit =
+                    physics.raycast(origin, dir, maxDist, staticOnly.value_or(false))) {
+                return std::make_tuple(hit->body.value, hit->distance);
+            }
+            return std::nullopt;
+        });
 }
 
 void ScriptEngine::bindInput(const Input& input) {
@@ -390,14 +393,15 @@ void ScriptEngine::bindScene() {
     gameTable.set_function("write_save", [this](const std::string& slot, const std::string& text) {
         return onWriteSave ? onWriteSave(slot, text) : false;
     });
-    gameTable.set_function("read_save", [this](const std::string& slot) -> sol::optional<std::string> {
-        if (onReadSave) {
-            if (auto text = onReadSave(slot)) {
-                return std::move(*text);
-            }
-        }
-        return sol::nullopt;
-    });
+    gameTable.set_function("read_save",
+                           [this](const std::string& slot) -> sol::optional<std::string> {
+                               if (onReadSave) {
+                                   if (auto text = onReadSave(slot)) {
+                                       return std::move(*text);
+                                   }
+                               }
+                               return sol::nullopt;
+                           });
     gameTable.set_function("delete_save", [this](const std::string& slot) {
         return onDeleteSave ? onDeleteSave(slot) : false;
     });
@@ -656,6 +660,34 @@ bool ScriptEngine::runString(const std::string& code) {
         return false;
     }
     return true;
+}
+
+bool ScriptEngine::evalBool(const std::string& expression) {
+    const sol::protected_function_result result =
+        m_impl->lua.safe_script("return " + expression, sol::script_pass_on_error);
+    if (!result.valid()) {
+        logScriptError("eval", result.get<sol::error>());
+        return false;
+    }
+    const sol::object value = result;
+    return value.valid() && value.get_type() != sol::type::lua_nil &&
+           !(value.is<bool>() && !value.as<bool>());
+}
+
+std::string ScriptEngine::evalString(const std::string& expression) {
+    const sol::protected_function_result result =
+        m_impl->lua.safe_script("return " + expression, sol::script_pass_on_error);
+    if (!result.valid()) {
+        logScriptError("eval", result.get<sol::error>());
+        return {};
+    }
+    const sol::object value = result;
+    if (!value.valid() || value.get_type() == sol::type::lua_nil) {
+        return {};
+    }
+    const sol::protected_function toString = m_impl->lua["tostring"];
+    const sol::protected_function_result text = toString(value);
+    return text.valid() ? text.get<std::string>() : std::string{};
 }
 
 void ScriptEngine::update(float dtSeconds) {

@@ -248,6 +248,11 @@ public:
     // loaded functions remain live. Calls onStart() if the script defines it.
     bool runFile(const std::string& path);
     bool runString(const std::string& code); // headless smoke / console use
+    // Host queries of script state (ADR-037): evaluates one Lua expression,
+    // protected. evalBool: true only if it ran and the value is truthy;
+    // evalString: the value through tostring(), "" on error or nil.
+    [[nodiscard]] bool evalBool(const std::string& expression);
+    [[nodiscard]] std::string evalString(const std::string& expression);
 
     // Script modules (ADR-031): forge.include(path) runs another file into
     // the SAME state, protected (an error logs and returns false; the

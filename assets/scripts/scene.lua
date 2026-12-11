@@ -894,17 +894,18 @@ local crateTrack = {} -- name -> {id, px..pz cur, qx..qz prev, vx..vz, ox..oz pr
 -- ADR-036: the locations sit 400 m apart in x; past this, a thing is in
 -- another location and its per-frame systems idle (state kept as it was).
 local ELSEWHERE_X = 150
+local TICK = 1.0 / 60.0 -- one physics step
 local function updateCrateTracking(dt)
     local ppx = forge.player.position().x
+    local heldName = forge.player.holding()
     for _, c in ipairs(roomCrates) do
         local at = forge.scene.getPosition(c.name)
         local tr = crateTrack[c.name]
+        local fresh = false -- no history to sweep or extrapolate this frame
         if not tr then
             tr = { px = at.x, py = at.y, pz = at.z, vx = 0, vy = 0, vz = 0, speed = 0 }
             crateTrack[c.name] = tr
-        else
-            tr.qx, tr.qy, tr.qz = tr.px, tr.py, tr.pz -- segment start (prev frame)
-            tr.px, tr.py, tr.pz = at.x, at.y, at.z
+            fresh = true
         end
         -- Resolve the crate's BODY id once (unambiguous overlap only), then
         -- read velocity from physics — the honest speed. Wall-clock deltas
@@ -915,10 +916,30 @@ local function updateCrateTracking(dt)
             if bid ~= 0 then tr.id = bid end -- 0 = unknown (not spawned yet)
         end
         tr.sfxT = math.max((tr.sfxT or 0) - dt, 0)
-        tr.ox, tr.oy, tr.oz, tr.dt = tr.vx, tr.vy, tr.vz, dt -- the approach (sweptHitsBox)
         local elsewhere = math.abs(at.x - ppx) > ELSEWHERE_X
-        if tr.id and drone.carrying ~= c.name and not elsewhere then
-            local v = forge.physics.velocity(tr.id)
+        local live = tr.id and drone.carrying ~= c.name and not elsewhere
+        local v = live and forge.physics.velocity(tr.id) or nil
+        -- ADR-037: a warp (respawn, reset, sendHome, a test's teleport) or a
+        -- pickup ends the crate's history: no segment and no approach to
+        -- extrapolate across it. A warp is a jump longer than any speed seen
+        -- (before or after it) could cover in this frame's simulated time.
+        local held = heldName == c.name
+        if not fresh then
+            local dx, dy, dz = at.x - tr.px, at.y - tr.py, at.z - tr.pz
+            local sp = math.max(tr.speed or 0, v and math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) or 0)
+            local reach = (sp + 2.0) * (dt + TICK)
+            fresh = tr.warp or (held and not tr.held) or dx * dx + dy * dy + dz * dz > reach * reach
+        end
+        tr.warp, tr.held = nil, held
+        if fresh then
+            tr.qx, tr.qy, tr.qz = nil, nil, nil
+            tr.vx, tr.vy, tr.vz, tr.speed = 0, 0, 0, 0
+        else
+            tr.qx, tr.qy, tr.qz = tr.px, tr.py, tr.pz -- segment start (prev frame)
+        end
+        tr.px, tr.py, tr.pz = at.x, at.y, at.z
+        tr.ox, tr.oy, tr.oz, tr.dt = tr.vx, tr.vy, tr.vz, dt -- the approach (sweptHitsBox)
+        if live then
             local prev = tr.speed or 0
             tr.vx, tr.vy, tr.vz = v.x, v.y, v.z
             tr.speed = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
@@ -1000,6 +1021,16 @@ local function updateCharge(dt)
         end
     end
 end
+-- The host disarms a charge on pause / focus loss (ADR-037). Scripts are
+-- frozen behind a menu, so the whine is stopped here, not next update.
+function cancelCharge()
+    chargeState.was, chargeState.clicked, chargeState.charge01 = false, false, 0
+    if chargeState.whines then
+        for _, h in ipairs(chargeState.whines) do forge.audio.stop(h) end
+        chargeState.whines = nil
+    end
+    forge.hud.set_reticle("default", 0)
+end
 
 -- Segment vs AABB (slab method): the anti-tunnel test. A full-charge crate
 -- moves ~0.4 m per frame; sampling positions alone could skip a thin dish.
@@ -1020,7 +1051,38 @@ local function segmentHitsBox(x0, y0, z0, x1, y1, z1, c, hx, hy, hz)
             if tmin > tmax then return false end
         end
     end
-    return true
+    return tmin -- where along the segment it enters the box (0..1); truthy
+end
+
+-- ADR-037: is the straight path from (x0,y0,z0) towards (x1,y1,z1) blocked
+-- by the LEVEL (static/kinematic bodies: walls, closed doors) before fraction
+-- tEntry, where it enters a target's detection box? Loose props (the crate
+-- itself included) are ignored. A thrown crate that hit a closed door never
+-- reached the pane behind it, whatever its velocity said.
+local CRATE_RAY_OFF = 0.25 - 0.02 -- crate half-extent less a skin
+local function pathBlocked(x0, y0, z0, x1, y1, z1, tEntry)
+    local dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+    local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+    local reach = len * tEntry
+    if reach < 0.02 then return false end
+    local nx, ny, nz = dx / len, dy / len, dz / len
+    -- two axes perpendicular to the segment (u x v = n)
+    local ux, uy, uz
+    if math.abs(ny) < 0.9 then ux, uy, uz = -nz, 0, nx else ux, uy, uz = 1, 0, 0 end
+    local ul = math.sqrt(ux * ux + uy * uy + uz * uz)
+    ux, uy, uz = ux / ul, uy / ul, uz / ul
+    local vx, vy, vz = ny * uz - nz * uy, nz * ux - nx * uz, nx * uy - ny * ux
+    local dir = vec3(nx, ny, nz)
+    -- centre + 4 offset rays: the crate has width, so a door open just enough
+    -- for the centre line can still catch its edge. ANY blocked ray blocks.
+    local o, offs = CRATE_RAY_OFF, { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+    for _, f in ipairs(offs) do
+        local a, b = f[1] * o, f[2] * o
+        local id, d = forge.physics.raycast(
+            vec3(x0 + ux * a + vx * b, y0 + uy * a + vy * b, z0 + uz * a + vz * b), dir, reach, true)
+        if id ~= nil and d < reach - 0.01 then return true end
+    end
+    return false
 end
 
 -- Did a tracked crate's motion since the last frame cross a box? Two
@@ -1030,21 +1092,19 @@ end
 -- frame: at a low frame rate the physics runs several 60 Hz ticks per script
 -- update, so a crate can reach a target and leave it again between two
 -- samples, and neither sample (nor the segment joining them) touches it.
--- A warp (respawn, reset, a test's teleport) is not a sweep: a real segment
--- longer than any speed could cover is ignored.
-local TICK = 1.0 / 60.0
+-- A warp or a pickup is not a sweep: tracking drops the history then (no
+-- qx), see updateCrateTracking. Neither segment counts where the level stands
+-- between the crate and the box (pathBlocked, ADR-037).
 local function sweptHitsBox(tr, c, hx, hy, hz)
     if not tr.qx then return false end
-    local t = (tr.dt or 0) + TICK
-    local ox, oy, oz = tr.ox or 0, tr.oy or 0, tr.oz or 0
-    local dx, dy, dz = tr.px - tr.qx, tr.py - tr.qy, tr.pz - tr.qz
-    local reach = (math.max(tr.speed or 0, math.sqrt(ox * ox + oy * oy + oz * oz)) + 2.0) * t
-    if dx * dx + dy * dy + dz * dz <= reach * reach
-       and segmentHitsBox(tr.qx, tr.qy, tr.qz, tr.px, tr.py, tr.pz, c, hx, hy, hz) then
+    local te = segmentHitsBox(tr.qx, tr.qy, tr.qz, tr.px, tr.py, tr.pz, c, hx, hy, hz)
+    if te and not pathBlocked(tr.qx, tr.qy, tr.qz, tr.px, tr.py, tr.pz, te) then
         return true
     end
-    return segmentHitsBox(tr.qx, tr.qy, tr.qz, tr.qx + ox * t, tr.qy + oy * t, tr.qz + oz * t,
-                          c, hx, hy, hz)
+    local t = (tr.dt or 0) + TICK
+    local ex, ey, ez = tr.qx + (tr.ox or 0) * t, tr.qy + (tr.oy or 0) * t, tr.qz + (tr.oz or 0) * t
+    te = segmentHitsBox(tr.qx, tr.qy, tr.qz, ex, ey, ez, c, hx, hy, hz)
+    return te and not pathBlocked(tr.qx, tr.qy, tr.qz, ex, ey, ez, te) or false
 end
 
 -- A fast tracked crate that struck a pane's detection box this frame (glass
@@ -1648,6 +1708,7 @@ local function sendHome(c)
     forge.scene.setPosition(c.name, c.pos)
     local id = forge.scene.bodyId(c.name)
     if id ~= 0 then forge.physics.set_velocity(id, vec3(0, 0, 0)) end
+    if crateTrack[c.name] then crateTrack[c.name].warp = true end -- no sweep across it
 end
 
 -- =========================================================================
@@ -1994,6 +2055,21 @@ local function placeName(cp)
     return PLACE_NAMES[area] or ("Checkpoint " .. cp)
 end
 
+-- Monotonic save order: the next seq is one past the highest seen in memory or
+-- in any slot, so two saves in the same second still sort (Continue tie-break).
+local SAVE_SLOTS = { "auto", "slot1", "slot2", "slot3" }
+local lastSeq = 0
+local function nextSeq()
+    local m = lastSeq
+    for _, slot in ipairs(SAVE_SLOTS) do
+        local kv = parseSave(forge.game.read_save(slot))
+        local q = kv and math.tointeger(tonumber(kv.seq or "")) or 0
+        if q > m then m = q end
+    end
+    lastSeq = m + 1
+    return lastSeq
+end
+
 function saveState()
     local got = {}
     for i = 1, #CORE_POS do
@@ -2009,6 +2085,7 @@ function saveState()
         "cores=" .. table.concat(got, ","),
         "cores_n=" .. cores.n,
         "cores_total=" .. #CORE_POS,
+        "seq=" .. nextSeq(),
     }
     if Missions then
         for _, def in ipairs(Missions.list) do
@@ -2016,18 +2093,79 @@ function saveState()
             out[#out + 1] = "mis_" .. def.id .. "_obj=" .. Missions.bits(def.id)
         end
     end
+    out[#out + 1] = "end=1" -- the sentinel: a file cut short has no end line
     return table.concat(out, "\n") .. "\n"
 end
 
-function loadState(text)
-    local kv = {}
-    for k, v in tostring(text or ""):gmatch("([%w_]+)=([^\r\n]*)") do kv[k] = v end
-    local cp = math.tointeger(tonumber(kv.checkpoint) or 0)
-    if not cp or cp < 1 or cp > #checkpoints then
-        forge.log("load: not a VAULT save (no valid checkpoint)")
-        return false
+-- ADR-037: a save is checked WHOLE before anything is touched. The payload
+-- (after the host's saved=/saved_unix= stamp) starts with version=1 and ends
+-- with end=1; every line is key=value; the required keys are there and parse;
+-- the checkpoint is one this build has. Returns the key table, or nil + why.
+local SAVE_REQUIRED = { "version", "checkpoint", "furthest", "where", "time", "eligible",
+                        "cores", "cores_n", "cores_total", "end" }
+local function asInt(s) return math.tointeger(tonumber(s or "")) end
+function parseSave(text)
+    if type(text) ~= "string" then return nil, "no text" end
+    local lines = {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        line = line:gsub("\r$", "")
+        if line ~= "" then lines[#lines + 1] = line end
     end
-    saveBusy = true
+    local kv, first = {}, nil
+    for _, line in ipairs(lines) do
+        local k, v = line:match("^([%w_]+)=(.*)$")
+        if not k then return nil, "not key=value: " .. line:sub(1, 24) end
+        if not first and k ~= "saved" and k ~= "saved_unix" then first = line end
+        kv[k] = v
+    end
+    if first ~= "version=" .. SAVE_VERSION then return nil, "no version=" .. SAVE_VERSION .. " first" end
+    if lines[#lines] ~= "end=1" then return nil, "no end=1 last (cut short)" end
+    for _, k in ipairs(SAVE_REQUIRED) do
+        if kv[k] == nil then return nil, "missing " .. k end
+    end
+    local cp, far = asInt(kv.checkpoint), asInt(kv.furthest)
+    if not cp or cp < 1 or cp > #checkpoints then return nil, "checkpoint out of range" end
+    if not far or far < 1 or far > #checkpoints then return nil, "furthest out of range" end
+    local t = tonumber(kv.time)
+    if not t or t ~= t or t < 0 or t >= 360000 then return nil, "bad time" end
+    if kv.eligible ~= "0" and kv.eligible ~= "1" then return nil, "bad eligible" end
+    local n = asInt(kv.cores_n)
+    if not n or n < 0 or n > #CORE_POS or not asInt(kv.cores_total) then return nil, "bad core count" end
+    if kv.cores ~= "" then
+        for id in (kv.cores .. ","):gmatch("([^,]*),") do
+            local i = asInt(id)
+            if not i or not CORE_POS[i] then return nil, "bad core id" end
+        end
+    end
+    for k, v in pairs(kv) do
+        if k:sub(1, 4) == "mis_" and (not asInt(v) or asInt(v) < 0) then return nil, "bad " .. k end
+    end
+    -- a mission's status is 0..2 and its bits fit its objectives; "complete" (2)
+    -- needs every required (non-optional) objective bit set
+    if Missions then
+        for _, def in ipairs(Missions.list) do
+            local st, ob = kv["mis_" .. def.id .. "_st"], kv["mis_" .. def.id .. "_obj"]
+            st, ob = st and asInt(st), ob and asInt(ob)
+            if st and (st < 0 or st > 2) then return nil, "bad mission status " .. def.id end
+            if ob and ob >= (1 << #def.objectives) then return nil, "bad mission bits " .. def.id end
+            if st == 2 then
+                for _, o in ipairs(def.objectives) do
+                    if not o.optional and ((ob or 0) >> (o.bit - 1)) & 1 == 0 then
+                        return nil, "complete mission missing objective " .. def.id
+                    end
+                end
+            end
+        end
+    end
+    if kv.saved_unix and not asInt(kv.saved_unix) then return nil, "bad saved_unix" end
+    if kv.seq and (not asInt(kv.seq) or asInt(kv.seq) < 0 or asInt(kv.seq) >= 2147483648) then
+        return nil, "bad seq"
+    end
+    return kv
+end
+
+local function applySave(kv)
+    local cp = asInt(kv.checkpoint)
     resetGame() -- a clean run: props home, latches clear, the locations reset
     if Missions then
         -- mission progress goes through the store, where the Continue path
@@ -2035,15 +2173,15 @@ function loadState(text)
         for _, def in ipairs(Missions.list) do
             for _, f in ipairs({ "_st", "_obj" }) do
                 local key = "mis_" .. def.id .. f
-                forge.game.save(key, tonumber(kv[key]) or 0)
+                forge.game.save(key, asInt(kv[key]) or 0)
             end
         end
         Missions.tracked = nil
         Missions.load()
     end
-    furthest = math.max(1, math.tointeger(tonumber(kv.furthest) or cp) or cp)
+    furthest = asInt(kv.furthest)
     resumeAt(cp)
-    for id in (kv.cores or ""):gmatch("%d+") do -- cores already in stay in
+    for id in kv.cores:gmatch("%d+") do -- cores already in stay in
         local i = tonumber(id)
         if CORE_POS[i] and not cores.got[i] then
             cores.got[i] = true
@@ -2053,10 +2191,26 @@ function loadState(text)
         end
     end
     forge.hud.set_stat("CORES", cores.n .. "/" .. #CORE_POS)
-    run.t, run.shown = tonumber(kv.time) or 0, -1
+    run.t, run.shown = tonumber(kv.time), -1
     run.eligible = kv.eligible == "1"
     forge.hud.set_stat("TIME", fmtTime(run.t))
+end
+
+-- The whole snapshot is decoded and range-checked (parseSave) before the run
+-- is touched; the apply step is pcall'd so saveBusy is cleared on every exit.
+function loadState(text)
+    local kv, why = parseSave(text)
+    if not kv then
+        forge.log("load: damaged save (" .. tostring(why) .. "): the run is unchanged")
+        return false
+    end
+    saveBusy = true
+    local ok, err = pcall(applySave, kv)
     saveBusy = false
+    if not ok then
+        forge.log("load: error while applying (" .. tostring(err) .. ")")
+        return false
+    end
     forge.log("load: checkpoint " .. curCp .. " (" .. placeName(curCp) .. "), " .. cores.n
               .. " cores, " .. fmtTime(run.t))
     return true
@@ -2073,6 +2227,21 @@ function loadGame(slot)
         return false
     end
     return loadState(text)
+end
+-- The host asks these to label the slots ("Damaged") and pick Continue: the
+-- newest save that checks out whole (none: the host's legacy checkpoint).
+function saveValid(slot)
+    return parseSave(forge.game.read_save(slot)) ~= nil
+end
+function continueSlot()
+    local best, bestT, bestQ = nil, nil, nil
+    for _, slot in ipairs(SAVE_SLOTS) do
+        local kv = parseSave(forge.game.read_save(slot))
+        local t = kv and (asInt(kv.saved_unix) or 0)
+        local q = kv and (asInt(kv.seq) or 0)
+        if t and (not best or t > bestT or (t == bestT and q > bestQ)) then best, bestT, bestQ = slot, t, q end
+    end
+    return best
 end
 -- Autosave on every checkpoint reached (the slot Continue prefers when newest).
 local function autosave()
@@ -2228,6 +2397,7 @@ local function updateRespawn(p)
         local tr = crateTrack[c.name] -- last frame's tracked height (ADR-036)
         if (tr and tr.py or forge.scene.getPosition(c.name).y) < voidY then
             forge.scene.setPosition(c.name, c.pos)
+            if tr then tr.warp = true end
         end
     end
 end
@@ -2371,6 +2541,9 @@ function onUpdate(dt)
                             moveTowards(forge.scene.getPosition(door.name), target,
                                         door.speed * dt))
 
+    -- ADR-037: track FIRST, then resolve glass, then bells: a crate that breaks
+    -- a pane this update must not be blocked by that pane in its own bell sweep.
+    updateCrateTracking(dt)
     if not glass.broken then
         -- ADR-036: a tracked crate whose sweep struck the pane counts even
         -- when the physics already stopped it (a slow frame runs several ticks)
@@ -2396,7 +2569,6 @@ function onUpdate(dt)
 
     -- ---- Week 12 systems: tracking feeds bells + the catch; the charge
     -- curve feeds the host's release-edge throw. Order matters: track first.
-    updateCrateTracking(dt)
     updateCharge(dt)
     updateBells(dt)
     updateSockets(dt, pp)
@@ -2559,5 +2731,6 @@ DBG = {
     sendHome = sendHome, resetRoom = resetRoomProps, respawn = respawnPlayer, reset = resetGame,
     cp = function() return curCp end, isWon = function() return won end,
     resume = function(cp) resumeAt(cp) end,
+    swept = sweptHitsBox, -- ADR-037 tests: the hit sweep on a hand-made track
     tick = prevTick,
 }

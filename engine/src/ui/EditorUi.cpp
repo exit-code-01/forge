@@ -9,9 +9,9 @@
 // volk is loaded by the renderer; IMGUI_IMPL_VULKAN_USE_VOLK (defined on the
 // imgui target) makes the backend share that dispatch table.
 #include <imgui.h>
-#include <imgui_internal.h> // InputEventsQueue: mouse pixels -> points (setScale)
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
+#include <imgui_internal.h> // InputEventsQueue: mouse pixels -> points (setScale)
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
