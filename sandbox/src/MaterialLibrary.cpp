@@ -134,6 +134,10 @@ void MaterialLibrary::set(Section& section, const std::string& where, const std:
         readNumber(section.occlusion);
     } else if (key == "normal_scale") {
         readNumber(section.normalScale);
+    } else if (key == "macro") {
+        readNumber(section.macro);
+    } else if (key == "macro_tile") {
+        readNumber(section.macroTile);
     } else if (key == "emissive") {
         readColor(section.emissive);
     } else if (key == "alpha_cutoff") {
@@ -198,6 +202,8 @@ forge::MaterialDesc MaterialLibrary::describe(const Section& section,
     desc.metallic = section.metallic.value_or(hasOrm ? 1.0f : desc.metallic);
     desc.occlusionStrength = section.occlusion.value_or(hasOrm ? 1.0f : 0.0f);
     desc.normalScale = section.normalScale;
+    desc.macro = section.macro;
+    desc.macroTile = section.macroTile;
     desc.mapping = section.mapping;
     if (section.mapping != forge::MaterialDesc::Mapping::Uv) {
         desc.uvScale = glm::vec2(1.0f / std::max(section.tile, 0.01f));

@@ -262,6 +262,35 @@ void readMaps(GpuMaterial mat, MapCoord c, vec3 n, float weight, inout Texels te
     }
 }
 
+// Smooth noise with one random value per cell corner: 0..1, on average 0.5.
+float valueNoise(vec3 p) {
+    vec3 cell = floor(p);
+    vec3 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    uvec3 a = uvec3(ivec3(cell)) * uvec3(1597334677u, 3812015801u, 2798796415u);
+    uvec3 b = a + uvec3(1597334677u, 3812015801u, 2798796415u);
+    // The corners in the order (x, y): 00, 10, 01, 11, on the near and far side in z.
+    uvec4 plane = uvec4(a.x ^ a.y, b.x ^ a.y, a.x ^ b.y, b.x ^ b.y);
+    uvec4 near = plane ^ a.z;
+    uvec4 far = plane ^ b.z;
+    near = (near ^ (near >> 15)) * 2246822519u;
+    far = (far ^ (far >> 15)) * 2246822519u;
+    near ^= near >> 13;
+    far ^= far >> 13;
+    vec4 corners = mix(vec4(near & 0xFFFFu), vec4(far & 0xFFFFu), f.z) / 65535.0;
+    vec2 edges = mix(corners.xz, corners.yw, f.x);
+    return mix(edges.x, edges.y, f.y);
+}
+
+// Materials with `macro`: large soft patches of light and dark that hide the
+// texture's repeats. In metres along the object's axes, like box projection.
+float macroShade(GpuMaterial mat) {
+    vec2 strengthAndScale = unpackHalf2x16(mat.flags.y);
+    vec3 p = vProjPos * strengthAndScale.y;
+    float n = 0.62 * valueNoise(p) + 0.38 * valueNoise(p * 2.63 + 31.7);
+    return 1.0 + strengthAndScale.x * (2.0 * n - 1.0);
+}
+
 void main() {
     GpuMaterial mat = materials[materialIndex()];
     vec3 geoNormal = normalize(vWorldNormal); // the surface's own; n adds the normal map
@@ -281,6 +310,9 @@ void main() {
         readMaps(mat, mapCoord(mat), geoNormal, 1.0, texels);
     }
     vec3 albedo = texels.base.rgb * mat.baseColor.rgb * vTint.rgb;
+    if ((mat.flags.x & kMatMacro) != 0u) {
+        albedo *= macroShade(mat);
+    }
 
     // Surface response: the instance's own factors, else the material's,
     // times the map (R occlusion, G roughness, B metallic).

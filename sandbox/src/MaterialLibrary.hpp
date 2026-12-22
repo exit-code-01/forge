@@ -23,6 +23,10 @@
 //   alpha_cutoff = 0.5     holes where base's alpha (a PNG) is below this
 //   double_sided = 1       drawn from behind too. Left out, a [model:] section
 //                          keeps the file's cutoff and sides
+//   macro = 0..1           soft patches of light and dark over the base colour, to
+//                          hide its repeats on terrain, cliffs and big walls
+//                          (default 0 = none; the average brightness stays)
+//   macro_tile = 17        metres from one such patch to the next, about
 //   back_normals = keep|flip  double-sided only: light the back as the front, or
 //                          turn it to the viewer. Default: keep with an
 //                          alpha_cutoff (foliage), else flip
@@ -79,6 +83,8 @@ private:
         float tile = 1.0f;
         float gain = 1.0f;
         float normalScale = 1.0f;
+        float macro = 0.0f;
+        float macroTile = 17.0f;
         glm::vec3 tint{1.0f};
         std::optional<glm::vec3> emissive;
         std::optional<float> roughness, metallic, occlusion, alphaCutoff;

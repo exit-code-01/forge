@@ -18,7 +18,7 @@ struct GpuMaterial {
     vec4 emissive;  // 32  rgb: factor * strength
     vec4 uv;        // 48  xy: uv multiplier, or tiles per metre (box), zw: offset
     uvec4 tex;      // 64  x: base colour, y: normal, z: ORM, w: emissive (uTextures indices)
-    uvec4 flags;    // 80  x: the kMat* bits below
+    uvec4 flags;    // 80  x: the kMat* bits below, y: macro strength and cells per metre (halves)
 };                  // 96
 const uint kMatBox = 1u;         // project in metres along the object's axes: one plane
 const uint kMatNormalMap = 2u;   // the maps the material really has: the
@@ -26,6 +26,7 @@ const uint kMatOrmMap = 4u;      // others are white and are not sampled
 const uint kMatEmissiveMap = 8u;
 const uint kMatTriplanar = 16u;  // ...or up to three planes, blended
 const uint kMatFlipBack = 32u;   // seen from behind, the normal turns to the viewer
+const uint kMatMacro = 64u;      // large soft patches of light and dark over the base colour
 
 layout(std430, set = 0, binding = 3) readonly buffer Instances { GpuInstance instances[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Materials { GpuMaterial materials[]; };

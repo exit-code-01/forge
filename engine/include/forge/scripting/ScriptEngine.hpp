@@ -60,6 +60,9 @@ struct SpawnOptions {
     // draw_distance (ADR-038): metres from the camera to the entity's bounds
     // past which it neither draws nor casts a shadow. 0 = no limit.
     float drawDistance = 0.0f;
+    // shadow = false (ADR-038): the entity casts no shadow. For grass and
+    // small clutter, whose shadows cost more than they show.
+    bool shadow = true;
 };
 
 // Optional table on forge.anim.play (ADR-030): {loop=, speed=, fade=,

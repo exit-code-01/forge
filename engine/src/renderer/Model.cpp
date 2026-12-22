@@ -116,6 +116,9 @@ Model uploadModel(Renderer& renderer, const assets::ModelData& data, std::string
             desc->mapping = MaterialDesc::Mapping::Uv;
             desc->uvScale = glm::vec2(1.0f);
         }
+        if (desc && skinnedModel) {
+            desc->macro = 0.0f; // it lies in object space, which an animated mesh leaves
+        }
         if (!desc) {
             desc = fileMaterial(material, textureFor);
         }
@@ -179,6 +182,7 @@ void appendModelDraws(std::vector<DrawItem>& out, const Model& model, const glm:
         item.metallic = look.metallic;
         item.anchor = look.anchor;
         item.viewModel = look.viewModel;
+        item.castsShadow = look.castsShadow;
         item.jointOffset = part.skinned ? jointOffset : DrawItem::kNoJoints;
         if (part.authored && !(look.textureOverride && takesLook)) {
             item.texture = part.texture;
