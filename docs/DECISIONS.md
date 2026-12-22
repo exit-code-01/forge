@@ -1373,3 +1373,37 @@ killed process saves no pipeline cache (only startup time is lost).
 **Tools.** `tools/dev/gate.sh` runs the four sequencers in parallel, each in its
 own folder under `build/_run/`; `shot_gfx.sh` + `shot_gfx.lua` capture ten fixed
 views; `imgdiff.py` compares two sets.
+
+### R2: per-draw data in buffers, one texture array, instancing
+
+**Context.** Push constants held a draw's matrix, tint, emissive, roughness,
+metallic and joint offset: 112 of the 128 bytes every GPU guarantees (one GPU in
+use stops there), so a draw had no room for a material, a previous matrix or
+anything later steps need. One descriptor set per texture also forced a rebind per
+texture, and every item was its own draw call.
+
+**Decision.**
+- Set 0 gains three storage buffers: `Instances` (192 bytes per draw item, 8192
+  per frame), `Materials` (96 bytes each, one copy) and `DrawRefs` (item indices).
+  Set 1 is one array of 1024 textures, bound once. Every slot is always a valid
+  image (empty slots show texture 0), so no descriptor-indexing feature is needed;
+  `shaderSampledImageArrayDynamicIndexing` and room for the array are now required
+  of a GPU. The cap on textures goes from 256 to 1024.
+- Each pass walks its sorted items and turns every run with the same pipeline,
+  material and mesh into one instanced draw; `drawRefs[gl_InstanceIndex]` finds the
+  item. A run never mixes materials, so the array index is the same for a whole
+  draw. The only push constant left is the shadow cascade's matrix.
+- Each texture gets an implicit material (that texture, the ADR-033 defaults), so
+  draws that name a texture look as before.
+- The GLSL side of the shared layouts lives once, in `engine/shaders/common/`.
+  Shaders are one list in `engine/CMakeLists.txt`.
+- Mapped per-draw buffers prefer memory that is both device-local and
+  host-visible, else plain host-visible (`VulkanDevice::allocateMemory`).
+- `FrameStats`: `sceneBatches` and `shadowBatches` replace `textureBinds`.
+
+**Consequences.** No visual change: the ten `shot_gfx` views match R1 within 0.12
+of 255 on average outside masks. Draw calls fall from 166 to 27 (scene) and 369 to
+81 (shadows) in R1, and from 314 to 122 and 789 to 300 on the Surface. GPU time is
+unchanged on the discrete GPU; on the integrated one the scene pass costs about
+10-15 % more, because fragments now read their material from a buffer (R3 looks at
+this). More than 8192 items in a frame are dropped, with one warning.

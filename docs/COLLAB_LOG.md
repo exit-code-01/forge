@@ -114,3 +114,4 @@ Machine or permission blockers go here (rule 10 in CLAUDE.md).
 
 ### 2026-12-23 owner/graphics-upgrade - STATUS
 - ADR-038 added (graphics upgrade; R1 written: GPU pass timers, graphics tiers, anisotropy, FORGE_GFX/GPU/SIZE, pipeline cache, tools/dev/gate.sh). Touches engine renderer + Window and sandbox/src/main.cpp. Not committed.
+- ADR-038 R2: per-draw data in storage buffers, one 1024-texture array, instanced runs, shared GLSL in `engine/shaders/common/` (compile with `glslc -O -I engine/shaders`). Touches engine renderer, engine/CMakeLists.txt and two label lines in main.cpp. Gate as run (debug): 82/82, 126/126, 114/114, 16/16, vuid 0 on the RTX 3050; test_all and test_mesh also on the AMD iGPU, vuid 0. Views match R1 (mean at most 0.12 of 255). Crate texture hot reload checked.

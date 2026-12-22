@@ -1,0 +1,31 @@
+// common/frame.glsl - per-frame data (set 0, binding 0): the ONE GLSL copy of
+// FrameUbo in Renderer.cpp (std140). Keep the two in step.
+
+const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights
+const int kCascades = 3;        // must match kShadowCascades in Renderer.cpp
+
+layout(set = 0, binding = 0) uniform FrameData {
+    mat4 viewProj;
+    mat4 lightViewProj;  // cascade 0
+    vec4 cameraPos;      // xyz used
+    vec4 lightDirection; // xyz: surface -> light, normalized
+    vec4 lightColor;     // rgb * intensity
+    vec4 fogColor;       // rgb: linear fog color, a: density per meter (0 = off)
+    vec4 ambientSky;     // rgb: irradiance-ish tint for normals pointing up
+    vec4 ambientGround;  // rgb: same, for normals pointing down
+    vec4 counts;         // x: number of active point lights
+    vec4 pointPosRadius[kMaxPointLights]; // xyz: world position, w: radius
+    vec4 pointColor[kMaxPointLights];     // rgb * HDR intensity
+    // Sky (ADR-030), read by sky.frag.
+    mat4 invViewProj;    // clip -> world (sky view rays)
+    vec4 skyZenith;      // rgb
+    vec4 skyHorizon;     // rgb, a: panorama yaw (radians)
+    vec4 skyGround;      // rgb, a: panorama's index in uTextures (ADR-038)
+    vec4 skySun;         // rgb: disc radiance, a: cos(angular radius) (> 1 = no disc)
+    vec4 skyParams;      // x: panorama on, y: panorama intensity, z: fog distance, w: halo
+    // Shadow cascades (ADR-033), read by mesh.frag.
+    mat4 cascadeViewProj[kCascades]; // world -> cascade light clip (xy -1..1, z 0..1)
+    vec4 cascadeTexel;   // xyz: world size of one shadow texel per cascade
+    vec4 shadowParams;   // x: fade start (m), y: fade end (m), z: blend band (uv), w: normal offset (texels)
+}
+frame;

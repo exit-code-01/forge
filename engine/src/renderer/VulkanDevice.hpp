@@ -3,9 +3,9 @@
 // Physical-device choice + logical device + queues, one RAII object.
 // Selection policy (ADR-010): a GPU is eligible only if it offers Vulkan 1.3,
 // a graphics queue, present support for OUR surface, VK_KHR_swapchain, and
-// the dynamicRendering + synchronization2 features. Among eligible GPUs,
-// discrete beats integrated. Ineligible hardware is skipped with a log line,
-// never silently.
+// the dynamicRendering + synchronization2 features, and dynamic indexing of
+// the texture array (ADR-038). Among eligible GPUs, discrete beats integrated. Ineligible hardware
+// is skipped with a log line, never silently.
 #pragma once
 
 #include "VulkanCommon.hpp"
@@ -20,7 +20,6 @@ struct DeviceCaps {
     bool discrete = false;
     bool samplerAnisotropy = false;
     bool textureCompressionBC = false;
-    bool sampledImageArrayDynamicIndexing = false;
     VkPhysicalDeviceLimits limits{};
 };
 
@@ -47,6 +46,13 @@ public:
 
     void waitIdle() const;
 
+    // Memory of a type with all `required` properties, and the `preferred`
+    // ones too where such a type exists and has room; else the next best type.
+    // Null when nothing fits. The caller owns (frees) the result.
+    [[nodiscard]] VkDeviceMemory allocateMemory(const VkMemoryRequirements& requirements,
+                                                VkMemoryPropertyFlags required,
+                                                VkMemoryPropertyFlags preferred = 0) const;
+
 private:
     VkPhysicalDevice m_physical = VK_NULL_HANDLE; // owned by the instance, not us
     VkDevice m_device = VK_NULL_HANDLE;
@@ -55,6 +61,7 @@ private:
     uint32_t m_graphicsFamily = 0;
     uint32_t m_presentFamily = 0;
     DeviceCaps m_caps;
+    VkPhysicalDeviceMemoryProperties m_memory{};
 };
 
 } // namespace forge

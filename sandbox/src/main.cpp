@@ -2188,9 +2188,10 @@ int main() {
                                   "cpu  script %.1f  physics %.1f  draw build %.1f  render %.1f",
                                   w.scriptMs / n, w.physicsMs / n, w.buildMs / n, w.renderMs / n);
                     std::snprintf(lines[2], sizeof(lines[2]),
-                                  "gpu %.1f  wait %.1f   draws %u/%u  shadow %u", w.gpuMs / n,
-                                  w.waitMs / n, rs ? rs->drawn : 0u, rs ? rs->items : 0u,
-                                  rs ? rs->shadowDraws : 0u);
+                                  "gpu %.1f  wait %.1f   items %u/%u in %u draws  shadow %u in %u",
+                                  w.gpuMs / n, w.waitMs / n, rs ? rs->drawn : 0u,
+                                  rs ? rs->items : 0u, rs ? rs->sceneBatches : 0u,
+                                  rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u);
                     std::snprintf(
                         lines[3], sizeof(lines[3]), "gpu  sh %.2f  sc %.2f  bl %.2f  co %.2f",
                         w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZoneScene] / n,
@@ -2986,19 +2987,18 @@ int main() {
                     const PerfWindow& w = perfLogAcc;
                     const float n = static_cast<float>(std::max(w.frames, 1));
                     const glm::vec3 eye = camera.position;
-                    FORGE_INFO(
-                        "perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
-                        "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
-                        "{:.2f} (sh {:.2f} sc {:.2f} bl {:.2f} co {:.2f}) | items {} drawn {} "
-                        "shadow {} texbinds {} {} | at "
-                        "({:.0f} {:.0f} {:.0f})",
-                        w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
-                        w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
-                        w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZoneScene] / n,
-                        w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
-                        rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->shadowDraws : 0u,
-                        rs ? rs->textureBinds : 0u, renderer ? renderer->presentModeName() : "-",
-                        eye.x, eye.y, eye.z);
+                    FORGE_INFO("perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
+                               "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
+                               "{:.2f} (sh {:.2f} sc {:.2f} bl {:.2f} co {:.2f}) | items {} "
+                               "drawn {} in {} shadow {} in {} {} | at "
+                               "({:.0f} {:.0f} {:.0f})",
+                               w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
+                               w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
+                               w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZoneScene] / n,
+                               w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
+                               rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u,
+                               rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u,
+                               renderer ? renderer->presentModeName() : "-", eye.x, eye.y, eye.z);
                     perfLogAcc = PerfWindow{};
                     perfLogClock = 0.0f;
                 }

@@ -1,62 +1,29 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 // Cook-Torrance PBR: one shadowed directional key light (3 shadow cascades,
 // ADR-033) + up to 16 unshadowed point lights + hemisphere ambient +
-// exponential fog + per-draw emissive. Roughness and metallic are per draw
-// (push constant w channels, ADR-033); there is no material system yet.
+// exponential fog + per-draw emissive. Roughness and metallic come from the
+// draw's instance, or from its material when the instance leaves them open
+// (ADR-033, ADR-038).
 //
 // Everything here is LINEAR and the output is scene-referred HDR radiance
 // (RGBA16F target): exposure, tone mapping and bloom happen in the post
 // chain (composite.frag), never here.
+#include "common/draw.glsl"
+#include "common/frame.glsl"
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vWorldNormal;
 layout(location = 2) in vec2 vUv;
-
-const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights
-const int kCascades = 3;        // must match kShadowCascades in Renderer.cpp
-
-// Mirrors FrameUbo in Renderer.cpp (std140). The vertex shaders declare only
-// the leading members they need — the prefix layout is identical.
-layout(set = 0, binding = 0) uniform FrameData {
-    mat4 viewProj;
-    mat4 lightViewProj;  // cascade 0 (kept for the shared prefix layout)
-    vec4 cameraPos;
-    vec4 lightDirection;
-    vec4 lightColor;
-    vec4 fogColor;       // rgb: linear fog color, a: density per meter (0 = off)
-    vec4 ambientSky;     // rgb: irradiance-ish tint for normals pointing up
-    vec4 ambientGround;  // rgb: same, for normals pointing down
-    vec4 counts;         // x: number of active point lights
-    vec4 pointPosRadius[kMaxPointLights]; // xyz: world position, w: radius
-    vec4 pointColor[kMaxPointLights];     // rgb * HDR intensity
-    // Sky tail (ADR-030): read by sky.frag only; declared here for layout.
-    mat4 invViewProj;
-    vec4 skyZenith;
-    vec4 skyHorizon;
-    vec4 skyGround;
-    vec4 skySun;
-    vec4 skyParams;
-    // Cascade tail (ADR-033): read by this shader only.
-    mat4 cascadeViewProj[kCascades]; // world -> cascade light clip (xy -1..1, z 0..1)
-    vec4 cascadeTexel;  // xyz: world size of one shadow texel per cascade
-    vec4 shadowParams;  // x: fade start (m), y: fade end (m), z: blend band (uv), w: normal offset (texels)
-}
-frame;
+layout(location = 3) flat in uint vInstance;
 
 // One layer per cascade. Comparison sampler: each tap returns 1 (lit) or 0
 // (occluded), and LINEAR filtering gives hardware 2x2 PCF per tap for free.
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadowMap;
 
-// Set 1 = per-MATERIAL (ADR-017): rebinds per draw, unlike set 0.
-layout(set = 1, binding = 0) uniform sampler2D uAlbedo;
-
-// Per-draw data (ADR-012): the vertex stage reads only `model`.
-layout(push_constant) uniform Push {
-    mat4 model;
-    vec4 emissive; // rgb: linear HDR radiance added after lighting, a: roughness
-    vec4 tint;     // rgb: albedo multiplier, a: metallic
-}
-push;
+// Every texture (ADR-038). Indices come from the draw's material, which is the
+// same for all instances of one draw, so no nonuniform indexing is needed.
+layout(set = 1, binding = 0) uniform sampler2D uTextures[1024]; // Renderer::kMaxTextures
 
 layout(location = 0) out vec4 outColor;
 
@@ -181,17 +148,22 @@ float pointAttenuation(float dist, float radius) {
 
 void main() {
     // _SRGB format: the sampler hands us LINEAR albedo, no manual pow(2.2).
-    vec3 albedo = texture(uAlbedo, vUv).rgb * push.tint.rgb;
+    // (Instance fields are read one by one: do not copy the 192-byte struct.)
+    vec4 instEmissive = instances[vInstance].emissive;
+    vec4 instTint = instances[vInstance].tint;
+    GpuMaterial mat = materials[instances[vInstance].ids.x];
+    vec3 albedo =
+        texture(uTextures[mat.tex.x], vUv).rgb * mat.baseColor.rgb * instTint.rgb;
 
     vec3 n = normalize(vWorldNormal);
     vec3 toCamera = frame.cameraPos.xyz - vWorldPos;
     float viewDist = length(toCamera);
     vec3 v = toCamera / max(viewDist, 1e-5);
 
-    // Per-draw surface (ADR-033): defaults 0.35 / 0.15 are the old constants.
+    // Surface response: the instance's own value, else the material's.
     // The roughness floor keeps the GGX lobe finite.
-    float roughness = clamp(push.emissive.a, 0.045, 1.0);
-    float metallic = clamp(push.tint.a, 0.0, 1.0);
+    float roughness = clamp(instEmissive.a >= 0.0 ? instEmissive.a : mat.params.x, 0.045, 1.0);
+    float metallic = clamp(instTint.a >= 0.0 ? instTint.a : mat.params.y, 0.0, 1.0);
 
     // Metals tint their reflection with albedo; dielectrics reflect ~4% white.
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
@@ -232,7 +204,7 @@ void main() {
     // Emissive is added AFTER lighting, shadows and fog. It only fades at
     // half the fog rate: emitters are the game's colour language and must
     // read through haze, while still sinking into it at long range.
-    color += push.emissive.rgb * exp(-0.5 * density * viewDist);
+    color += instEmissive.rgb * exp(-0.5 * density * viewDist);
 
     outColor = vec4(color, 1.0);
 }

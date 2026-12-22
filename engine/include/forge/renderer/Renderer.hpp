@@ -177,13 +177,13 @@ public:
     [[nodiscard]] TextureHandle addTexture(uint32_t width, uint32_t height,
                                            std::span<const uint8_t> rgba);
     // The built-in checker placeholder — valid from construction.
-    [[nodiscard]] static TextureHandle defaultTexture() { return {0}; }
+    [[nodiscard]] static constexpr TextureHandle defaultTexture() { return {0}; }
     // Built-in 1x1 white (ADR-030): untextured materials draw it times their
     // base colour, and it is the fallback when the texture table is full.
-    [[nodiscard]] static TextureHandle whiteTexture() { return {1}; }
+    [[nodiscard]] static constexpr TextureHandle whiteTexture() { return {1}; }
     // Live-texture capacity. Running out is NOT fatal: addTexture logs once
     // and returns whiteTexture() (the asset draws untextured, tint intact).
-    static constexpr uint32_t kMaxTextures = 256;
+    static constexpr uint32_t kMaxTextures = 1024;
 
     // Hot-reload path (ADR-016): waits for the GPU, swaps the resource in
     // place — every DrawItem referencing the handle sees the new data next
@@ -248,10 +248,11 @@ public:
         // Per-pass GPU time, indexed by GpuZone, from the same frame as gpuMs;
         // -1 = not measured.
         std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f};
-        uint32_t items = 0;        // DrawItems handed in
-        uint32_t drawn = 0;        // ...that survived the camera frustum
-        uint32_t shadowDraws = 0;  // caster draws, all cascades together
-        uint32_t textureBinds = 0; // material-set binds in the scene pass
+        uint32_t items = 0;         // DrawItems handed in
+        uint32_t drawn = 0;         // ...that survived the camera frustum
+        uint32_t sceneBatches = 0;  // instanced draw calls those took (ADR-038)
+        uint32_t shadowDraws = 0;   // casters drawn, all cascades together
+        uint32_t shadowBatches = 0; // instanced draw calls those took
     };
     [[nodiscard]] const FrameStats& frameStats() const;
 

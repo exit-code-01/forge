@@ -1,6 +1,7 @@
 // engine/src/renderer/VulkanDevice.cpp
 #include "VulkanDevice.hpp"
 #include "forge/core/Log.hpp"
+#include "forge/renderer/Renderer.hpp" // Renderer::kMaxTextures
 
 #include <algorithm>
 #include <cctype>
@@ -72,6 +73,19 @@ bool hasRequired13Features(VkPhysicalDevice gpu) {
     return features13.dynamicRendering == VK_TRUE && features13.synchronization2 == VK_TRUE;
 }
 
+// Every texture sits in one descriptor array indexed by the draw's material
+// (ADR-038): needs dynamic indexing and room for the array in one stage.
+bool canIndexTextureArray(VkPhysicalDevice gpu, const VkPhysicalDeviceLimits& limits) {
+    VkPhysicalDeviceFeatures features{};
+    vkGetPhysicalDeviceFeatures(gpu, &features);
+    constexpr uint32_t kNeeded = Renderer::kMaxTextures + 1; // + the shadow map
+    return features.shaderSampledImageArrayDynamicIndexing == VK_TRUE &&
+           limits.maxPerStageDescriptorSamplers >= kNeeded &&
+           limits.maxPerStageDescriptorSampledImages >= kNeeded &&
+           limits.maxDescriptorSetSamplers >= Renderer::kMaxTextures &&
+           limits.maxDescriptorSetSampledImages >= Renderer::kMaxTextures;
+}
+
 // Negative = ineligible (with the reason logged). Otherwise higher wins.
 int scoreGpu(VkPhysicalDevice gpu, VkSurfaceKHR surface, const VkPhysicalDeviceProperties& props) {
     if (props.apiVersion < VK_API_VERSION_1_3) {
@@ -88,6 +102,11 @@ int scoreGpu(VkPhysicalDevice gpu, VkSurfaceKHR surface, const VkPhysicalDeviceP
     }
     if (!hasRequired13Features(gpu)) {
         FORGE_TRACE("skipping {}: missing dynamicRendering/synchronization2", props.deviceName);
+        return -1;
+    }
+    if (!canIndexTextureArray(gpu, props.limits)) {
+        FORGE_TRACE("skipping {}: cannot index an array of {} textures", props.deviceName,
+                    Renderer::kMaxTextures);
         return -1;
     }
     int score = 1;
@@ -165,19 +184,18 @@ VulkanDevice::VulkanDevice(VkInstance instance, VkSurfaceKHR surface,
     features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     features2.pNext = &features13;
     // Optional features (ADR-038): enabled where the GPU has them, recorded in
-    // caps so callers never assume one.
+    // caps so callers never assume one. (Texture-array indexing is not optional:
+    // scoreGpu rejects a GPU without it.)
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(m_physical, &supported);
     features2.features.samplerAnisotropy = supported.samplerAnisotropy;
     features2.features.textureCompressionBC = supported.textureCompressionBC;
-    features2.features.shaderSampledImageArrayDynamicIndexing =
-        supported.shaderSampledImageArrayDynamicIndexing;
+    features2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
     m_caps.discrete = bestProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     m_caps.samplerAnisotropy = supported.samplerAnisotropy == VK_TRUE;
     m_caps.textureCompressionBC = supported.textureCompressionBC == VK_TRUE;
-    m_caps.sampledImageArrayDynamicIndexing =
-        supported.shaderSampledImageArrayDynamicIndexing == VK_TRUE;
     m_caps.limits = bestProps.limits;
+    vkGetPhysicalDeviceMemoryProperties(m_physical, &m_memory);
 
     const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo createInfo{};
@@ -210,5 +228,41 @@ VulkanDevice::~VulkanDevice() {
 }
 
 void VulkanDevice::waitIdle() const { vkDeviceWaitIdle(m_device); }
+
+VkDeviceMemory VulkanDevice::allocateMemory(const VkMemoryRequirements& requirements,
+                                            VkMemoryPropertyFlags required,
+                                            VkMemoryPropertyFlags preferred) const {
+    // Types with a special meaning (or needing a feature we do not enable) are
+    // never picked by accident.
+    constexpr VkMemoryPropertyFlags kSpecial =
+        VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT | VK_MEMORY_PROPERTY_PROTECTED_BIT |
+        VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD |
+        VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV;
+    // First the types that have everything, then those with only what is
+    // required; within a group the driver lists the best type first. A full
+    // heap moves on to the next type.
+    for (const bool wantPreferred : {true, false}) {
+        for (uint32_t i = 0; i < m_memory.memoryTypeCount; ++i) {
+            const VkMemoryType& type = m_memory.memoryTypes[i];
+            const bool allowed = (requirements.memoryTypeBits & (1u << i)) != 0 &&
+                                 (type.propertyFlags & required) == required &&
+                                 (type.propertyFlags & kSpecial) == 0 &&
+                                 m_memory.memoryHeaps[type.heapIndex].size >= requirements.size;
+            const bool hasPreferred = (type.propertyFlags & preferred) == preferred;
+            if (!allowed || hasPreferred != wantPreferred) {
+                continue;
+            }
+            VkMemoryAllocateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            info.allocationSize = requirements.size;
+            info.memoryTypeIndex = i;
+            VkDeviceMemory memory = VK_NULL_HANDLE;
+            if (vkAllocateMemory(m_device, &info, nullptr, &memory) == VK_SUCCESS) {
+                return memory;
+            }
+        }
+    }
+    return VK_NULL_HANDLE;
+}
 
 } // namespace forge

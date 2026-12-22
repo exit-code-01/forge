@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 // Sky pass (ADR-030): drawn first into the HDR target, behind everything,
 // by the fullscreen triangle (no depth test/write). Rooms have no ceilings,
 // so this is what the open tops show. Procedural gradient (zenith / horizon
@@ -7,36 +8,12 @@
 // stood at the far plane — the horizon and the farthest geometry meet at
 // the same colour. Output is linear HDR like mesh.frag: exposure, bloom and
 // ACES happen in the post chain.
+#include "common/frame.glsl"
 
 layout(location = 0) in vec2 vUv;
 
-const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights
-
-// Mirrors FrameUbo in Renderer.cpp (std140), including the sky tail that
-// only this shader reads.
-layout(set = 0, binding = 0) uniform FrameData {
-    mat4 viewProj;
-    mat4 lightViewProj;
-    vec4 cameraPos;
-    vec4 lightDirection;
-    vec4 lightColor;
-    vec4 fogColor; // rgb: linear fog colour, a: density per metre
-    vec4 ambientSky;
-    vec4 ambientGround;
-    vec4 counts;
-    vec4 pointPosRadius[kMaxPointLights];
-    vec4 pointColor[kMaxPointLights];
-    mat4 invViewProj;  // clip -> world (sky view rays)
-    vec4 skyZenith;    // rgb
-    vec4 skyHorizon;   // rgb
-    vec4 skyGround;    // rgb
-    vec4 skySun;       // rgb: disc radiance, a: cos(angular radius) (> 1 = no disc)
-    vec4 skyParams;    // x: panorama on, y: panorama intensity, z: fog distance, w: halo
-}
-frame;
-
-// Set 1 = the panorama's material set (white when there is none).
-layout(set = 1, binding = 0) uniform sampler2D uPanorama;
+// Every texture; frame.skyGround.a names the panorama's slot (ADR-038).
+layout(set = 1, binding = 0) uniform sampler2D uTextures[1024]; // Renderer::kMaxTextures
 
 layout(location = 0) out vec4 outColor;
 
@@ -65,7 +42,8 @@ void main() {
             dx.x = dx2;
             dy.x = dy2;
         }
-        sky = textureGrad(uPanorama, uv, dx, dy).rgb * frame.skyParams.y;
+        sky = textureGrad(uTextures[int(frame.skyGround.a + 0.5)], uv, dx, dy).rgb *
+              frame.skyParams.y;
     } else {
         // Gradient: horizon -> zenith above, a quick fall to ground below.
         float up = max(dir.y, 0.0);

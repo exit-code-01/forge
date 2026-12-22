@@ -9,6 +9,7 @@
 
 #include "VulkanCommon.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace forge {
@@ -19,8 +20,9 @@ class GpuBuffer {
 public:
     GpuBuffer() = default;
     // HOST_VISIBLE buffers are mapped for their whole lifetime (mapped()).
+    // `preferred`: extra memory properties to use when the GPU offers them.
     GpuBuffer(const VulkanDevice& device, VkDeviceSize size, VkBufferUsageFlags usage,
-              VkMemoryPropertyFlags memoryProps);
+              VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred = 0);
     ~GpuBuffer();
 
     GpuBuffer(const GpuBuffer&) = delete;
@@ -33,7 +35,7 @@ public:
     // Non-null only for HOST_VISIBLE buffers.
     [[nodiscard]] void* mapped() const { return m_mapped; }
 
-    void writeBytes(const void* src, size_t byteCount); // HOST_VISIBLE only
+    void writeBytes(const void* src, size_t byteCount, size_t offset = 0); // HOST_VISIBLE only
 
 private:
     void destroy();

@@ -3,34 +3,16 @@
 #include "VulkanDevice.hpp"
 
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace forge {
 
-namespace {
-
-// Vulkan advertises several memory heaps/types per GPU; each buffer tells us
-// (via typeBits) which types it can live in, and we pick one that also has
-// the properties WE need (device-local, host-visible, ...).
-uint32_t findMemoryType(VkPhysicalDevice gpu, uint32_t typeBits, VkMemoryPropertyFlags props) {
-    VkPhysicalDeviceMemoryProperties memProps{};
-    vkGetPhysicalDeviceMemoryProperties(gpu, &memProps);
-    for (uint32_t i = 0; i < memProps.memoryTypeCount; ++i) {
-        const bool allowed = (typeBits & (1u << i)) != 0;
-        const bool suitable = (memProps.memoryTypes[i].propertyFlags & props) == props;
-        if (allowed && suitable) {
-            return i;
-        }
-    }
-    throw std::runtime_error("no suitable Vulkan memory type");
-}
-
-} // namespace
-
 GpuBuffer::GpuBuffer(const VulkanDevice& device, VkDeviceSize size, VkBufferUsageFlags usage,
-                     VkMemoryPropertyFlags memoryProps)
+                     VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred)
     : m_device(device.device()), m_size(size) {
     VkBufferCreateInfo bufferInfo{};
     bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -46,18 +28,15 @@ GpuBuffer::GpuBuffer(const VulkanDevice& device, VkDeviceSize size, VkBufferUsag
 
     // One vkAllocateMemory per buffer is fine at our object counts; drivers
     // cap total allocations (~4096), which is the future VMA trigger.
-    VkMemoryAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocInfo.allocationSize = requirements.size;
-    allocInfo.memoryTypeIndex =
-        findMemoryType(device.physical(), requirements.memoryTypeBits, memoryProps);
-    if (vkAllocateMemory(m_device, &allocInfo, nullptr, &m_memory) != VK_SUCCESS) {
+    m_memory = device.allocateMemory(requirements, required, preferred);
+    if (m_memory == VK_NULL_HANDLE) {
         vkDestroyBuffer(m_device, m_buffer, nullptr);
-        throw std::runtime_error("vkAllocateMemory failed");
+        throw std::runtime_error("no Vulkan memory for a buffer of " + std::to_string(size) +
+                                 " bytes");
     }
     vkBindBufferMemory(m_device, m_buffer, m_memory, 0);
 
-    if ((memoryProps & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) {
+    if ((required & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) {
         // Persistent map: mapping is not free, so do it once, not per write.
         vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &m_mapped);
     }
@@ -96,10 +75,10 @@ void GpuBuffer::destroy() {
     }
 }
 
-void GpuBuffer::writeBytes(const void* src, size_t byteCount) {
+void GpuBuffer::writeBytes(const void* src, size_t byteCount, size_t offset) {
     assert(m_mapped != nullptr && "writeBytes requires a HOST_VISIBLE buffer");
-    assert(byteCount <= m_size);
-    std::memcpy(m_mapped, src, byteCount);
+    assert(offset + byteCount <= m_size);
+    std::memcpy(static_cast<std::byte*>(m_mapped) + offset, src, byteCount);
     // HOST_COHERENT memory needs no explicit flush; all our mapped buffers
     // request it. If that ever changes, flush here — not at call sites.
 }

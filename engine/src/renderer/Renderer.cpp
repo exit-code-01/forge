@@ -50,7 +50,7 @@ constexpr uint32_t kFramesInFlight = 2;
 // depends only on fov/aspect/splits, so the map size in world units never
 // changes as the camera turns) snapped to whole texels in light space (so
 // it never swims as the camera moves).
-constexpr uint32_t kShadowCascades = 3; // must match kCascades in mesh.frag
+constexpr uint32_t kShadowCascades = 3; // must match kCascades in common/frame.glsl
 // Shadows reach kShadowFar metres (fading out from kShadowFadeStart), or
 // the camera's far plane if that is nearer. The Surface wants >= 60 m.
 constexpr float kShadowFar = 72.0f;
@@ -85,15 +85,23 @@ constexpr float kBloomKnee = 0.5f;      // soft-knee half-width around the thres
 // setBloom(0.6) gives a 3-pixel, radiance-6 laser beam a clear soft halo.
 constexpr float kBloomGain = 2.0f;
 
-// Hard cap on live textures — sizes the descriptor pool. Raised from 64 for
-// imported model packs (ADR-030); exhaustion falls back to white, logged.
-// Pool growth (or bindless) is the next step if packs outgrow it.
+// Hard cap on live textures: the size of the texture array every material
+// indexes (uTextures in mesh.frag and sky.frag must match). Exhaustion falls
+// back to white, logged.
 constexpr uint32_t kMaxTextures = Renderer::kMaxTextures;
 
+// Per-draw data in storage buffers (ADR-038). Items past kMaxInstances are
+// dropped, with one warning. Every pass writes the indices of the items it
+// draws into DrawRefs, one run per (pipeline, material, mesh), and each run is
+// one instanced draw.
+constexpr uint32_t kMaxInstances = 8192;
+constexpr uint32_t kMaxMaterials = 1024;
+constexpr uint32_t kMaxDrawRefs = 65536;
+static_assert(kMaxDrawRefs >= kMaxInstances * (kShadowCascades + 1),
+              "each cascade and the scene pass may draw every instance once");
+
 // Per-frame GPU data (ADR-012). Layout mirrors the std140 block in
-// mesh.vert/frag: mat4s then vec4s — nothing that std140 would repack.
-// The vertex shaders declare only the leading members (through lightColor);
-// mesh.frag declares the whole block.
+// common/frame.glsl: mat4s then vec4s — nothing that std140 would repack.
 struct FrameUbo {
     glm::mat4 viewProj;
     glm::mat4 lightViewProj; // world -> light clip (shadow render AND sample)
@@ -106,38 +114,47 @@ struct FrameUbo {
     glm::vec4 counts;         // x: active point lights
     glm::vec4 pointPosRadius[Renderer::kMaxPointLights]; // xyz world pos, w radius
     glm::vec4 pointColor[Renderer::kMaxPointLights];     // rgb * HDR intensity
-    // Sky tail (ADR-030): read only by sky.frag, so mesh.frag's prefix
-    // declaration stays valid.
+    // Sky (ADR-030), read by sky.frag.
     glm::mat4 invViewProj; // clip -> world, for sky view rays
     glm::vec4 skyZenith;   // rgb
     glm::vec4 skyHorizon;  // rgb, a: panorama yaw (radians)
-    glm::vec4 skyGround;   // rgb
+    glm::vec4 skyGround;   // rgb, a: the panorama's index in the texture array
     glm::vec4 skySun;      // rgb: disc radiance, a: cos(angular radius), 2 = no disc
     glm::vec4 skyParams;   // x: panorama on, y: its intensity, z: fog distance, w: halo
-    // Cascade tail (ADR-033): read only by mesh.frag, which declares the
-    // whole block. The shadow pass itself takes its matrix per draw.
+    // Shadow cascades (ADR-033), read by mesh.frag. The shadow pass itself
+    // takes its cascade's matrix as a push constant.
     glm::mat4 cascadeViewProj[kShadowCascades]; // world -> cascade light clip
     glm::vec4 cascadeTexel;                     // xyz: world size of one texel per cascade
     glm::vec4 shadowParams; // x: fade start, y: fade end (m), z: blend band, w: normal offset
 };
 static_assert(sizeof(FrameUbo) ==
                   240 + 32 * Renderer::kMaxPointLights + 144 + 64 * kShadowCascades + 32,
-              "must match the std140 blocks in mesh.frag / sky.frag");
+              "must match the std140 block in common/frame.glsl");
 
-// Per-draw push constants (ADR-012): 112 of the 128 bytes Vulkan guarantees.
-// The static vertex stages read only `model`; mesh.frag reads emissive +
-// tint (their w channels carry roughness + metallic, ADR-033); the skinned
-// vertex stages (ADR-030) also read skin.x, the first joint of the draw's
-// palette slice. In the shadow pass `model` is cascade view-proj * model.
-struct DrawPush {
+// One DrawItem on the GPU, and one material (std430, ADR-038).
+struct GpuInstance {
     glm::mat4 model;
-    glm::vec4 emissive; // rgb: linear HDR radiance added after lighting, a: roughness
-    glm::vec4 tint;     // rgb: albedo multiplier, a: metallic
-    glm::uvec4 skin;    // x: joint offset (skinned pipelines only)
+    glm::mat4 prevModel; // = model until the TAA step
+    glm::vec4 emissive;  // rgb: linear HDR radiance, a: roughness (< 0 = the material's)
+    glm::vec4 tint;      // rgb: albedo multiplier, a: metallic (< 0 = the material's)
+    glm::vec4 anchor;    // reserved for the materials step
+    glm::uvec4 ids;      // x: material, y: joint offset, z: previous joint offset, w: flags
 };
-static_assert(sizeof(DrawPush) == 112, "must match the push_constant blocks (mesh*.vert/frag)");
-constexpr VkShaderStageFlags kDrawPushStages =
-    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+static_assert(sizeof(GpuInstance) == 192, "must match GpuInstance in common/draw.glsl");
+struct GpuMaterial {
+    glm::vec4 baseColor{1.0f, 1.0f, 1.0f, 0.0f}; // rgb: factor, a: alpha cutoff (0 = opaque)
+    glm::vec4 params{0.0f};               // roughness, metallic, normal scale, occlusion strength
+    glm::vec4 emissive{0.0f};             // rgb: factor * strength
+    glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f}; // xy: uv multiplier, zw: offset
+    glm::uvec4 tex{0u}; // base colour, normal, ORM, emissive (texture array indices)
+    glm::uvec4 flags{0u};
+};
+static_assert(sizeof(GpuMaterial) == 96, "must match GpuMaterial in common/draw.glsl");
+
+// The only scene push constant: the cascade the shadow pass is drawing.
+struct ShadowPush {
+    glm::mat4 lightViewProj;
+};
 
 // Push block shared by the post shaders (bloom_down/up, composite): one vec4
 // whose meaning is documented per shader.
@@ -294,22 +311,6 @@ struct Cascade {
     float texel = 0.0f; // world size of one shadow texel
 };
 
-// a * b on raw floats: runs once per shadow draw, and glm's operators are
-// nested function calls in the debug build the game is tested in.
-glm::mat4 multiplyRaw(const glm::mat4& a, const glm::mat4& b) {
-    glm::mat4 out;
-    const float* pa = glm::value_ptr(a);
-    const float* pb = glm::value_ptr(b);
-    float* po = glm::value_ptr(out);
-    for (int c = 0; c < 4; ++c) {
-        for (int r = 0; r < 4; ++r) {
-            po[c * 4 + r] = pa[r] * pb[c * 4] + pa[4 + r] * pb[c * 4 + 1] +
-                            pa[8 + r] * pb[c * 4 + 2] + pa[12 + r] * pb[c * 4 + 3];
-        }
-    }
-    return out;
-}
-
 // Rotation-only light view looking along -dir from the origin: fixed for a
 // given light direction, so a texel grid in its space ignores the camera.
 glm::mat4 lightRotation(glm::vec3 dir) {
@@ -361,7 +362,7 @@ struct Renderer::Impl {
     std::unique_ptr<VulkanDevice> device;
     std::unique_ptr<VulkanSwapchain> swapchain;
     RenderSettings settings;
-    VkSampler materialSampler = VK_NULL_HANDLE; // shared by every material set
+    VkSampler materialSampler = VK_NULL_HANDLE; // shared by every texture slot
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
     std::string pipelineCachePath;
 
@@ -373,16 +374,24 @@ struct Renderer::Impl {
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 
     // Descriptors split by UPDATE FREQUENCY (ADR-017): set 0 = per-frame
-    // (UBO + shadow map), set 1 = per-material (albedo).
+    // (UBO, shadow map, per-draw buffers), set 1 = every texture in one array
+    // (ADR-038). Both bind once per command buffer.
     VkDescriptorSetLayout frameSetLayout = VK_NULL_HANDLE;
-    VkDescriptorSetLayout materialSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout textureSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, kFramesInFlight> frameSets{};
+    VkDescriptorSet textureSet = VK_NULL_HANDLE;
     std::array<GpuBuffer, kFramesInFlight> frameUbos;
     // Joint palettes (ADR-030): per frame in flight, persistently mapped,
     // set 0 binding 2 — same fence-guarded ownership as the frame UBO.
     std::array<GpuBuffer, kFramesInFlight> jointBuffers;
     uint32_t jointCount = 0; // matrices uploaded for the frame being recorded
+    // Per-draw data (ADR-038), set 0 bindings 3-5. Mapped, and possibly in
+    // write-combined GPU memory: only ever written, never read back.
+    std::array<GpuBuffer, kFramesInFlight> instanceBuffers; // GpuInstance[kMaxInstances]
+    std::array<GpuBuffer, kFramesInFlight> drawRefBuffers;  // uint32_t[kMaxDrawRefs]
+    GpuBuffer materialBuffer; // GpuMaterial[kMaxMaterials]; one copy, written at load time
+    uint32_t materialCount = 0;
 
     // GPU resource tables; handles are indices. Entry 0 of textures is the
     // built-in checker placeholder (ADR-013).
@@ -399,7 +408,7 @@ struct Renderer::Impl {
     std::vector<MeshEntry> meshes;
     struct TextureEntry {
         std::unique_ptr<VulkanTexture> texture;
-        VkDescriptorSet set = VK_NULL_HANDLE; // per-material set (set 1)
+        uint32_t material = 0; // its implicit material: this texture, default surface
     };
     std::vector<TextureEntry> textures;
 
@@ -487,7 +496,8 @@ struct Renderer::Impl {
         float x, y, z, r; // world bounding sphere; r < 0 = never culled
     };
     struct Caster {
-        const DrawItem* item;
+        uint32_t item; // index into the frame's items (= its GPU instance)
+        uint32_t mesh;
         bool skinned;
         bool cullable;
         float x, y, z; // light-view space centre
@@ -502,6 +512,7 @@ struct Renderer::Impl {
     // OUT_OF_DATE/SUBOPTIMAL for it (ADR-035).
     VkExtent2D swapchainFor{0, 0};
     bool textureCapWarned = false;
+    bool instanceCapWarned = false;
     internal::UiRenderHook* uiHook = nullptr; // borrowed; EditorUi outlives its use
 
     // Per-room lighting (week 5): app-settable key light. Defaults match the
@@ -549,7 +560,8 @@ struct Renderer::Impl {
     void createFrameObjects();
     void createImageSemaphores();
     [[nodiscard]] bool recreateSwapchain();
-    void writeMaterialSet(TextureEntry& entry) const;
+    void writeTextureSlots(uint32_t first, uint32_t count) const;
+    uint32_t pushMaterial(const GpuMaterial& material);
     void buildMeshEntry(std::span<const Vertex> vertices, std::span<const uint32_t> indices,
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
     void recordBloom(VkCommandBuffer cmd) const;
@@ -685,52 +697,52 @@ void Renderer::Impl::destroyDepthResources() {
 void Renderer::Impl::createDescriptors() {
     const VkDevice dev = device->device();
 
-    // SET 0 (per-frame): binding 0 UBO, binding 1 shadow map, binding 2 the
-    // joint palette storage buffer (skinned vertex stages, ADR-030).
-    VkDescriptorSetLayoutBinding frameBindings[3]{};
-    frameBindings[0].binding = 0;
-    frameBindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    frameBindings[0].descriptorCount = 1;
-    frameBindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    frameBindings[1].binding = 1;
-    frameBindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    frameBindings[1].descriptorCount = 1;
-    frameBindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    frameBindings[2].binding = 2;
-    frameBindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    frameBindings[2].descriptorCount = 1;
-    frameBindings[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    // SET 0 (per-frame): 0 UBO, 1 shadow map, 2 joint palette (skinned vertex
+    // stages, ADR-030), 3 instances, 4 materials, 5 draw refs (ADR-038).
+    constexpr VkShaderStageFlags kVertex = VK_SHADER_STAGE_VERTEX_BIT;
+    constexpr VkShaderStageFlags kFragment = VK_SHADER_STAGE_FRAGMENT_BIT;
+    constexpr VkShaderStageFlags kBoth = kVertex | kFragment;
+    const std::array<VkDescriptorSetLayoutBinding, 6> frameBindings{{
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kBoth, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kFragment, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVertex, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kBoth, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kBoth, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVertex, nullptr},
+    }};
     VkDescriptorSetLayoutCreateInfo frameLayoutInfo{};
     frameLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    frameLayoutInfo.bindingCount = 3;
-    frameLayoutInfo.pBindings = frameBindings;
+    frameLayoutInfo.bindingCount = static_cast<uint32_t>(frameBindings.size());
+    frameLayoutInfo.pBindings = frameBindings.data();
     if (vkCreateDescriptorSetLayout(dev, &frameLayoutInfo, nullptr, &frameSetLayout) !=
         VK_SUCCESS) {
         throw std::runtime_error("vkCreateDescriptorSetLayout (frame) failed");
     }
 
-    // SET 1 (per-material): binding 0 albedo.
-    VkDescriptorSetLayoutBinding materialBinding{};
-    materialBinding.binding = 0;
-    materialBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    materialBinding.descriptorCount = 1;
-    materialBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkDescriptorSetLayoutCreateInfo materialLayoutInfo{};
-    materialLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    materialLayoutInfo.bindingCount = 1;
-    materialLayoutInfo.pBindings = &materialBinding;
-    if (vkCreateDescriptorSetLayout(dev, &materialLayoutInfo, nullptr, &materialSetLayout) !=
+    // SET 1: every texture. The array has a fixed size and every slot always
+    // holds a valid image (writeTextureSlots), so no descriptor-indexing
+    // feature is needed.
+    VkDescriptorSetLayoutBinding textureBinding{};
+    textureBinding.binding = 0;
+    textureBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    textureBinding.descriptorCount = kMaxTextures;
+    textureBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo textureLayoutInfo{};
+    textureLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    textureLayoutInfo.bindingCount = 1;
+    textureLayoutInfo.pBindings = &textureBinding;
+    if (vkCreateDescriptorSetLayout(dev, &textureLayoutInfo, nullptr, &textureSetLayout) !=
         VK_SUCCESS) {
-        throw std::runtime_error("vkCreateDescriptorSetLayout (material) failed");
+        throw std::runtime_error("vkCreateDescriptorSetLayout (textures) failed");
     }
 
     VkDescriptorPoolSize poolSizes[3]{};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight};
     poolSizes[1] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight + kMaxTextures};
-    poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight};
+    poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kFramesInFlight};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.maxSets = kFramesInFlight + kMaxTextures;
+    poolInfo.maxSets = kFramesInFlight + 1;
     poolInfo.poolSizeCount = 3;
     poolInfo.pPoolSizes = poolSizes;
     if (vkCreateDescriptorPool(dev, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
@@ -747,71 +759,97 @@ void Renderer::Impl::createDescriptors() {
     if (vkAllocateDescriptorSets(dev, &allocInfo, frameSets.data()) != VK_SUCCESS) {
         throw std::runtime_error("vkAllocateDescriptorSets failed");
     }
+    allocInfo.descriptorSetCount = 1;
+    allocInfo.pSetLayouts = &textureSetLayout;
+    if (vkAllocateDescriptorSets(dev, &allocInfo, &textureSet) != VK_SUCCESS) {
+        throw std::runtime_error("vkAllocateDescriptorSets (textures) failed");
+    }
 
-    // One persistently-mapped UBO per frame in flight, so the CPU never
+    // Mapped storage buffers prefer memory the GPU reads fast and the CPU can
+    // still write (resizable BAR or an integrated GPU's own heap).
+    const auto mappedStorage = [&](VkDeviceSize bytes) {
+        return GpuBuffer(*device, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    };
+    materialBuffer = mappedStorage(sizeof(GpuMaterial) * kMaxMaterials);
+
+    // One persistently-mapped copy per frame in flight, so the CPU never
     // writes a buffer the GPU is still reading (the fence guards the slot).
     for (uint32_t i = 0; i < kFramesInFlight; ++i) {
         frameUbos[i] =
             GpuBuffer(*device, sizeof(FrameUbo), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        VkDescriptorBufferInfo bufferInfo{frameUbos[i].handle(), 0, sizeof(FrameUbo)};
-        constexpr VkDeviceSize kJointBytes = sizeof(glm::mat4) * Renderer::kMaxJoints;
-        jointBuffers[i] =
-            GpuBuffer(*device, kJointBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        VkDescriptorBufferInfo jointInfo{jointBuffers[i].handle(), 0, kJointBytes};
-        VkWriteDescriptorSet writes[2]{};
-        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[0].dstSet = frameSets[i];
-        writes[0].dstBinding = 0;
-        writes[0].descriptorCount = 1;
-        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        writes[0].pBufferInfo = &bufferInfo;
-        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[1].dstSet = frameSets[i];
-        writes[1].dstBinding = 2;
-        writes[1].descriptorCount = 1;
-        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[1].pBufferInfo = &jointInfo;
-        vkUpdateDescriptorSets(dev, 2, writes, 0, nullptr);
+        jointBuffers[i] = GpuBuffer(
+            *device, sizeof(glm::mat4) * Renderer::kMaxJoints, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        instanceBuffers[i] = mappedStorage(sizeof(GpuInstance) * kMaxInstances);
+        drawRefBuffers[i] = mappedStorage(sizeof(uint32_t) * kMaxDrawRefs);
+
+        const std::array<std::pair<uint32_t, const GpuBuffer*>, 5> buffers{{
+            {0u, &frameUbos[i]},
+            {2u, &jointBuffers[i]},
+            {3u, &instanceBuffers[i]},
+            {4u, &materialBuffer},
+            {5u, &drawRefBuffers[i]},
+        }};
+        std::array<VkDescriptorBufferInfo, 5> infos{};
+        std::array<VkWriteDescriptorSet, 5> writes{};
+        for (size_t b = 0; b < buffers.size(); ++b) {
+            const auto& [binding, buffer] = buffers[b];
+            infos[b] = {buffer->handle(), 0, VK_WHOLE_SIZE};
+            writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[b].dstSet = frameSets[i];
+            writes[b].dstBinding = binding;
+            writes[b].descriptorCount = 1;
+            writes[b].descriptorType = binding == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                                                    : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[b].pBufferInfo = &infos[b];
+        }
+        vkUpdateDescriptorSets(dev, static_cast<uint32_t>(writes.size()), writes.data(), 0,
+                               nullptr);
     }
     writeShadowDescriptors();
 }
 
-// Allocates (once) and writes the per-material set for a texture entry.
-void Renderer::Impl::writeMaterialSet(TextureEntry& entry) const {
-    const VkDevice dev = device->device();
-    if (entry.set == VK_NULL_HANDLE) {
-        VkDescriptorSetAllocateInfo allocInfo{};
-        allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        allocInfo.descriptorPool = descriptorPool;
-        allocInfo.descriptorSetCount = 1;
-        allocInfo.pSetLayouts = &materialSetLayout;
-        if (vkAllocateDescriptorSets(dev, &allocInfo, &entry.set) != VK_SUCCESS) {
-            throw std::runtime_error("out of texture descriptor sets (kMaxTextures)");
-        }
+// Points slots [first, first + count) of the texture array at their textures.
+// Slots with no texture yet show texture 0, so every slot is always valid.
+// Callers make sure the GPU is idle (the set is bound by every frame).
+void Renderer::Impl::writeTextureSlots(uint32_t first, uint32_t count) const {
+    std::vector<VkDescriptorImageInfo> infos(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const size_t slot = first + i;
+        const TextureEntry& entry = textures[slot < textures.size() ? slot : 0];
+        infos[i] = {materialSampler, entry.texture->view(),
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
-    VkDescriptorImageInfo albedoInfo{materialSampler, entry.texture->view(),
-                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = entry.set;
+    write.dstSet = textureSet;
     write.dstBinding = 0;
-    write.descriptorCount = 1;
+    write.dstArrayElement = first;
+    write.descriptorCount = count;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.pImageInfo = &albedoInfo;
-    vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+    write.pImageInfo = infos.data();
+    vkUpdateDescriptorSets(device->device(), 1, &write, 0, nullptr);
 }
 
-// Per-draw data rides in push constants (ADR-012): model matrix + emissive
-// + tint (+ joint offset), one range visible to both stages. Shared by the
-// scene, shadow and sky pipelines so descriptor sets bind identically.
+// Appends to the material table (never full: one material per texture).
+uint32_t Renderer::Impl::pushMaterial(const GpuMaterial& material) {
+    static_assert(kMaxMaterials >= kMaxTextures);
+    materialBuffer.writeBytes(&material, sizeof(material), sizeof(material) * materialCount);
+    return materialCount++;
+}
+
+// Shared by the scene, shadow and sky pipelines, so the descriptor sets bind
+// once for all of them. Per-draw data is in set 0 (ADR-038); the one push
+// constant is the shadow pass's cascade matrix.
 void Renderer::Impl::createPipelineLayout() {
     VkPushConstantRange pushRange{};
-    pushRange.stageFlags = kDrawPushStages;
+    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     pushRange.offset = 0;
-    pushRange.size = sizeof(DrawPush);
-    const VkDescriptorSetLayout setLayouts[] = {frameSetLayout, materialSetLayout};
+    pushRange.size = sizeof(ShadowPush);
+    const VkDescriptorSetLayout setLayouts[] = {frameSetLayout, textureSetLayout};
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layoutInfo.setLayoutCount = 2;
@@ -1055,7 +1093,7 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
 // mesh. No depth test or write — meshes simply draw over it — but the
 // pipeline still declares the pass's depth format (dynamic rendering must
 // match the attachments that are bound). Same layout as the mesh pipelines:
-// set 0 = frame UBO (sky tail), set 1 = the panorama's material set.
+// set 0 = frame UBO, set 1 = the texture array (the panorama is one slot).
 VkPipeline Renderer::Impl::makeSkyPipeline() const {
     const VkDevice dev = device->device();
     const VkShaderModule vert =
@@ -1685,48 +1723,82 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         return mesh.jointSpan > 0 && item.jointOffset != DrawItem::kNoJoints &&
                item.jointOffset <= jointCount && mesh.jointSpan <= jointCount - item.jointOffset;
     };
-    // Binds the static or skinned variant of `pair` only when it changes.
-    VkPipeline bound = VK_NULL_HANDLE;
-    const auto bindFor = [&](bool skinned, VkPipeline staticPipe, VkPipeline skinnedPipe) {
-        const VkPipeline want = skinned ? skinnedPipe : staticPipe;
-        if (want != bound) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want);
-            bound = want;
+    // Runs (ADR-038): consecutive entries with the same pipeline, material and
+    // mesh become one instanced draw. Each entry appends its item index to
+    // this frame's DrawRefs; the draw's firstInstance is where its run starts,
+    // so the vertex stage finds the item through drawRefs[gl_InstanceIndex].
+    // A run never mixes materials: the fragment stage indexes the texture
+    // array with a value that must be the same for the whole draw.
+    auto* const refs = static_cast<uint32_t*>(drawRefBuffers[frame].mapped());
+    uint32_t refCount = 0;
+    uint32_t runFirst = 0;
+    uint32_t batches = 0;
+    constexpr uint64_t kNoRun = ~0ull;
+    uint64_t runKey = kNoRun;
+    uint64_t boundMesh = kNoRun;
+    VkPipeline boundPipeline = VK_NULL_HANDLE;
+    const auto flushRun = [&] {
+        if (refCount > runFirst) {
+            const uint32_t mesh = static_cast<uint32_t>(runKey & 0xFFFFFFFFu);
+            vkCmdDrawIndexed(cmd, meshes[mesh].indexCount, refCount - runFirst, 0, 0, runFirst);
+            ++batches;
         }
+        runFirst = refCount;
+        runKey = kNoRun; // the next entry re-checks its bindings
     };
-    const VkDeviceSize vbOffsets[2] = {0, 0};
-    // Vertex/index buffers rebind only when the mesh (or its skinned-ness)
-    // changes: both passes walk their draws grouped by mesh (ADR-036).
-    uint64_t boundMesh = ~0ull;
-    const auto bindMesh = [&](const DrawItem& item, bool skinned) {
-        const uint64_t want = (static_cast<uint64_t>(skinned) << 32) | item.mesh.value;
-        if (want == boundMesh) {
-            return;
+    const auto draw = [&](uint32_t itemIndex, uint32_t mesh, bool skinned, uint32_t material,
+                          VkPipeline staticPipe, VkPipeline skinnedPipe) {
+        const uint64_t key =
+            (static_cast<uint64_t>(skinned) << 63) | (static_cast<uint64_t>(material) << 32) | mesh;
+        if (key != runKey) {
+            flushRun();
+            runKey = key;
+            const VkPipeline wanted = skinned ? skinnedPipe : staticPipe;
+            if (wanted != boundPipeline) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
+                boundPipeline = wanted;
+            }
+            const uint64_t meshKey = (static_cast<uint64_t>(skinned) << 63) | mesh;
+            if (meshKey != boundMesh) {
+                boundMesh = meshKey;
+                const MeshEntry& entry = meshes[mesh];
+                const VkBuffer vbs[2] = {entry.vertexBuffer.handle(),
+                                         skinned ? entry.skinBuffer.handle() : VK_NULL_HANDLE};
+                constexpr VkDeviceSize kOffsets[2] = {0, 0};
+                vkCmdBindVertexBuffers(cmd, 0, skinned ? 2u : 1u, vbs, kOffsets);
+                vkCmdBindIndexBuffer(cmd, entry.indexBuffer.handle(), 0, VK_INDEX_TYPE_UINT32);
+            }
         }
-        boundMesh = want;
-        const MeshEntry& mesh = meshes[item.mesh.value];
-        const VkBuffer vbs[2] = {mesh.vertexBuffer.handle(),
-                                 skinned ? mesh.skinBuffer.handle() : VK_NULL_HANDLE};
-        vkCmdBindVertexBuffers(cmd, 0, skinned ? 2u : 1u, vbs, vbOffsets);
-        vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle(), 0, VK_INDEX_TYPE_UINT32);
-    };
-    // `transform` is what the vertex stage sees as push.model: the item's
-    // model matrix in the scene pass, cascade view-proj * model in shadows.
-    const auto drawItemMesh = [&](const DrawItem& item, bool skinned, const glm::mat4& transform) {
-        bindMesh(item, skinned);
-        const DrawPush push{transform, glm::vec4(item.emissive, item.roughness),
-                            glm::vec4(item.tint, item.metallic),
-                            glm::uvec4(skinned ? item.jointOffset : 0u, 0u, 0u, 0u)};
-        vkCmdPushConstants(cmd, pipelineLayout, kDrawPushStages, 0, sizeof(DrawPush), &push);
-        vkCmdDrawIndexed(cmd, meshes[item.mesh.value].indexCount, 1, 0, 0, 0);
+        refs[refCount++] = itemIndex;
     };
 
-    // World bounding spheres, once per item for both passes (ADR-036).
+    // Items past the instance buffer are dropped (it holds several times the
+    // game's worst scene).
+    if (items.size() > kMaxInstances) {
+        if (!instanceCapWarned) {
+            instanceCapWarned = true;
+            FORGE_WARN("{} draw items: only the first {} are drawn", items.size(), kMaxInstances);
+        }
+        items = items.first(kMaxInstances);
+    }
+    // The material an item draws with: its texture's implicit one.
+    const auto materialOf = [&](const DrawItem& item) {
+        return textures[item.texture.value < textures.size() ? item.texture.value : 0u].material;
+    };
+
+    // Both sets serve the shadow, sky and scene passes (one pipeline layout).
+    const VkDescriptorSet sets[2] = {frameSets[frame], textureSet};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 2, sets, 0,
+                            nullptr);
+
+    // World bounding spheres and GPU instances, once per item for all passes
+    // (ADR-036, ADR-038).
     // Plain float math on purpose: this runs per item per frame, and glm's
     // operators are function calls in the debug build. r = -1: never culled
     // (skinned: a pose can leave the bind-pose bounds; or no bounds); r = -2:
     // a stale/foreign mesh handle, drawn by neither pass.
     itemSpheres.resize(items.size());
+    auto* const instances = static_cast<GpuInstance*>(instanceBuffers[frame].mapped());
     for (size_t i = 0; i < items.size(); ++i) {
         const DrawItem& item = items[i];
         ItemSphere& sphere = itemSpheres[i];
@@ -1735,11 +1807,31 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
             sphere.r = -2.0f;
             continue;
         }
+        const bool skinned = isSkinned(item);
+        const float* m = glm::value_ptr(item.model); // column-major: m[col * 4 + row]
+        const uint32_t joints = skinned ? item.jointOffset : 0u;
+        const float look[12] = {item.emissive.r,
+                                item.emissive.g,
+                                item.emissive.b,
+                                item.roughness,
+                                item.tint.r,
+                                item.tint.g,
+                                item.tint.b,
+                                item.metallic,
+                                0.0f,
+                                0.0f,
+                                0.0f,
+                                0.0f};
+        const uint32_t ids[4] = {materialOf(item), joints, joints, 0u};
+        GpuInstance& out = instances[i];
+        std::memcpy(glm::value_ptr(out.model), m, sizeof(out.model));
+        std::memcpy(glm::value_ptr(out.prevModel), m, sizeof(out.prevModel));
+        std::memcpy(glm::value_ptr(out.emissive), look, sizeof(look)); // + tint, anchor
+        std::memcpy(glm::value_ptr(out.ids), ids, sizeof(ids));
         const float* b = glm::value_ptr(meshes[item.mesh.value].bounds);
-        if (b[3] < 0.0f || isSkinned(item)) {
+        if (b[3] < 0.0f || skinned) {
             continue;
         }
-        const float* m = glm::value_ptr(item.model); // column-major: m[col * 4 + row]
         sphere.x = m[0] * b[0] + m[4] * b[1] + m[8] * b[2] + m[12];
         sphere.y = m[1] * b[0] + m[5] * b[1] + m[9] * b[2] + m[13];
         sphere.z = m[2] * b[0] + m[6] * b[1] + m[10] * b[2] + m[14];
@@ -1768,7 +1860,14 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         if (sphere.r == -2.0f || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f) {
             continue;
         }
-        Caster caster{&item, isSkinned(item), false, 0.0f, 0.0f, 0.0f, 0.0f};
+        Caster caster{static_cast<uint32_t>(i),
+                      item.mesh.value,
+                      isSkinned(item),
+                      false,
+                      0.0f,
+                      0.0f,
+                      0.0f,
+                      0.0f};
         if (sphere.r < 0.0f) {
             (caster.skinned ? skinnedCasters : casters).push_back(caster);
             continue;
@@ -1786,12 +1885,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         }
         casters.push_back(caster);
     }
-    // Grouped by mesh, so each cascade rebinds buffers once per mesh run.
-    std::sort(casters.begin(), casters.end(), [](const Caster& a, const Caster& b) {
-        return a.item->mesh.value < b.item->mesh.value;
-    });
+    // Grouped by mesh: each cascade draws one instanced run per mesh.
+    std::sort(casters.begin(), casters.end(),
+              [](const Caster& a, const Caster& b) { return a.mesh < b.mesh; });
     casters.insert(casters.end(), skinnedCasters.begin(), skinnedCasters.end());
-    stats.shadowDraws = 0;
 
     ZoneScope shadowZone(*this, cmd, frame, kZoneShadow);
     // UNDEFINED discard is fine (cleared every frame) and doubles as the
@@ -1810,10 +1907,6 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     const VkViewport shadowViewport{
         0.0f, 0.0f, static_cast<float>(shadowSize), static_cast<float>(shadowSize), 0.0f, 1.0f};
     const VkRect2D shadowScissor{{0, 0}, {shadowSize, shadowSize}};
-    if (!casters.empty()) { // set 0: the skinned shadow stage reads the joint palette
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
-                                &frameSets[frame], 0, nullptr);
-    }
     for (uint32_t c = 0; c < kShadowCascades; ++c) {
         const Cascade& cascade = cascades[c];
         VkRenderingAttachmentInfo shadowDepth{};
@@ -1833,6 +1926,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         vkCmdBeginRendering(cmd, &shadowRendering);
         vkCmdSetViewport(cmd, 0, 1, &shadowViewport);
         vkCmdSetScissor(cmd, 0, 1, &shadowScissor);
+        const ShadowPush push{cascade.viewProj};
+        vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
         for (const Caster& caster : casters) {
             if (caster.cullable) {
                 const float reach = cascade.radius + caster.radius;
@@ -1843,14 +1938,15 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
                     continue;
                 }
             }
-            bindFor(caster.skinned, shadowPipeline, skinnedShadowPipeline);
-            // No material set: depth doesn't care about albedo.
-            drawItemMesh(*caster.item, caster.skinned,
-                         multiplyRaw(cascade.viewProj, caster.item->model));
-            ++stats.shadowDraws;
+            // Material 0 for all: depth does not care, so runs only split by mesh.
+            draw(caster.item, caster.mesh, caster.skinned, 0u, shadowPipeline,
+                 skinnedShadowPipeline);
         }
+        flushRun();
         vkCmdEndRendering(cmd);
     }
+    stats.shadowDraws = refCount;
+    stats.shadowBatches = batches;
 
     // Depth writes done -> fragment shader reads (pass 2 samples the map).
     transitionImage(
@@ -1923,25 +2019,19 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
 
     // Sky first (ADR-030): every pixel, no depth — the meshes draw over it.
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
-    bound = skyPipeline;
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
-                            &frameSets[frame], 0, nullptr);
-    const uint32_t panorama =
-        sky.panorama.value < textures.size() ? sky.panorama.value : Renderer::whiteTexture().value;
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1,
-                            &textures[panorama].set, 0, nullptr);
+    boundPipeline = skyPipeline;
     vkCmdDraw(cmd, 3, 1, 0, 0);
 
     // Scene-pass culling and ordering (ADR-036): each item's world sphere
     // against the camera frustum, far plane = Camera::farPlane (the other
     // locations, 400 m off, and everything behind the camera cost nothing).
-    // Survivors draw sorted by (pipeline, texture, mesh), so set 1 and the
-    // buffers rebind only when they change. The scene pass is opaque, depth
-    // LESS: order only decides which of two exactly coplanar faces wins, and
-    // the index tie-break keeps that stable frame to frame. Key: skinned 1 |
-    // texture 15 | mesh 24 | item index 24 bits.
+    // Survivors draw sorted by (pipeline, material, mesh): each such group is
+    // one instanced run. The scene pass is opaque, depth LESS: order only
+    // decides which of two exactly coplanar faces wins, and the index
+    // tie-break keeps that stable frame to frame. Key: skinned 1 |
+    // material 15 | mesh 24 | item index 24 bits.
     drawKeys.clear();
-    for (size_t i = 0; i < items.size() && i < (1u << 24); ++i) {
+    for (size_t i = 0; i < items.size(); ++i) {
         const ItemSphere& s = itemSpheres[i];
         if (s.r == -2.0f) {
             continue; // stale/foreign handle: draw nothing rather than crash
@@ -1959,30 +2049,21 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
             }
         }
         const DrawItem& item = items[i];
-        const uint64_t texture = item.texture.value < textures.size() ? item.texture.value : 0u;
         drawKeys.push_back((static_cast<uint64_t>(isSkinned(item)) << 63) |
-                           ((texture & 0x7FFFu) << 48) |
+                           ((static_cast<uint64_t>(materialOf(item)) & 0x7FFFu) << 48) |
                            ((static_cast<uint64_t>(item.mesh.value) & 0xFFFFFFu) << 24) |
                            static_cast<uint64_t>(i));
     }
     std::sort(drawKeys.begin(), drawKeys.end());
     stats.drawn = static_cast<uint32_t>(drawKeys.size());
-    stats.textureBinds = 0;
-    uint32_t boundTexture = ~0u;
-    boundMesh = ~0ull; // be explicit across the pass boundary
+    batches = 0;
     for (const uint64_t key : drawKeys) {
-        const DrawItem& item = items[key & 0xFFFFFFu];
-        const bool skinned = (key >> 63) != 0;
-        const auto texture = static_cast<uint32_t>((key >> 48) & 0x7FFFu);
-        bindFor(skinned, pipeline, skinnedPipeline);
-        if (texture != boundTexture) {
-            boundTexture = texture;
-            ++stats.textureBinds;
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1,
-                                    &textures[texture].set, 0, nullptr);
-        }
-        drawItemMesh(item, skinned, item.model);
+        const auto index = static_cast<uint32_t>(key & 0xFFFFFFu);
+        draw(index, items[index].mesh.value, (key >> 63) != 0,
+             static_cast<uint32_t>((key >> 48) & 0x7FFFu), pipeline, skinnedPipeline);
     }
+    flushRun();
+    stats.sceneBatches = batches;
     vkCmdEndRendering(cmd);
 
     // Scene done: the post chain samples it from here on.
@@ -2096,9 +2177,7 @@ void Renderer::setRenderSettings(const RenderSettings& wanted) {
     if (sampler) {
         vkDestroySampler(impl.device->device(), impl.materialSampler, nullptr);
         impl.createMaterialSampler();
-        for (Impl::TextureEntry& entry : impl.textures) {
-            impl.writeMaterialSet(entry);
-        }
+        impl.writeTextureSlots(0, kMaxTextures);
     }
     if (shadow) {
         impl.destroyShadowImage();
@@ -2230,7 +2309,7 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     }
     m_impl->createShadowImage();
     m_impl->createShadowSampler();
-    m_impl->createMaterialSampler(); // before any texture's set is written
+    m_impl->createMaterialSampler(); // before any texture slot is written
     m_impl->createDescriptors();
     m_impl->createPipelineLayout();
     m_impl->pipeline = m_impl->makeScenePipeline(false);
@@ -2282,7 +2361,7 @@ Renderer::~Renderer() {
         vkDestroyPipelineLayout(dev, m_impl->pipelineLayout, nullptr);
         vkDestroyDescriptorPool(dev, m_impl->descriptorPool, nullptr); // frees ALL sets
         vkDestroyDescriptorSetLayout(dev, m_impl->frameSetLayout, nullptr);
-        vkDestroyDescriptorSetLayout(dev, m_impl->materialSetLayout, nullptr);
+        vkDestroyDescriptorSetLayout(dev, m_impl->textureSetLayout, nullptr);
         vkDestroySampler(dev, m_impl->shadowSampler, nullptr);
         vkDestroySampler(dev, m_impl->materialSampler, nullptr);
         m_impl->destroyShadowImage();
@@ -2293,9 +2372,13 @@ Renderer::~Renderer() {
         for (auto& ubo : m_impl->frameUbos) {
             ubo = GpuBuffer{};
         }
-        for (auto& joints : m_impl->jointBuffers) {
-            joints = GpuBuffer{};
+        for (auto* perFrame :
+             {&m_impl->jointBuffers, &m_impl->instanceBuffers, &m_impl->drawRefBuffers}) {
+            for (GpuBuffer& buffer : *perFrame) {
+                buffer = GpuBuffer{};
+            }
         }
+        m_impl->materialBuffer = GpuBuffer{};
         m_impl->destroyDepthResources();
     }
     m_impl->swapchain.reset(); // strict reverse order: swapchain, device, surface
@@ -2407,9 +2490,19 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
     Impl::TextureEntry entry;
     entry.texture =
         std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba);
-    impl.writeMaterialSet(entry);
+    const auto handle = static_cast<uint32_t>(impl.textures.size());
+    // The implicit material: this texture as authored, with the surface every
+    // draw had before materials existed (ADR-033's defaults).
+    GpuMaterial material;
+    material.params =
+        glm::vec4(DrawItem::kDefaultRoughness, DrawItem::kDefaultMetallic, 1.0f, 0.0f);
+    constexpr uint32_t kWhite = whiteTexture().value;
+    material.tex = glm::uvec4(handle, kWhite, kWhite, kWhite);
+    entry.material = impl.pushMaterial(material);
     impl.textures.push_back(std::move(entry));
-    const auto handle = static_cast<uint32_t>(impl.textures.size() - 1);
+    // The upload above ended in a queue wait, so no frame is using the set.
+    // Texture 0 fills the whole array: see writeTextureSlots.
+    impl.writeTextureSlots(handle, handle == 0 ? kMaxTextures : 1u);
     FORGE_INFO("texture[{}] uploaded: {}x{}", handle, width, height);
     return {handle};
 }
@@ -2421,7 +2514,8 @@ void Renderer::updateTexture(TextureHandle handle, uint32_t width, uint32_t heig
     impl.device->waitIdle(); // the old image may be mid-sample on the GPU
     entry.texture =
         std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba);
-    impl.writeMaterialSet(entry); // same set, new image view
+    // Slot 0's image also backs every empty slot.
+    impl.writeTextureSlots(handle.value, handle.value == 0 ? kMaxTextures : 1u);
     FORGE_INFO("texture[{}] hot-reloaded: {}x{}", handle.value, width, height);
 }
 
@@ -2597,7 +2691,8 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     ubo.invViewProj = glm::inverse(ubo.viewProj);
     ubo.skyZenith = glm::vec4(sky.zenith, 0.0f);
     ubo.skyHorizon = glm::vec4(sky.horizon, glm::radians(sky.panoramaYaw));
-    ubo.skyGround = glm::vec4(sky.ground, 0.0f);
+    ubo.skyGround = glm::vec4(
+        sky.ground, static_cast<float>(panorama ? sky.panorama.value : whiteTexture().value));
     ubo.skySun = glm::vec4(impl.lightColor * sky.sunIntensity,
                            sky.sunSize > 0.0f ? std::cos(glm::radians(sky.sunSize)) : 2.0f);
     ubo.skyParams =

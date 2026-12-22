@@ -1,0 +1,25 @@
+// common/draw.glsl - per-draw data (set 0, std430, ADR-038): the ONE GLSL copy
+// of GpuInstance / GpuMaterial in Renderer.cpp. A draw's instances are found
+// through DrawRefs: drawRefs[gl_InstanceIndex] is an index into Instances.
+
+struct GpuInstance {
+    mat4 model;     //   0
+    mat4 prevModel; //  64  last frame's model (= model until the TAA step)
+    vec4 emissive;  // 128  rgb: linear HDR radiance, a: roughness override (< 0 = material's)
+    vec4 tint;      // 144  rgb: albedo multiplier, a: metallic override (< 0 = material's)
+    vec4 anchor;    // 160  xyz: box-projection anchor (materials step)
+    uvec4 ids;      // 176  x: material, y: joint offset, z: previous joint offset, w: flags
+};                  // 192
+
+struct GpuMaterial {
+    vec4 baseColor; //  0  rgb: factor, a: alpha cutoff (0 = opaque)
+    vec4 params;    // 16  x: roughness, y: metallic, z: normal scale, w: occlusion strength
+    vec4 emissive;  // 32  rgb: factor * strength
+    vec4 uv;        // 48  xy: uv multiplier, zw: offset
+    uvec4 tex;      // 64  x: base colour, y: normal, z: ORM, w: emissive (uTextures indices)
+    uvec4 flags;    // 80
+};                  // 96
+
+layout(std430, set = 0, binding = 3) readonly buffer Instances { GpuInstance instances[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Materials { GpuMaterial materials[]; };
+layout(std430, set = 0, binding = 5) readonly buffer DrawRefs { uint drawRefs[]; };

@@ -3,17 +3,26 @@
 # Checked-in SPIR-V -> generated header (ADR-011). Building needs NO Vulkan
 # SDK; the .spv artifacts are the committed source of truth for CI.
 include(${CMAKE_SOURCE_DIR}/cmake/EmbedShaders.cmake)
+set(FORGE_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
+# Every shader, once: its name in C++ (forge::shaders::<name>) and its source.
+set(FORGE_SHADERS
+    kMeshVert mesh.vert
+    kMeshFrag mesh.frag
+    kShadowVert shadow.vert
+    kMeshSkinnedVert mesh_skinned.vert
+    kShadowSkinnedVert shadow_skinned.vert
+    kFullscreenVert fullscreen.vert
+    kBloomDownFrag bloom_down.frag
+    kBloomUpFrag bloom_up.frag
+    kCompositeFrag composite.frag
+    kSkyFrag sky.frag
+)
+set(FORGE_SHADER_SOURCES ${FORGE_SHADERS})
+list(FILTER FORGE_SHADER_SOURCES INCLUDE REGEX "\\.")
+list(TRANSFORM FORGE_SHADERS REPLACE "^(.*\\..*)$" "${FORGE_SHADER_DIR}/\\1.spv"
+     OUTPUT_VARIABLE FORGE_SHADER_EMBEDS)
 forge_embed_spirv(${CMAKE_CURRENT_BINARY_DIR}/generated/forge_gen/MeshShaders.hpp
-    kMeshVert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh.vert.spv
-    kMeshFrag ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh.frag.spv
-    kShadowVert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert.spv
-    kMeshSkinnedVert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh_skinned.vert.spv
-    kShadowSkinnedVert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow_skinned.vert.spv
-    kFullscreenVert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fullscreen.vert.spv
-    kBloomDownFrag ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag.spv
-    kBloomUpFrag ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_up.frag.spv
-    kCompositeFrag ${CMAKE_CURRENT_SOURCE_DIR}/shaders/composite.frag.spv
-    kSkyFrag ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag.spv
+    ${FORGE_SHADER_EMBEDS}
 )
 
 add_library(forge_engine STATIC
@@ -78,27 +87,14 @@ target_link_libraries(forge_engine
 # (the .spv is the committed artifact). Only exists when the SDK is around.
 find_program(FORGE_GLSLC glslc HINTS $ENV{VULKAN_SDK}/Bin $ENV{VULKAN_SDK}/bin)
 if(FORGE_GLSLC)
+    set(FORGE_SHADER_COMMANDS "")
+    foreach(source IN LISTS FORGE_SHADER_SOURCES)
+        list(APPEND FORGE_SHADER_COMMANDS
+            COMMAND ${FORGE_GLSLC} -O -I ${FORGE_SHADER_DIR} ${FORGE_SHADER_DIR}/${source}
+                    -o ${FORGE_SHADER_DIR}/${source}.spv)
+    endforeach()
     add_custom_target(forge_shaders
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh.vert
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh.vert.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh.frag
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh.frag.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh_skinned.vert
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh_skinned.vert.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow_skinned.vert
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow_skinned.vert.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fullscreen.vert
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fullscreen.vert.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_up.frag
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_up.frag.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/composite.frag
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/composite.frag.spv
-        COMMAND ${FORGE_GLSLC} -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag
-                -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag.spv
+        ${FORGE_SHADER_COMMANDS}
         COMMENT "Recompiling GLSL -> SPIR-V into the source tree (commit the result)"
     )
 endif()
