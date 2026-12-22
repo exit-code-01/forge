@@ -17,6 +17,7 @@ from mathutils import Matrix, Vector
 # name -> (tint rgb, roughness, metallic, metres per texture tile, emission rgb)
 MATS = {
     "pbr_wall_plaster": ((0.62, 0.64, 0.66), 0.7, 0.0, 2.0, None),
+    "pbr_wall_plaster.suit": ((0.16, 0.19, 0.23), 0.85, 0.0, 0.5, None),
     "pbr_painted_metal": ((0.50, 0.55, 0.60), 0.45, 0.1, 1.7, None),
     "pbr_painted_metal.orange": ((0.90, 0.33, 0.06), 0.45, 0.1, 1.7, None),
     # ".state" parts take the entity's texture name (red locked, green open...); this tint is the fallback
@@ -289,6 +290,11 @@ def crate():
 def glove():
     p = Piece("glove")
     p.cyl((0, -0.07, 0), (0, 0.05, 0), 0.066, "pbr_rubber", 0.060, 36, 0.006)
+    # the suit sleeve runs back past the camera, so the cuff never shows an open end
+    p.cyl((0, -0.62, -0.02), (0, -0.05, 0), 0.078, "pbr_wall_plaster.suit", 0.056, 36)
+    for i, y in enumerate((-0.11, -0.17, -0.24, -0.32)):
+        p.ring((0, y, -0.001 * i), (0, 1, 0), 0.0585 + 0.0022 * i, 0.0045, "pbr_wall_plaster.suit", 36, 8)
+    p.ring((0, -0.078, 0), (0, 1, 0), 0.0635, 0.006, "pbr_metal", 36, 8)
     p.cyl((0, 0.04, 0), (0, 0.24, 0), 0.055, "pbr_painted_metal.dark", 0.050, 36, 0.006)
     for y in (-0.045, -0.02, 0.005):
         p.ring((0, y, 0), (0, 1, 0), 0.0655, 0.005, "pbr_rubber", 36, 8)

@@ -41,7 +41,8 @@ S.mem = M
 
 -- ---- Location mood (sky, key light, fog, exposure, audio beds) ----------
 local FAC = { -- the renderer's indoor defaults (ADR-030) + scene.lua's fog
-    zenith = vec3(0.018, 0.022, 0.034), horizon = vec3(0.052, 0.054, 0.068),
+    -- the sky is only seen through the skylights (ADR-038), so it is plain daylight
+    zenith = vec3(0.55, 0.78, 1.15), horizon = vec3(0.80, 0.92, 1.10),
     ground = vec3(0.030, 0.030, 0.034), sunSize = 1.5, sunInt = 0.12, halo = 0.15,
     fog = vec3(0.020, 0.024, 0.034), fogD = 0.010, exposure = 1.0, bloom = 0.6,
     dir = vec3(0.5, 0.8, 0.35), far = 100, amb = 0.30, music = 0.22,
@@ -72,7 +73,8 @@ local function applyMood(t, keyFrom)
     forge.render.set_exposure(lerp(FAC.exposure, SUR.exposure, k))
     forge.render.set_bloom(lerp(FAC.bloom, SUR.bloom, k))
     forge.render.set_light(lv(keyFrom, SUR.key, k), lv(FAC.dir, SUR.dir, k))
-    forge.render.set_ambient(SUR.ambSky, SUR.ambGround, k) -- k = 0: the facility default
+    local fillUp, fillDown = K.fillLight()
+    forge.render.set_ambient(lv(fillUp, SUR.ambSky, k), lv(fillDown, SUR.ambGround, k))
     forge.render.set_view_distance(t > 0 and SUR.far or FAC.far)
     if HUM.amb then forge.audio.set_volume(HUM.amb, lerp(FAC.amb, SUR.amb, k)) end
     if HUM.music then forge.audio.set_volume(HUM.music, lerp(FAC.music, SUR.music, k)) end

@@ -317,7 +317,15 @@ local ext = {}
 -- ---- Room construction ----------------------------------------------------
 -- mesh (optional, week 11): a model-registry name; nil means the unit cube.
 -- Models are authored in unit bounds, so scale keeps meaning what it meant.
+-- Every slab is also noted in DRESS_REC: facility_dress.lua reads it to place the
+-- realistic wall panels, frames and floors (ADR-038).
+local DRESS_REC = {}
 local function box(name, pos, scale, tex, solid, dynamic, mesh, opts)
+    DRESS_REC[#DRESS_REC + 1] = { name = name, p = pos, s = scale, tex = tex, mesh = mesh }
+    if mesh == "door" and scale.z > scale.x then -- a door across x: turn it, or its panels squash
+        scale = vec3(scale.z, scale.y, scale.x)
+        opts = { yaw = 90 }
+    end
     local half = solid and vec3(scale.x * 0.5, scale.y * 0.5, scale.z * 0.5) or vec3(0, 0, 0)
     forge.scene.spawn(name, pos, scale, half, tex, dynamic or false, mesh, opts)
     forge.scene.setEmissive(name, GLOW_TABLE[tex] or ZERO_GLOW)
@@ -708,6 +716,24 @@ CORE_POS = {
     vec3(5.2, 2.1, -190.6), vec3(-9.0, 0.9, -253.9),
 }
 
+-- The realistic dressing (facility_dress.lua). The tutorial room is built by the host,
+-- so its slabs are listed here.
+local function dressFacility()
+    if not FACILITY_DRESS then return end
+    local function host(name, p, s, tex, mesh)
+        DRESS_REC[#DRESS_REC + 1] = { name = name, p = p, s = s, tex = tex, mesh = mesh }
+    end
+    host("Floor", vec3(0, -0.2, 0), vec3(14, 0.4, 14), "floor")
+    host("Wall NW", vec3(-4.25, 1.6, -7.2), vec3(6.3, 3.6, 0.4), "concrete")
+    host("Wall NE", vec3(4.25, 1.6, -7.2), vec3(6.3, 3.6, 0.4), "concrete")
+    host("Wall N Top", vec3(0, 3.0, -7.2), vec3(2.2, 0.8, 0.4), "concrete")
+    host("Exit Door", vec3(0, 1.25, -7.2), vec3(2.2, 2.5, 0.32), "metal_red", "door")
+    host("Wall S", vec3(0, 1.6, 7.2), vec3(14.8, 3.6, 0.4), "concrete")
+    host("Wall E", vec3(7.2, 1.6, 0), vec3(0.4, 3.6, 14.8), "concrete")
+    host("Wall W", vec3(-7.2, 1.6, 0), vec3(0.4, 3.6, 14.8), "concrete")
+    FACILITY_DRESS(DRESS_REC)
+end
+
 local function buildRooms()
     if roomsBuilt then return end
     roomsBuilt = true
@@ -808,6 +834,9 @@ local function roomLight(z)
     end
 end
 local curLight = vec3(3.0, 2.9, 2.7)
+-- The rooms have ceilings now (ADR-038): the sun only enters through the skylights, so it is
+-- stronger; the lamps do most of the work and a flat fill stands in for bounced light.
+local SUN_POWER, LAMP_POWER, FILL_UP, FILL_DOWN = 2.6, 5.4, 0.085, 0.060
 
 -- Objective hints (week 7 QoL): one line per room, host draws it top-centre.
 -- Same most-negative-first z ladder as roomLight.
@@ -1971,38 +2000,6 @@ for _, r in ipairs({ { 0, -105.4, 14 }, { 0, -121.4, 16 }, { 0, -139.4, 18 }, { 
     lightRooms[#lightRooms + 1] = { x = r[1], z0 = r[2], len = r[3] }
 end
 
--- ==== DEMO: skinned character (ADR-030) =================================
--- A KayKit knight (assets/models/knight.glb, CC0) idles on the tutorial
--- floor, in view of the player spawn, and cross-fades into a cheer every
--- few seconds: the smallest end-to-end use of forge.anim (spawn, play,
--- cross-fade, time). Decorative and colliderless, so no puzzle changes.
--- To move or remove it: this block plus its two calls (onStart, onUpdate).
-local KNIGHT = { name = "Demo Knight", pos = vec3(-2.4, 0.0, -0.8), yaw = 22,
-                 period = 6.0, fade = 0.35, wait = 0.0, cheering = false }
-local function knightDemoSpawn()
-    if forge.scene.exists(KNIGHT.name) then return end
-    forge.scene.spawn(KNIGHT.name, KNIGHT.pos, vec3(1, 1, 1), vec3(0, 0, 0), "", false, "knight")
-    forge.scene.setRotation(KNIGHT.name, vec3(0, KNIGHT.yaw, 0)) -- face the spawn point
-    forge.anim.play(KNIGHT.name, "Idle", { fade = 0 })
-end
-local function knightDemoUpdate(dt)
-    local t, len = forge.anim.time(KNIGHT.name)
-    if not t then return end -- no renderer / no animator: nothing to drive
-    if KNIGHT.cheering then
-        if t >= len - KNIGHT.fade then -- start the fade back before the clip ends
-            forge.anim.play(KNIGHT.name, "Idle", { fade = KNIGHT.fade })
-            KNIGHT.cheering, KNIGHT.wait = false, 0.0
-        end
-    else
-        KNIGHT.wait = KNIGHT.wait + dt
-        if KNIGHT.wait >= KNIGHT.period then
-            forge.anim.play(KNIGHT.name, "Cheer", { loop = false, fade = KNIGHT.fade })
-            KNIGHT.cheering = true
-        end
-    end
-end
--- ==== end DEMO ==========================================================
-
 -- ==== Script modules (ADR-031) ============================================
 -- The run ends on the Surface now: winRun() is the one finish line (best
 -- time, fanfare, win screen), called by the mission that ends the game.
@@ -2257,7 +2254,8 @@ VAULT = {
     box = box, moveTowards = moveTowards, approach = approach, sendHome = sendHome,
     respawn = function() respawnPlayer() end, playerNear = playerNear, inBox = inBox,
     plateOn = plateOn, bellRung = bellRung, socketFilled = socketFilled, win = winRun,
-    keyLight = function() return curLight end,
+    keyLight = function() return curLight * SUN_POWER end,
+    fillLight = function() return curLight * FILL_UP, curLight * FILL_DOWN end,
     isWon = function() return won end,
     cp = function() return curCp end,
     -- A module checkpoint (respawn point). Past the facility, the LATEST one
@@ -2290,11 +2288,15 @@ Missions, Interact, SURFACE, SPILLWAY = nil, nil, nil, nil -- a failed module st
 forge.include("assets/scripts/missions.lua")
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
+FACILITY_DRESS = nil
+forge.include("assets/scripts/facility_dress.lua")
 
 function onStart()
     forge.log("scene.lua loaded (" .. _VERSION .. ") - seventeen rooms")
-    buildRooms()
-    knightDemoSpawn() -- DEMO (ADR-030): skinned character, see the block above
+    if not roomsBuilt then
+        buildRooms()
+        dressFacility()
+    end
     -- Colour language (week 9): the host spawned the tutorial props before
     -- the law existed — retint them. red = locked, orange = interactable.
     forge.scene.setTexture("Exit Door", "metal_red")
@@ -2312,10 +2314,19 @@ function onStart()
     -- Mood kit (idempotent: same ids overwrite): fog, one light per room,
     -- a small red light at every laser emitter.
     forge.render.set_fog(vec3(0.020, 0.024, 0.034), 0.010)
-    forge.render.light("room_tut", vec3(0, 3.0, 0), roomLight(0) * 0.55, 9.0)
-    for i, r in ipairs(lightRooms) do
-        forge.render.light("room_" .. i, vec3(r.x, 3.0, r.z0 - r.len * 0.5),
-                           roomLight(r.z0 - 1.0) * 0.55, 9.0)
+    forge.render.set_sky({ zenith = vec3(0.55, 0.78, 1.15), horizon = vec3(0.80, 0.92, 1.10),
+                           ground = vec3(0.030, 0.030, 0.034), sun_size = 1.5, sun_intensity = 0.12,
+                           sun_halo = 0.15 }) -- same as surface.lua's FAC: daylight in the skylights
+    if FACILITY_LAMPS and #FACILITY_LAMPS > 0 then -- the ceiling lamps light the rooms (ADR-038)
+        for i, l in ipairs(FACILITY_LAMPS) do
+            forge.render.light("lamp_" .. i, l.p, roomLight(l.p.z) * (LAMP_POWER * l.k), 12.0)
+        end
+    else
+        forge.render.light("room_tut", vec3(0, 3.0, 0), roomLight(0) * 0.55, 9.0)
+        for i, r in ipairs(lightRooms) do
+            forge.render.light("room_" .. i, vec3(r.x, 3.0, r.z0 - r.len * 0.5),
+                               roomLight(r.z0 - 1.0) * 0.55, 9.0)
+        end
     end
     local red = vec3(2.5, 0.25, 0.15)
     for _, lz in ipairs(lasers2) do
@@ -2503,7 +2514,8 @@ function onUpdate(dt)
         curLight = vec3(curLight.x + (tgt.x - curLight.x) * k,
                         curLight.y + (tgt.y - curLight.y) * k,
                         curLight.z + (tgt.z - curLight.z) * k)
-        forge.render.set_light(curLight)
+        forge.render.set_light(curLight * SUN_POWER)
+        forge.render.set_ambient(curLight * FILL_UP, curLight * FILL_DOWN)
     end
 
     -- ---- Objective hint: push only on change (crossing a room boundary).
@@ -2685,7 +2697,6 @@ function onUpdate(dt)
     updateReactor(dt)
     updateCores(dt, pp)
     updateRunTimer(dt)
-    knightDemoUpdate(dt) -- DEMO (ADR-030): skinned character cross-fades
 
     -- ---- ADR-031: location layer (the lift ride, the Surface), missions,
     -- and the interact verb. The run's finish line (winRun) now lives on the
