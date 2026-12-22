@@ -109,6 +109,14 @@ def water(n=1024):  # tileable ripples: random waves with whole frequencies (pro
     nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
     Image.fromarray(((nrm * .5 + .5) * 255 + .5).astype(np.uint8)).save(f"{out}/pbr_water_normal.jpg", quality=94, subsampling=0)
     return "pbr_water generated"
+def foam(n=512):  # torn streaks running down the image, holes in alpha (project-authored pattern)
+    r = np.random.default_rng(5); v, u = np.mgrid[0:n, 0:n] / n; f = np.zeros((n, n))
+    for kx, ky, a in ((3, 1, .9), (6, 1, .8), (9, 2, .7), (14, 3, .6), (21, 5, .5), (33, 9, .45), (47, 17, .35)):
+        for _ in range(3): f += a * np.sin(2 * np.pi * (kx * u + int(r.integers(-ky, ky + 1)) * v) + r.uniform(0, 6.28) + 1.3 * np.sin(2 * np.pi * ky * v + r.uniform(0, 6.28)))
+    f = (f - f.mean()) / f.std() + 1.35 - 7.5 * np.abs(u - .5) ** 1.6 - 9 * np.abs(v - .5) ** 3
+    a = np.clip(f * .8 + .1, 0, 1); c = np.clip(205 + 40 * a, 0, 255)
+    Image.fromarray(np.dstack([c * .95, c * .99, c, a * 255]).astype(np.uint8), "RGBA").save(f"{out}/pbr_foam.png", optimize=True)
+    return "pbr_foam generated"
 
 
 if __name__ == "__main__":
@@ -121,6 +129,8 @@ if __name__ == "__main__":
         print(hazard())
     if not only or "pbr_water" in only:
         print(water())
+    if not only or "pbr_foam" in only:
+        print(foam())
     with cf.ThreadPoolExecutor(4) as ex:
         for line in ex.map(one, todo):
             print(line)

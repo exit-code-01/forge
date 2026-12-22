@@ -43,6 +43,7 @@ kit.MATS.update({
     "pbr_painted_metal.oxide": ((0.34, 0.11, 0.07), 0.6, 0.15, 1.7, None),
     DAM: ((0.78, 0.77, 0.73), 0.9, 0.0, 2.5, None),
     "pbr_bark": ((0.30, 0.23, 0.17), 0.95, 0.0, 1.0, None),
+    "emit_warm": ((1.0, 0.86, 0.66), 0.4, 0.0, 1.0, (1.0, 0.62, 0.28)),
 })
 
 # target sizes in Blender axes (x, depth, height): old bounds x import.ini scale
@@ -1739,6 +1740,78 @@ def pier():
     return p.build()
 
 
+def lamp_post():  # 4.1 m yard lamp; the arm reaches toward -Y (engine +Z)
+    p = Prop("spl_lamp_post")
+    p.box((0, 0, 0.09), (0.52, 0.52, 0.18), DAM, 0.03, 2)
+    p.box((0, 0, 0.20), (0.30, 0.30, 0.04), METAL, 0.006, 1)
+    for x in (-0.11, 0.11):
+        for y in (-0.11, 0.11):
+            p.cyl((x, y, 0.22), (x, y, 0.25), 0.018, STEEL, n=6)
+    p.cyl((0, 0, 0.2), (0, 0, 3.9), 0.062, DARK, r2=0.048, n=16)
+    p.box((0, -0.075, 1.15), (0.16, 0.05, 0.34), PAINT, 0.012, 2)
+    p.box((0, -0.103, 1.18), (0.11, 0.008, 0.16), HAZ, 0.0)
+    p.cyl((0, -0.06, 0.24), (0, -0.075, 1.0), 0.014, RUBBER, n=8)
+    p.beam((0, 0.02, 3.55), (0, -0.62, 3.92), 0.045, DARK)
+    p.beam((0, 0.05, 3.9), (0, -0.86, 3.98), 0.055, DARK)
+    p.box((0, -0.80, 3.96), (0.44, 0.62, 0.11), DARK, 0.03, 3)
+    p.box((0, -0.80, 3.90), (0.36, 0.52, 0.02), "emit_warm", 0.004, 1)
+    for i in range(5):
+        p.box((0, -1.02 + i * 0.11, 4.03), (0.40, 0.018, 0.045), DARK, 0.0)
+    return p.build()
+
+
+def railing():  # 2 m of guard rail, 1.05 m high, feet on both ends
+    p = Prop("spl_railing")
+    for x in (-0.97, 0.0, 0.97):
+        p.box((x, 0, 0.012), (0.12, 0.12, 0.024), METAL, 0.004, 1)
+        p.cyl((x, 0, 0.02), (x, 0, 1.03), 0.024, "pbr_painted_metal.oxide", n=12)
+    p.cyl((-1.0, 0, 1.03), (1.0, 0, 1.03), 0.027, "pbr_painted_metal.oxide", n=12)
+    p.cyl((-1.0, 0, 0.56), (1.0, 0, 0.56), 0.019, "pbr_painted_metal.oxide", n=10)
+    p.box((0, 0, 0.09), (2.0, 0.012, 0.14), "pbr_painted_metal.oxide", 0.0)
+    return p.build()
+
+
+def buttress():  # 5.6 m pilaster for the dam's walls; its back is the plane y = 0, it stands out toward -Y (engine +Z)
+    p = Prop("spl_buttress")
+    p.box((0, -0.19, 0.20), (1.16, 0.46, 0.40), DAM, 0.045, 2)
+    z = 0.40
+    for h, d in ((1.60, 0.36), (1.60, 0.33), (1.52, 0.30)):  # pour lifts, each set back a little
+        p.box((0, -d / 2 + 0.02, z + h / 2), (0.92, d, h - 0.014), DAM, 0.05, 2)
+        p.box((0, -d / 2 + 0.05, z + h), (0.84, d - 0.06, 0.03), DAM, 0.0)
+        for x in (-0.24, 0.24):
+            for dz in (0.35, 1.2):
+                p.cyl((x, -d + 0.03, z + dz), (x, -d + 0.012, z + dz), 0.026, DARK, n=8)
+        z += h
+    p.box((0, -0.19, z + 0.24), (1.10, 0.44, 0.48), DAM, 0.045, 2)
+    p.box((0, -0.375, 2.6), (0.10, 0.03, 4.0), STEEL, 0.0)  # earthing strap
+    for i in range(5):
+        p.box((0, -0.385, 0.9 + i * 0.85), (0.17, 0.03, 0.04), METAL, 0.0)
+    return p.build()
+
+
+def drains():  # wall pipes, 4.6 m high, with a valve; back plane y = 0, toward -Y (engine +Z)
+    p = Prop("spl_drains")
+    for x, r, mat, top in ((-0.34, 0.11, RUST, 4.6), (0.0, 0.075, PAINT, 4.6), (0.26, 0.05, "pbr_painted_metal.oxide", 3.3)):
+        y = -0.10 - r
+        p.cyl((x, y, 0.42 if r < 0.1 else 0.30), (x, y, top), r, mat, n=18)
+        for z in (0.9, 2.2, 3.5):
+            if z < top - 0.2:
+                p.cyl((x, y, z - 0.035), (x, y, z + 0.035), r + 0.028, METAL, n=18)
+        for z in (1.5, 2.9, 4.2):
+            if z < top:
+                p.box((x, y / 2, z), (2 * r + 0.06, -y + r, 0.05), STEEL, 0.004, 1)
+    p.cyl((-0.34, -0.21, 0.34), (-0.34, -0.50, 0.20), 0.11, RUST, n=18)  # the spout
+    p.cyl((-0.34, -0.47, 0.215), (-0.34, -0.53, 0.185), 0.135, METAL, n=18)
+    p.cyl((0.0, -0.175, 0.42), (0.26, -0.15, 0.42), 0.05, PAINT, n=12)
+    p.cyl((0.26, -0.15, 3.3), (0.0, -0.175, 3.42), 0.05, "pbr_painted_metal.oxide", n=12)
+    p.cyl((0.0, -0.17, 1.22), (0.0, -0.40, 1.22), 0.022, STEEL, n=10)
+    p.ring((0.0, -0.40, 1.22), (0, 1, 0), 0.15, 0.016, "pbr_painted_metal.red", 24, 8)
+    for i in range(3):
+        a = math.radians(60 * i)
+        p.beam((-0.15 * math.cos(a), -0.40, 1.22 - 0.15 * math.sin(a)), (0.15 * math.cos(a), -0.40, 1.22 + 0.15 * math.sin(a)), 0.016, "pbr_painted_metal.red")
+    return p.build()
+
+
 HARD = {f.__name__: f for f in (generator, relay_unit, container, shed, module, mast, dish, fence, sign)}
 
 
@@ -1774,6 +1847,7 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
+    "spl_lamp_post": hard(lamp_post), "spl_railing": hard(railing), "spl_buttress": hard(buttress), "spl_drains": hard(drains),
 }
 
 

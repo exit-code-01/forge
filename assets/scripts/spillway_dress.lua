@@ -62,7 +62,55 @@ function SPILLWAY_DRESS(K)
                 n = n + 1
                 forge.scene.spawn("Dress spl " .. n, vec3(x, GY, z), vec3(2, 1.5, 2), vec3(0, 0, 0), "", false,
                                   "kit_floor_tile", { draw_distance = 90 })
+                local b = 0.80 + 0.32 * ((i * 7 + j * 13 + i * j * 5) % 11) / 10 -- each pour a little different
+                forge.scene.setTint("Dress spl " .. n, vec3(b, b * 0.985, b * 0.95))
             end
+        end
+    end
+
+    -- ---- the canyon's rock (tools/gen_spl_cliffs.py), in front of the box walls: visual only
+    put("spl_terr_cliffs", 800, 0, 0, 0, 1)
+
+    -- ---- the dam's works: buttresses and drains break up the poured walls, lamp posts carry the plaza's
+    -- lights (spillway.lua, spl_lamp1..6)
+    for _, b in ipairs({ { 815.0, -6.0, 1.25 }, { 820.2, -6.0, 1.25 }, { 829.8, -6.0, 1.25 }, { 836.8, -6.0, 1.25 },
+                         { 783.0, -6.0, 1.0 }, { 795.0, -28.0, 1.0 }, { 805.0, -28.0, 1.0 } }) do
+        put("spl_buttress", b[1], GY, b[2], 0, 1.0, { 0.58, 2.8 * b[3], 0.40, 2.8 * b[3] }, b[3])
+    end
+    for _, z in ipairs({ -11.5, -17.0, -22.0 }) do -- inside the drain chamber, footed under the water
+        put("spl_buttress", 766.0, -4.0, z, 90, 1.0, nil, 1.70)
+        put("spl_buttress", 782.0, -4.0, z, -90, 1.0, nil, 1.70)
+    end
+    for _, d in ipairs({ { 817.6, -6.0, 0 }, { 833.4, -6.0, 0 }, { 797.6, -28.0, 0 }, { 766.0, -14.2, 90 }, { 782.0, -19.4, -90 } }) do
+        put("spl_drains", d[1], (d[3] == 0) and GY or 0.2, d[2], d[3], 1.0, nil)
+    end
+    for _, l in ipairs({ { 786.0, 26.2, 0 }, { 814.0, 26.2, 0 }, { 773.4, -5.4, 0 }, { 808.0, -5.2, 0 },
+                         { 832.8, 14.0, -90 }, { 767.2, 15.0, 90 } }) do
+        put("spl_lamp_post", l[1], GY, l[2], l[3], 1.0, { 0.16, 2.0, 0.16, 2.0 })
+    end
+    for _, x in ipairs({ 767.1, 769.1, 771.1, 777.6, 779.6, 781.0 }) do -- the chamber's shore, open where the stones start
+        put("spl_railing", x, GY, -8.85, 0, 1.0, { 1.0, 0.53, 0.05, 0.53 })
+    end
+
+    -- ---- what grows back: grass and weeds in the joints, thick along the walls, thin toward the middle
+    local G = lcg(91)
+    local BLADES = { "srf_grass_patch_a", "srf_grass_patch_b", "srf_grass_dry_a", "srf_grass_dry_b", "srf_grass_dry_b" }
+    local function grass(x, z)
+        local model = BLADES[math.floor(G(1, #BLADES + 0.999))]
+        if not forge.scene.has_model(model) then return end
+        n = n + 1
+        local s = G(0.6, 1.25)
+        forge.scene.spawn("Dress spl " .. n, vec3(x, GY, z), vec3(s, s, s), vec3(0, 0, 0), "", false, model,
+                          { yaw = G(0, 360), draw_distance = 40, shadow = false })
+    end
+    for _ = 1, 90 do
+        grass(G(765, 838), 35.6 - G(0, 1.7) * G(0, 1)) -- south wall
+        if G(0, 1) < 0.55 then grass(760.4 + G(0, 1.8) * G(0, 1), G(2, 34)) end
+        if G(0, 1) < 0.60 then grass(839.6 - G(0, 1.8) * G(0, 1), G(-4, 35)) end
+        if G(0, 1) < 0.45 then -- a tuft in a paving joint
+            local x, z = 762 + 4 * math.floor(G(0, 19)) + 2, G(2, 34)
+            if G(0, 1) < 0.5 then x, z = G(764, 836), -2 + 4 * math.floor(G(1, 9)) end
+            if math.abs(z - 31.5) > 2.4 then grass(x, z) end
         end
     end
 
@@ -87,6 +135,11 @@ function SPILLWAY_DRESS(K)
     put("srf_stone_small_c", 788.0, GY, 3.5, 40, 1.2, nil)
     put("srf_stone_small_c", 812.5, GY, 6.0, 120, 1.0, nil)
     put("srf_stone_small_c", 770.0, GY, 9.0, 0, 1.1, nil)
+    for _, r in ipairs({ { "srf_rock_large_c", 762.4, 24.5, 80, 1.0 }, { "srf_stone_large_b", 792.5, 35.0, 10, 1.0 },
+                         { "srf_rock_large_a", 807.5, 35.2, 200, 1.1 }, { "srf_rock_tall_b", 761.6, 8.6, 90, 0.8 },
+                         { "srf_rock_large_c", 838.6, 17.5, 95, 0.9 }, { "srf_stone_large_b", 838.4, 2.0, 80, 0.9 } }) do
+        put(r[1], r[2], GY, r[3], r[4], r[5], "mesh")
+    end
     put("srf_rock_large_a", 744.0, GY, -10.0, 90, 1.0, nil) -- behind the stair wall, seen from the crest
     put("srf_rock_tall_b", 858.0, 9.0, -24.0, 40, 1.0, nil) -- the caravan terrace edge
 

@@ -80,9 +80,9 @@ Z.mem = M
 local DUSK = {
     zenith = vec3(0.14, 0.13, 0.36), horizon = vec3(0.95, 0.50, 0.30), ground = vec3(0.22, 0.15, 0.14),
     sunSize = 3.2, sunInt = 3.6, halo = 0.55,
-    fog = vec3(0.60, 0.40, 0.40), fogD = 0.0042, exposure = 1.0, bloom = 0.36,
-    key = vec3(6.0, 3.5, 2.0), dir = vec3(-0.80, 0.20, 0.56),
-    ambSky = vec3(0.50, 0.42, 0.60), ambGround = vec3(0.42, 0.30, 0.25),
+    fog = vec3(0.56, 0.38, 0.38), fogD = 0.0034, exposure = 1.0, bloom = 0.36,
+    key = vec3(6.0, 3.5, 2.0), dir = vec3(-0.78, 0.40, 0.48),
+    ambSky = vec3(0.34, 0.35, 0.56), ambGround = vec3(0.34, 0.25, 0.20),
     amb = 0.04, music = 0.14,
 }
 local HALL = { -- inside the turbine hall: almost nothing; SPARK's light and the beam are the hall
@@ -243,10 +243,10 @@ local function buildGround()
     blk("Spl Parapet N", 760, 864, 9, 10.1, -37, -36.6, "concrete", CONC)
     blk("Spl Parapet S", 764, 840, 9, 10.8, -28.4, -28, "concrete", CONC) -- x 760..764 is the stairs' way onto the crest
     waterSlab("Spl Reservoir", 760, 864, -180, -37, 8.6)
-    forge.scene.setTint("Spl Reservoir", vec3(0.04, 0.30, 0.36)) -- deep teal, not a sky mirror
-    forge.scene.setEmissive("Spl Reservoir", vec3(0.03, 0.20, 0.25))
+    forge.scene.setTint("Spl Reservoir", vec3(0.8, 1.0, 1.0)) -- the water material, a shade deeper
+    forge.scene.setEmissive("Spl Reservoir", vec3(0.006, 0.030, 0.036))
     forge.scene.setMetallic("Spl Reservoir", 0.0)
-    forge.scene.setRoughness("Spl Reservoir", 0.7)
+    forge.scene.setRoughness("Spl Reservoir", 0.22)
     -- the crown stairs (x 760..764, rising north behind the crown gate) and their landing
     local rise = 8.0 / 27.0
     for i = 1, 27 do
@@ -301,12 +301,12 @@ local function buildCentre()
         prop("Spl Jam " .. i, vec3(800.0, -4.5, SLOT_Z[i]), vec3(2.6, 0.3, 2.2), "crate", true, nil, { kinematic = true })
     end
     prop("Spl Culvert", vec3(800, 0.5, -15.14), vec3(5.0, 1.0, 0.12), "metal_dark", false)
-    prop("Spl Outflow", vec3(800, 0.03, -14.7), vec3(5.0, 0.04, 1.2), "metal_white", false)
+    prop("Spl Outflow", vec3(800, 0.03, -14.7), vec3(5.6, 0.04, 2.0), "foam", false)
     forge.scene.setEmissive("Spl Outflow", vec3(0.18, 0.28, 0.33))
     -- flow marks: slide with the current, so the lane reads without a word
     for i = 1, 6 do
         local x = 795.8 + ((i - 1) % 3) * 4.2
-        prop("Spl Flow " .. i, vec3(x, 0.03, -14), vec3(0.16, 0.03, 1.3), "metal_white", false)
+        prop("Spl Flow " .. i, vec3(x, 0.03, -14), vec3(0.75, 0.03, 2.4), "foam", false)
         forge.scene.setEmissive("Spl Flow " .. i, vec3(0.10, 0.17, 0.20))
     end
     blk("Spl Lip Mark", 794, 806, GY - 0.01, GY + 0.01, -6.4, -6.0, "hazard", nil, false)
@@ -1140,10 +1140,9 @@ function Z.onStart()
     local m = M()
     setCartLamp(Missions.status("crossing") ~= 0)
     -- plaza lamps and the doorway/caravan glow (the hall's own lights come on with the turbine)
-    forge.render.light("spl_lamp1", vec3(786.0, 3.5, 27.0), vec3(2.6, 1.6, 0.8), 11.0)
-    forge.render.light("spl_lamp2", vec3(814.0, 3.5, 27.0), vec3(2.6, 1.6, 0.8), 11.0)
-    forge.render.light("spl_lamp3", vec3(771.0, 3.5, -4.5), vec3(2.6, 1.6, 0.8), 10.0)
-    forge.render.light("spl_lamp4", vec3(800.0, 3.5, -3.0), vec3(2.6, 1.6, 0.8), 10.0)
+    for i, l in ipairs({ { 786.0, 27.0 }, { 814.0, 27.0 }, { 773.4, -4.6 }, { 808.0, -4.4 }, { 832.0, 14.0 }, { 768.0, 15.0 } }) do
+        forge.render.light("spl_lamp" .. i, vec3(l[1], 4.6, l[2]), vec3(46.0, 26.0, 10.5), 14.0) -- under the lamp heads
+    end
     forge.render.light("spl_halldoor", vec3(825.0, 3.6, -4.5), vec3(2.6, 1.7, 0.5), 8.0)
     forge.render.light("spl_van1", vec3(848.0, 11.0, -32.0), vec3(2.6, 1.7, 0.8), 12.0)
     forge.render.light("spl_van2", vec3(856.0, 11.0, -30.0), vec3(2.6, 1.7, 0.8), 10.0)
