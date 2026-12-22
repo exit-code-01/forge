@@ -157,6 +157,20 @@ def wall_a():
     return p.build()
 
 
+def wall_narrow():
+    p = Piece("kit_wall_narrow")  # 1 m wide filler for short runs
+    p.box((0, -0.030, 0.09), (1.0, 0.060, 0.18), "pbr_rubber", 0.012)
+    p.box((0, -0.020, 0.655), (0.975, 0.040, 0.87), "pbr_painted_metal", 0.012, 3)
+    p.box((0, -0.044, 0.655), (0.80, 0.012, 0.69), "pbr_painted_metal", 0.005)
+    p.bolts([(i * 0.445, -0.040, 0.655 + j * 0.39) for i in (-1, 1) for j in (-1, 1)])
+    p.box((0, -0.034, 1.15), (1.0, 0.068, 0.085), "pbr_metal.dark", 0.010)
+    p.box((0, -0.069, 1.15), (1.0, 0.004, 0.022), "pbr_painted_metal.orange", 0.001, 1)
+    for s in (-1, 1):
+        p.box((s * 0.465, -0.024, 2.17), (0.07, 0.048, 1.95), "pbr_metal.dark", 0.008)
+    p.box((0, -0.036, 3.27), (1.0, 0.072, 0.26), "pbr_painted_metal.dark", 0.012)
+    return p.build()
+
+
 def wall_b():
     p = Piece("kit_wall_b")
     _wall_base(p)
@@ -234,7 +248,7 @@ def door_frame():
 
 
 def door():
-    p = Piece("kit_door")  # real size 2.2 x 0.32 x 2.5 -> unit
+    p = Piece("door")  # real size 2.2 x 0.32 x 2.5 -> unit
     p.box((0, 0, 0), (2.2, 0.20, 2.5), "pbr_painted_metal.dark", 0.010)
     for f in (-1, 1):
         for s in (-1, 1):
@@ -251,7 +265,7 @@ def door():
 
 # ---- cargo crate, 0.8 m real size -> unit; reads the same from all six sides
 def crate():
-    p = Piece("kit_crate")
+    p = Piece("crate")
     p.box((0, 0, 0), (0.72, 0.72, 0.72), "pbr_painted_metal.state", 0.010)
     h = 0.4
     for a in (-1, 1):
@@ -273,7 +287,7 @@ def crate():
 
 # ---- gravity gauntlet viewmodel: points along Blender +Y (engine -Z), 0.07 behind to 0.41 ahead
 def glove():
-    p = Piece("kit_glove")
+    p = Piece("glove")
     p.cyl((0, -0.07, 0), (0, 0.05, 0), 0.066, "pbr_rubber", 0.060, 36, 0.006)
     p.cyl((0, 0.04, 0), (0, 0.24, 0), 0.055, "pbr_painted_metal.dark", 0.050, 36, 0.006)
     for y in (-0.045, -0.02, 0.005):
@@ -324,7 +338,7 @@ def floor_grate():
 
 # ---- pressure plate, real size 1.4 x 1.4 x 0.1 -> unit
 def plate():
-    p = Piece("kit_plate")
+    p = Piece("plate")
     p.box((0, 0, -0.015), (1.4, 1.4, 0.07), "pbr_metal.dark", 0.012)
     p.box((0, 0, 0.026), (1.22, 1.22, 0.036), "pbr_painted_metal.state", 0.012, 3)
     p.box((0, 0, 0.043), (0.96, 0.96, 0.008), "pbr_diamond_plate", 0.003, 1)
@@ -335,7 +349,7 @@ def plate():
     return p.build((1.4, 1.4, 0.1))
 
 
-PIECES = dict(wall_a=wall_a, wall_b=wall_b, wall_light=wall_light, ceiling=ceiling, ceiling_light=ceiling_light,
+PIECES = dict(wall_a=wall_a, wall_narrow=wall_narrow, wall_b=wall_b, wall_light=wall_light, ceiling=ceiling, ceiling_light=ceiling_light,
               skylight=skylight, door_frame=door_frame, door=door, crate=crate, glove=glove,
               floor_tile=floor_tile, floor_hazard=floor_hazard, floor_grate=floor_grate, plate=plate)
 
