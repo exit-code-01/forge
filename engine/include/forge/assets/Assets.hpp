@@ -50,6 +50,10 @@ struct ImageData {
 // used in log/error text. Throws on failure.
 [[nodiscard]] ImageData loadImageFromMemory(const uint8_t* bytes, size_t size,
                                             const std::string& name);
+// The next mip level down (each side halved, at least 1): every texel is the
+// average of the 2x2 above it, taken in linear light for Color, and made unit
+// length again for Normal. An odd last row or column is dropped.
+[[nodiscard]] ImageData halveImage(const ImageData& image, TextureKind kind);
 
 // ---- Whole-file model import (ADR-030) ------------------------------------
 
@@ -60,6 +64,9 @@ struct ImportOptions {
     float scale = 1.0f;            // uniform; 0.01 turns a centimetre pack into metres
     glm::vec3 rotationDeg{0.0f};   // applied after scale, X then Y then Z (e.g. -90 0 0: Z-up)
     std::vector<std::string> hide; // node names whose meshes are skipped (accessory slots)
+    // Use the file's own roughness and metallic even when its materials have
+    // no maps (see MaterialData::pbr). Off: they keep the engine's defaults.
+    bool pbr = false;
 };
 
 struct MaterialData {
@@ -70,6 +77,19 @@ struct MaterialData {
     // glTF primitive without one): the spawning entity's texture shows, as
     // single-mesh models always behaved.
     bool authored = true;
+    // The rest of the glTF material (ADR-038); image indices as above.
+    int32_t normalImage = -1; // green up
+    int32_t ormImage = -1;    // R occlusion, G roughness, B metallic
+    int32_t emissiveImage = -1;
+    glm::vec3 emissive{0.0f}; // linear HDR radiance
+    float roughness = 1.0f;   // factors on ormImage
+    float metallic = 1.0f;
+    float normalScale = 1.0f;
+    float occlusionStrength = 0.0f; // 0 when the file has no occlusion map
+    // true = use roughness/metallic above. Set for materials with a normal,
+    // occlusion or metallic-roughness map, or by ImportOptions::pbr. Most
+    // packs export placeholder factors, so others keep the engine's defaults.
+    bool pbr = false;
 };
 
 struct SubmeshData {

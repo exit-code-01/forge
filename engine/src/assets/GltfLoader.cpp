@@ -231,8 +231,82 @@ private:
             if (texture != nullptr) {
                 material.image = imageIndex(texture->image);
             }
+            readSurface(source, material);
             m_out.materials.push_back(std::move(material));
         }
+    }
+
+    // Image of one of a material's extra maps, or -1.
+    int32_t mapImage(const cgltf_texture_view& view, const MaterialData& material,
+                     const char* what) {
+        if (view.texture == nullptr) {
+            return -1;
+        }
+        if (view.texcoord != 0) {
+            FORGE_WARN("model {}: material '{}': its {} map uses UV set {}; only set 0 is imported",
+                       m_path, material.name, what, view.texcoord);
+        }
+        return imageIndex(view.texture->image);
+    }
+
+    // Everything beyond base colour (ADR-038): normal, occlusion, roughness,
+    // metallic, emissive.
+    void readSurface(const cgltf_material& source, MaterialData& material) {
+        material.normalImage = mapImage(source.normal_texture, material, "normal");
+        if (material.normalImage >= 0) {
+            material.normalScale = source.normal_texture.scale;
+        }
+        int32_t roughMetal = -1;
+        if (source.has_pbr_metallic_roughness != 0) {
+            const cgltf_pbr_metallic_roughness& pbr = source.pbr_metallic_roughness;
+            material.roughness = pbr.roughness_factor;
+            material.metallic = pbr.metallic_factor;
+            roughMetal = mapImage(pbr.metallic_roughness_texture, material, "metallic-roughness");
+        }
+        const int32_t occlusion = mapImage(source.occlusion_texture, material, "occlusion");
+        material.ormImage = roughMetal;
+        if (occlusion >= 0) {
+            material.occlusionStrength = source.occlusion_texture.scale;
+            if (occlusion != roughMetal) {
+                material.ormImage = mergeOcclusion(occlusion, roughMetal, material);
+            }
+        }
+        material.emissiveImage = mapImage(source.emissive_texture, material, "emissive");
+        // A factor stops at 1, which does not bloom here (the threshold is 1).
+        // Files that say how strong the light is are taken at their word.
+        constexpr float kDefaultEmissiveStrength = 4.0f;
+        const float strength = source.has_emissive_strength != 0
+                                   ? source.emissive_strength.emissive_strength
+                                   : kDefaultEmissiveStrength;
+        material.emissive = strength * glm::make_vec3(source.emissive_factor);
+        material.pbr = m_options.pbr || material.normalImage >= 0 || material.ormImage >= 0;
+    }
+
+    // glTF lets occlusion be a separate image; the engine reads it from the R
+    // channel of the roughness/metallic map, where such a file has garbage.
+    // Returns the image to use, a new one with R copied in when needed.
+    int32_t mergeOcclusion(int32_t occlusion, int32_t roughMetal, MaterialData& material) {
+        const ImageData& source = m_out.images[static_cast<size_t>(occlusion)];
+        ImageData merged;
+        if (roughMetal >= 0) {
+            merged = m_out.images[static_cast<size_t>(roughMetal)];
+            if (merged.width != source.width || merged.height != source.height) {
+                FORGE_WARN("model {}: material '{}': occlusion and roughness maps differ in size; "
+                           "occlusion ignored",
+                           m_path, material.name);
+                material.occlusionStrength = 0.0f;
+                return roughMetal;
+            }
+        } else {
+            merged = source;
+            std::fill(merged.rgba.begin(), merged.rgba.end(), uint8_t{255}); // factors only
+        }
+        for (size_t i = 0; i < merged.rgba.size(); i += 4) {
+            merged.rgba[i] = source.rgba[i];
+        }
+        m_out.images.push_back(std::move(merged));
+        m_out.imageSources.emplace_back(); // made here: never shared between files
+        return static_cast<int32_t>(m_out.images.size() - 1);
     }
 
     // A primitive without a material gets the spec's default (white) — and,
@@ -259,6 +333,7 @@ private:
         const cgltf_accessor* position = nullptr;
         const cgltf_accessor* normal = nullptr;
         const cgltf_accessor* uv = nullptr;
+        const cgltf_accessor* tangent = nullptr;
         for (cgltf_size a = 0; a < primitive.attributes_count; ++a) {
             const cgltf_attribute& attribute = primitive.attributes[a];
             if (attribute.index != 0) {
@@ -274,8 +349,11 @@ private:
             case cgltf_attribute_type_texcoord:
                 uv = attribute.data;
                 break;
+            case cgltf_attribute_type_tangent:
+                tangent = attribute.data;
+                break;
             default:
-                break; // COLOR_0 is ignored (ADR-030); tangents arrive with normal maps
+                break; // COLOR_0 is ignored (ADR-030)
             }
         }
         if (position == nullptr || position->count == 0) {
@@ -300,6 +378,20 @@ private:
             for (size_t i = 0; i < count; ++i) {
                 out.vertices[i].uv = {t[i * 2], t[i * 2 + 1]};
             }
+        }
+        // Tangents only make sense with the normals they were made for.
+        if (hasNormals && tangent != nullptr && tangent->count == count &&
+            tangent->type == cgltf_type_vec4) {
+            const std::vector<float> t = unpackFloats(*tangent);
+            for (size_t i = 0; i < count; ++i) {
+                out.vertices[i].tangent = {t[i * 4], t[i * 4 + 1], t[i * 4 + 2],
+                                           t[i * 4 + 3] < 0.0f ? -1.0f : 1.0f};
+            }
+        } else if (primitive.material != nullptr &&
+                   primitive.material->normal_texture.texture != nullptr) {
+            FORGE_INFO("model {}: '{}' has a normal map but no tangents; deriving them from the "
+                       "UVs (export tangents to match a baked map exactly)",
+                       m_path, owner);
         }
         if (primitive.indices != nullptr) {
             out.indices.resize(primitive.indices->count);

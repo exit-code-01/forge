@@ -47,12 +47,16 @@ struct Camera {
     float farPlane = 100.0f;
 };
 
-// P3 vertex: position + normal + uv. Tangents arrive with normal mapping —
-// the layout is versioned by the engine, not the app.
+// P3 vertex: position + normal + uv, and a tangent for normal maps (ADR-038).
+// The layout is versioned by the engine, not the app.
 struct Vertex {
     glm::vec3 position;
     glm::vec3 normal;
     glm::vec2 uv;
+    // xyz: the direction u grows in; w: handedness, +1 or -1 (glTF's rule,
+    // bitangent = cross(normal, tangent) * w). w = 0: none, and the shader
+    // derives a frame from the UVs when the material has a normal map.
+    glm::vec4 tangent{0.0f};
 };
 
 // Skinning stream (ADR-030): a SECOND vertex buffer beside Vertex, so static
@@ -70,6 +74,19 @@ struct MeshHandle {
 struct TextureHandle {
     uint32_t value = 0; // 0 is always the built-in checker (ADR-013)
 };
+// Invalid by default: the draw then uses its texture's implicit material
+// (that texture, roughness 0.35, metallic 0.15).
+struct MaterialHandle {
+    uint32_t value = 0xFFFFFFFFu;
+    [[nodiscard]] bool valid() const { return value != 0xFFFFFFFFu; }
+};
+struct MaterialDesc; // below, after Renderer
+
+// What a texture's numbers mean. Color: sRGB-authored, made linear when
+// sampled. Data: plain numbers (occlusion/roughness/metallic). Normal: Data
+// holding unit vectors; its mip levels are averaged as vectors and
+// re-normalized, so bumps do not flatten with distance.
+enum class TextureKind : uint8_t { Color, Data, Normal };
 
 // One draw: THIS mesh, THIS texture, THERE. The scene is a span of these —
 // a real scene graph is P7's business; the renderer only needs the list.
@@ -87,14 +104,23 @@ struct DrawItem {
     // without a skin stream — draws the plain, unskinned path.
     static constexpr uint32_t kNoJoints = 0xFFFFFFFFu;
     uint32_t jointOffset = kNoJoints;
-    // Surface response (ADR-033), per draw. The defaults are the constants
-    // mesh.frag used before, so untouched draws look exactly as they did.
+    // Surface response (ADR-033), per draw. A value replaces the material's
+    // factor (a map in the material still multiplies it); kInherit keeps the
+    // material's. Implicit materials hold the two defaults below.
     // roughness: 0 = mirror-like highlight .. 1 = matte (rock, soil);
     // metallic: 0 = dielectric .. 1 = metal (tints the reflection, no diffuse).
+    static constexpr float kInherit = -1.0f;
     static constexpr float kDefaultRoughness = 0.35f;
     static constexpr float kDefaultMetallic = 0.15f;
-    float roughness = kDefaultRoughness;
-    float metallic = kDefaultMetallic;
+    float roughness = kInherit;
+    float metallic = kInherit;
+    // The surface (ADR-038). Valid: `texture` is ignored.
+    MaterialHandle material{};
+    // Box-projected materials: where the texture's origin sits, in the
+    // object's own axes. Give the spawn position turned into those axes and
+    // keep it: unmoved neighbours then line up, and a moving object carries
+    // its texture along.
+    glm::vec3 anchor{0.0f};
 };
 
 // A local omni light: inverse-square-ish falloff windowed to zero at `radius`.
@@ -173,17 +199,30 @@ public:
     [[nodiscard]] MeshHandle addSkinnedMesh(std::span<const Vertex> vertices,
                                             std::span<const uint32_t> indices,
                                             std::span<const SkinVertex> skin);
-    // rgba: 8-bit RGBA, row 0 = top, sRGB-authored (assets::ImageData fits).
+    // rgba: 8-bit RGBA, row 0 = top (assets::ImageData fits). `kind` says how
+    // the numbers are read; see TextureKind.
     [[nodiscard]] TextureHandle addTexture(uint32_t width, uint32_t height,
-                                           std::span<const uint8_t> rgba);
+                                           std::span<const uint8_t> rgba,
+                                           TextureKind kind = TextureKind::Color);
     // The built-in checker placeholder — valid from construction.
     [[nodiscard]] static constexpr TextureHandle defaultTexture() { return {0}; }
     // Built-in 1x1 white (ADR-030): untextured materials draw it times their
     // base colour, and it is the fallback when the texture table is full.
     [[nodiscard]] static constexpr TextureHandle whiteTexture() { return {1}; }
+    // Built-in 1x1 normal map pointing straight out (ADR-038).
+    [[nodiscard]] static constexpr TextureHandle flatNormalTexture() { return {2}; }
     // Live-texture capacity. Running out is NOT fatal: addTexture logs once
     // and returns whiteTexture() (the asset draws untextured, tint intact).
     static constexpr uint32_t kMaxTextures = 1024;
+    // GPU memory all textures take, mip levels included.
+    [[nodiscard]] uint64_t textureBytes() const;
+
+    // Materials (ADR-038): a fixed set of maps and factors a DrawItem names.
+    // Full table: logs once and returns an invalid handle (the draw falls
+    // back to its texture).
+    [[nodiscard]] MaterialHandle addMaterial(const MaterialDesc& desc);
+    // Waits for the GPU: for tuning, not for animation.
+    void updateMaterial(MaterialHandle handle, const MaterialDesc& desc);
 
     // Hot-reload path (ADR-016): waits for the GPU, swaps the resource in
     // place — every DrawItem referencing the handle sees the new data next
@@ -191,7 +230,7 @@ public:
     void updateMesh(MeshHandle handle, std::span<const Vertex> vertices,
                     std::span<const uint32_t> indices);
     void updateTexture(TextureHandle handle, uint32_t width, uint32_t height,
-                       std::span<const uint8_t> rgba);
+                       std::span<const uint8_t> rgba, TextureKind kind = TextureKind::Color);
 
     // Per-room lighting (VAULT week 5). color is the key light rgb * HDR
     // intensity; direction is surface -> light (need not be normalized, the
@@ -274,6 +313,26 @@ private:
     friend internal::RendererVkInfo internal::queryVkInfo(const Renderer&);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
+};
+
+// A physically based surface (ADR-038). Factors multiply the maps; a map left
+// at its default is not sampled.
+struct MaterialDesc {
+    TextureHandle baseColor = Renderer::whiteTexture();   // Color
+    TextureHandle normal = Renderer::flatNormalTexture(); // Normal, green up (OpenGL / glTF)
+    TextureHandle orm = Renderer::whiteTexture();      // Data: R occlusion, G roughness, B metallic
+    TextureHandle emissive = Renderer::whiteTexture(); // Color
+    glm::vec3 baseColorFactor{1.0f};
+    glm::vec3 emissiveFactor{0.0f}; // linear HDR radiance: above 1 it blooms
+    float roughness = DrawItem::kDefaultRoughness;
+    float metallic = DrawItem::kDefaultMetallic;
+    float normalScale = 1.0f;
+    float occlusionStrength = 0.0f; // 0 ignores the map's R; dims ambient light only
+    // Uv: the mesh's own UVs. Box: projected along the object's axes, so a
+    // stretched box keeps its texel density. Not for skinned meshes.
+    enum class Mapping : uint8_t { Uv, Box };
+    Mapping mapping = Mapping::Uv;
+    glm::vec2 uvScale{1.0f}; // Uv: multiplier; Box: tiles per metre
 };
 
 } // namespace forge

@@ -4,6 +4,8 @@
 // OPTIONAL: no Vulkan means warn and keep running windowed.
 // Window must precede VulkanContext: the surface extensions come from GLFW.
 
+#include "MaterialLibrary.hpp"
+
 #include "forge/anim/Clip.hpp"
 #include "forge/anim/Skeleton.hpp"
 #include "forge/assets/Assets.hpp"
@@ -42,6 +44,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -242,11 +246,24 @@ struct TransformC {
 struct MeshRendererC {
     uint32_t model = 0;
     forge::TextureHandle texture;
-    glm::vec3 emissive{0.0f};     // linear HDR radiance added after lighting
-    glm::vec3 tint{1.0f};         // albedo multiplier
-    bool textureOverride = false; // a named texture replaces authored materials
-    float roughness = forge::DrawItem::kDefaultRoughness; // ADR-033
-    float metallic = forge::DrawItem::kDefaultMetallic;
+    glm::vec3 emissive{0.0f};                    // linear HDR radiance added after lighting
+    glm::vec3 tint{1.0f};                        // albedo multiplier
+    bool textureOverride = false;                // a named texture replaces authored materials
+    float roughness = forge::DrawItem::kInherit; // ADR-033: < 0 = the material's
+    float metallic = forge::DrawItem::kInherit;
+    // The named surface (ADR-038), in place of `texture` when valid; the
+    // second is for state parts (forge::ModelLook).
+    forge::MaterialHandle material{};
+    forge::MaterialHandle stateMaterial{};
+    glm::vec3 anchor{0.0f};    // box projection origin, fixed at spawn
+    float drawDistance = 0.0f; // metres; 0 = no limit
+
+    void wear(const sandbox::Surface& surface) {
+        texture = surface.texture;
+        material = surface.material;
+        stateMaterial = surface.materialOnUvs;
+        textureOverride = surface.named; // explicit: wins over model materials
+    }
 };
 // Entities spawned from an animated model (ADR-030) get one: forge.anim.*
 // drives it, the frame loop advances it and uploads its joint palette.
@@ -288,9 +305,59 @@ glm::quat trsRotation(const TransformC& t) {
            glm::angleAxis(glm::radians(t.eulerDeg.z), glm::vec3(0.0f, 0.0f, 1.0f));
 }
 
+// Distance from a point to a model's bounding box under `world` (0 inside).
+// Assumes a translate-rotate-scale matrix.
+float distanceToBounds(glm::vec3 point, const glm::mat4& world, glm::vec3 lo, glm::vec3 hi) {
+    const glm::vec3 offset = point - glm::vec3(world[3]);
+    float sum = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const glm::vec3 axis(world[i]);
+        const float scale = glm::length(axis);
+        if (scale < 1e-6f) {
+            continue;
+        }
+        const float along = glm::dot(offset, axis) / scale; // metres along this box axis
+        const float outside = std::max({lo[i] * scale - along, along - hi[i] * scale, 0.0f});
+        sum += outside * outside;
+    }
+    return std::sqrt(sum);
+}
+
+// The files in `folder` with one of these extensions, in name order. Assets
+// go by their stem: when two files share one, the first is used, with a warning.
+std::vector<std::filesystem::path> assetFiles(const std::string& folder,
+                                              std::initializer_list<const char*> extensions) {
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (std::find(extensions.begin(), extensions.end(), ext) != extensions.end()) {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    const auto repeated = [&](const std::filesystem::path& path) {
+        const auto first = std::find_if(files.begin(), files.end(), [&](const auto& other) {
+            return other.stem() == path.stem();
+        });
+        if (*first == path) {
+            return false;
+        }
+        FORGE_WARN("two files are called '{}': using {}, ignoring {}", path.stem().string(),
+                   first->filename().string(), path.filename().string());
+        return true;
+    };
+    std::vector<std::filesystem::path> unique;
+    std::copy_if(files.begin(), files.end(), std::back_inserter(unique),
+                 [&](const auto& path) { return !repeated(path); });
+    return unique;
+}
+
 // assets/models/import.ini (ADR-030): per-model import corrections, one
 // [stem] section per model — `scale = 0.01`, `rotate = -90 0 0` (degrees,
-// X then Y then Z), `hide = NodeA, NodeB` (accessory meshes to skip). Missing
+// X then Y then Z), `hide = NodeA, NodeB` (accessory meshes to skip),
+// `pbr = 1` (trust the file's roughness and metallic, ADR-038). Missing
 // file or section = identity import. Unknown keys are logged and ignored.
 std::unordered_map<std::string, forge::assets::ImportOptions>
 loadImportManifest(const std::string& path) {
@@ -324,6 +391,8 @@ loadImportManifest(const std::string& path) {
             value >> options.scale;
         } else if (key == "rotate") {
             value >> options.rotationDeg.x >> options.rotationDeg.y >> options.rotationDeg.z;
+        } else if (key == "pbr") {
+            value >> options.pbr;
         } else if (key == "hide") {
             std::string name;
             while (std::getline(value, name, ',')) {
@@ -759,10 +828,6 @@ int main() {
         forge::MeshHandle cubeMesh{};
         forge::TextureHandle crateTexture{};
         forge::TextureHandle laserTexture{};
-        forge::TextureHandle glassTexture{};
-        forge::TextureHandle concreteTexture{};
-        forge::TextureHandle floorTexture{};
-        forge::TextureHandle metalTexture{};
         // Script-facing registries: scene.lua spawns MODELS and retints
         // TEXTURES by name (colour language, week 9; model registry,
         // ADR-027; multi-part models, ADR-030). The host owns what a name
@@ -771,6 +836,20 @@ int main() {
         std::unordered_map<std::string, uint32_t> modelByName;
         constexpr uint32_t cubeModel = 0;
         std::unordered_map<std::string, forge::TextureHandle> textureByName;
+        // Named surfaces (ADR-038): a name means its materials.ini section, or
+        // else the texture file with that name.
+        std::unique_ptr<sandbox::MaterialLibrary> materials;
+        const auto surfaceOf = [&](const std::string& name) {
+            sandbox::Surface surface;
+            if (const auto it = textureByName.find(name); it != textureByName.end()) {
+                surface.texture = it->second;
+                surface.named = true;
+            }
+            if (materials) {
+                materials->apply(name, surface);
+            }
+            return surface;
+        };
         if (renderer) {
             std::vector<forge::Vertex> vertices;
             std::vector<uint32_t> indices;
@@ -786,42 +865,44 @@ int main() {
             // fails to import is logged and skipped, not fatal.
             const auto manifest = loadImportManifest("assets/models/import.ini");
             forge::TextureCache modelTextures; // a pack's shared atlas uploads once
-            for (const auto& entry : std::filesystem::directory_iterator("assets/models")) {
-                std::string ext = entry.path().extension().string();
-                std::transform(ext.begin(), ext.end(), ext.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                if (ext != ".obj" && ext != ".gltf" && ext != ".glb") {
-                    continue;
-                }
-                const std::string stem = entry.path().stem().string();
+            // Small GPUs load material maps at half size: until they are
+            // compressed, full-size sets would fill an integrated GPU's memory.
+            const forge::GraphicsTier tier = gfxTier(sessionGfx, renderer->recommendedTier());
+            const bool halfMaps = tier == forge::GraphicsTier::Low ||
+                                  renderer->recommendedTier() == forge::GraphicsTier::Low;
+            materials = std::make_unique<sandbox::MaterialLibrary>(*renderer, "assets/textures/pbr",
+                                                                   halfMaps);
+            materials->load("assets/materials/materials.ini");
+            const auto modelMaterial = [&](const forge::assets::MaterialData& material) {
+                return materials->forModel(material);
+            };
+            for (const auto& path : assetFiles("assets/models", {".obj", ".gltf", ".glb"})) {
+                const std::string stem = path.stem().string();
                 const auto options = manifest.find(stem);
                 try {
                     const auto data = forge::assets::loadModel(
-                        entry.path().string(), options != manifest.end()
-                                                   ? options->second
-                                                   : forge::assets::ImportOptions{});
+                        path.string(), options != manifest.end() ? options->second
+                                                                 : forge::assets::ImportOptions{});
+                    auto model =
+                        forge::uploadModel(*renderer, data, stem, &modelTextures, modelMaterial);
                     modelByName[stem] = static_cast<uint32_t>(models.size());
-                    models.push_back(forge::uploadModel(*renderer, data, stem, &modelTextures));
+                    models.push_back(std::move(model));
                 } catch (const std::exception& e) {
                     FORGE_ERROR("model '{}' skipped: {}", stem, e.what());
                 }
             }
-            // Every PNG in assets/textures/ is addressable by its stem, like
-            // the models (upgrade pass) — new art lands with no host edits.
-            for (const auto& entry : std::filesystem::directory_iterator("assets/textures")) {
-                if (entry.path().extension() != ".png") {
-                    continue;
-                }
-                const auto img = forge::assets::loadImage(entry.path().string());
-                textureByName[entry.path().stem().string()] =
+            // Every PNG or JPG in assets/textures/ is addressable by its stem,
+            // like the models (upgrade pass) — new art lands with no host edits.
+            for (const auto& path : assetFiles("assets/textures", {".png", ".jpg", ".jpeg"})) {
+                const auto img = forge::assets::loadImage(path.string());
+                textureByName[path.stem().string()] =
                     renderer->addTexture(img.width, img.height, img.rgba);
             }
+            FORGE_INFO("texture memory: {:.1f} MiB on the GPU (material maps at {} size)",
+                       static_cast<double>(renderer->textureBytes()) / (1024.0 * 1024.0),
+                       halfMaps ? "half" : "full");
             crateTexture = textureByName.at("crate");
             laserTexture = textureByName.at("laser");
-            glassTexture = textureByName.at("glass");
-            concreteTexture = textureByName.at("concrete");
-            floorTexture = textureByName.at("floor");
-            metalTexture = textureByName.at("metal");
         }
 
         // Physics owns WHERE dynamic things are; the ECS owns WHAT exists.
@@ -835,7 +916,7 @@ int main() {
         // host. Duplicate names resolve to the most recent spawn.
         std::unordered_map<std::string, forge::ecs::Entity> entityByName;
         const auto spawnEntity = [&](std::string name, glm::vec3 position, glm::vec3 scale,
-                                     uint32_t model, forge::TextureHandle texture,
+                                     uint32_t model, const sandbox::Surface& surface,
                                      glm::vec3 halfExtents, bool dynamic, float restitution = 0.3f,
                                      const forge::SpawnOptions* options = nullptr) {
             const auto e = scene.create();
@@ -844,23 +925,30 @@ int main() {
             auto& t = scene.emplace<TransformC>(e);
             t.position = position;
             t.scale = scale;
-            auto& mrc = scene.emplace<MeshRendererC>(e, MeshRendererC{model, texture});
-            // Any named texture (not the checker fallback) is an override.
-            mrc.textureOverride = texture.value != forge::Renderer::defaultTexture().value;
+            auto& mrc = scene.emplace<MeshRendererC>(e);
+            mrc.model = model;
+            mrc.wear(surface);
             if (model < models.size() && models[model].skeleton) {
                 scene.emplace<AnimatorC>(e, AnimatorC{forge::anim::Animator(models[model].skeleton,
                                                                             models[model].clips)});
             }
             // Laser-textured things (beams, emitters) glow by default: the
             // beam is light, not a painted stick.
-            if (renderer && texture.value == laserTexture.value && texture.value != 0) {
+            if (renderer && surface.texture.value == laserTexture.value &&
+                surface.texture.value != 0) {
                 mrc.emissive = {6.0f, 0.5f, 0.35f};
             }
             if (options != nullptr) {
                 t.eulerDeg.y = options->yawDeg; // spawn yaw: visual + collider (ADR-032)
-                mrc.roughness = std::clamp(options->roughness.value_or(mrc.roughness), 0.0f, 1.0f);
-                mrc.metallic = std::clamp(options->metallic.value_or(mrc.metallic), 0.0f, 1.0f);
+                if (options->roughness) {
+                    mrc.roughness = std::clamp(*options->roughness, 0.0f, 1.0f);
+                }
+                if (options->metallic) {
+                    mrc.metallic = std::clamp(*options->metallic, 0.0f, 1.0f);
+                }
+                mrc.drawDistance = options->drawDistance;
             }
+            mrc.anchor = glm::conjugate(trsRotation(t)) * position; // spawn point, object axes
             // collider = "mesh" (ADR-032): the model's own triangles, static.
             bool meshBody = false;
             if (options != nullptr && options->meshCollider) {
@@ -908,57 +996,55 @@ int main() {
         };
 
         // ---- VAULT week 1: the grey-box tutorial room. Floor top at y=0.
-        const auto checker = forge::Renderer::defaultTexture();
         // Week 11 art pass: fixtures resolve real meshes; anything not in the
         // registry (or a renderer-less run) falls back to the unit cube.
         const auto meshOr = [&](const std::string& name) {
             const auto it = modelByName.find(name);
             return it != modelByName.end() ? it->second : cubeModel;
         };
-        const auto texOr = [&](const std::string& name) {
-            const auto it = textureByName.find(name);
-            return it != textureByName.end() ? it->second : checker;
-        };
-        spawnEntity("Floor", {0.0f, -0.2f, 0.0f}, {14.0f, 0.4f, 14.0f}, cubeModel, floorTexture,
+        const sandbox::Surface concrete = surfaceOf("concrete");
+        const sandbox::Surface floor = surfaceOf("floor");
+        const sandbox::Surface crate = surfaceOf("crate");
+        spawnEntity("Floor", {0.0f, -0.2f, 0.0f}, {14.0f, 0.4f, 14.0f}, cubeModel, floor,
                     {7.0f, 0.2f, 7.0f}, false);
         // North wall has the DOORWAY: two segments + a sliding Exit Door.
-        spawnEntity("Wall NW", {-4.25f, 1.6f, -7.2f}, {6.3f, 3.6f, 0.4f}, cubeModel,
-                    concreteTexture, {3.15f, 1.8f, 0.2f}, false);
-        spawnEntity("Wall NE", {4.25f, 1.6f, -7.2f}, {6.3f, 3.6f, 0.4f}, cubeModel, concreteTexture,
+        spawnEntity("Wall NW", {-4.25f, 1.6f, -7.2f}, {6.3f, 3.6f, 0.4f}, cubeModel, concrete,
                     {3.15f, 1.8f, 0.2f}, false);
-        spawnEntity("Wall N Top", {0.0f, 3.0f, -7.2f}, {2.2f, 0.8f, 0.4f}, cubeModel,
-                    concreteTexture, {1.1f, 0.4f, 0.2f}, false);
+        spawnEntity("Wall NE", {4.25f, 1.6f, -7.2f}, {6.3f, 3.6f, 0.4f}, cubeModel, concrete,
+                    {3.15f, 1.8f, 0.2f}, false);
+        spawnEntity("Wall N Top", {0.0f, 3.0f, -7.2f}, {2.2f, 0.8f, 0.4f}, cubeModel, concrete,
+                    {1.1f, 0.4f, 0.2f}, false);
         // Door is 0.32 thick vs the 0.4 wall: recessed 4 cm in its frame so an
         // OPEN door's faces never sit coplanar with "Wall N Top" (z-fighting).
-        spawnEntity("Exit Door", {0.0f, 1.25f, -7.2f}, {2.2f, 2.5f, 0.32f}, meshOr("door"),
-                    crateTexture, {1.1f, 1.25f, 0.16f}, false);
-        spawnEntity("Exit Pad", {0.0f, -0.2f, -8.6f}, {3.0f, 0.4f, 2.6f}, cubeModel, floorTexture,
+        spawnEntity("Exit Door", {0.0f, 1.25f, -7.2f}, {2.2f, 2.5f, 0.32f}, meshOr("door"), crate,
+                    {1.1f, 1.25f, 0.16f}, false);
+        spawnEntity("Exit Pad", {0.0f, -0.2f, -8.6f}, {3.0f, 0.4f, 2.6f}, cubeModel, floor,
                     {1.5f, 0.2f, 1.3f}, false);
         // Glass pane just behind the exit door: throw a crate through it.
-        spawnEntity("Glass", {0.0f, 1.05f, -7.9f}, {2.2f, 2.1f, 0.12f}, cubeModel, glassTexture,
-                    {1.1f, 1.05f, 0.06f}, false);
-        spawnEntity("Wall S", {0.0f, 1.6f, 7.2f}, {14.8f, 3.6f, 0.4f}, cubeModel, concreteTexture,
+        spawnEntity("Glass", {0.0f, 1.05f, -7.9f}, {2.2f, 2.1f, 0.12f}, cubeModel,
+                    surfaceOf("glass"), {1.1f, 1.05f, 0.06f}, false);
+        spawnEntity("Wall S", {0.0f, 1.6f, 7.2f}, {14.8f, 3.6f, 0.4f}, cubeModel, concrete,
                     {7.4f, 1.8f, 0.2f}, false);
-        spawnEntity("Wall E", {7.2f, 1.6f, 0.0f}, {0.4f, 3.6f, 14.8f}, cubeModel, concreteTexture,
+        spawnEntity("Wall E", {7.2f, 1.6f, 0.0f}, {0.4f, 3.6f, 14.8f}, cubeModel, concrete,
                     {0.2f, 1.8f, 7.4f}, false);
-        spawnEntity("Wall W", {-7.2f, 1.6f, 0.0f}, {0.4f, 3.6f, 14.8f}, cubeModel, concreteTexture,
+        spawnEntity("Wall W", {-7.2f, 1.6f, 0.0f}, {0.4f, 3.6f, 14.8f}, cubeModel, concrete,
                     {0.2f, 1.8f, 7.4f}, false);
         // Throwables — Crate A sits dead ahead of the spawn look direction.
-        spawnEntity("Crate A", {0.0f, 0.4f, 2.5f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"),
-                    crateTexture, {0.25f, 0.25f, 0.25f}, true, 0.3f);
-        spawnEntity("Crate B", {-1.2f, 0.4f, 1.2f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"),
-                    crateTexture, {0.25f, 0.25f, 0.25f}, true, 0.3f);
-        spawnEntity("Crate C", {1.3f, 0.4f, 0.8f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"),
-                    crateTexture, {0.25f, 0.25f, 0.25f}, true, 0.3f);
+        spawnEntity("Crate A", {0.0f, 0.4f, 2.5f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"), crate,
+                    {0.25f, 0.25f, 0.25f}, true, 0.3f);
+        spawnEntity("Crate B", {-1.2f, 0.4f, 1.2f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"), crate,
+                    {0.25f, 0.25f, 0.25f}, true, 0.3f);
+        spawnEntity("Crate C", {1.3f, 0.4f, 0.8f}, {0.5f, 0.5f, 0.5f}, meshOr("crate"), crate,
+                    {0.25f, 0.25f, 0.25f}, true, 0.3f);
         // Tutorial pressure plate (scene.lua animates it sinking).
-        spawnEntity("Plate T", {-3.0f, 0.05f, 2.0f}, {1.4f, 0.1f, 1.4f}, meshOr("plate"),
-                    crateTexture, {0.7f, 0.05f, 0.7f}, false);
+        spawnEntity("Plate T", {-3.0f, 0.05f, 2.0f}, {1.4f, 0.1f, 1.4f}, meshOr("plate"), crate,
+                    {0.7f, 0.05f, 0.7f}, false);
         // UNIT-7's gravity glove (week 11): the first-person viewmodel. No
         // collider — pure presentation, re-posed every frame from the camera.
         // Orange by the colour law: the glove IS the interact verb.
         const auto gloveEntity =
             spawnEntity("Glove", {0.0f, 1.0f, 5.0f}, {0.8f, 0.8f, 0.8f}, meshOr("glove"),
-                        texOr("metal_orange"), glm::vec3(0.0f), false);
+                        surfaceOf("metal_orange"), glm::vec3(0.0f), false);
 
         forge::Audio audio;
         forge::fx::ParticleEmitter sparks;
@@ -1119,8 +1205,11 @@ int main() {
             const auto e = scene.create();
             scene.emplace<Name>(e, Name{"Box " + std::to_string(++scriptBoxCount)});
             scene.emplace<TransformC>(e).scale = halfExtents * 2.0f;
-            scene.emplace<MeshRendererC>(
-                e, MeshRendererC{cubeModel, crateTexture, glm::vec3(0.0f), glm::vec3(1.0f), true});
+            auto& mrc = scene.emplace<MeshRendererC>(e);
+            mrc.model = cubeModel;
+            mrc.wear(crate);
+            const glm::mat4 pose = physics.bodyTransform(body);
+            mrc.anchor = glm::transpose(glm::mat3(pose)) * glm::vec3(pose[3]);
             scene.emplace<BodyC>(e, BodyC{body, true});
         };
         // (scene.lua is loaded below, after ALL bindings are installed.)
@@ -1234,11 +1323,9 @@ int main() {
         script.onSpawnEntity = [&](const std::string& name, glm::vec3 pos, glm::vec3 sc,
                                    glm::vec3 half, const std::string& texture, bool dynamic,
                                    const std::string& mesh, const forge::SpawnOptions& options) {
-            const auto it = textureByName.find(texture);
             const auto mi = modelByName.find(mesh);
             spawnEntity(name, pos, sc, mi != modelByName.end() ? mi->second : cubeModel,
-                        it != textureByName.end() ? it->second : checker, half, dynamic,
-                        options.restitution, &options);
+                        surfaceOf(texture), half, dynamic, options.restitution, &options);
         };
         // ---- Upgrade pass seams (ADR-029).
         script.onSetEntityEmissive = [&](const std::string& name, glm::vec3 emissive) {
@@ -1430,11 +1517,10 @@ int main() {
         // red/green, plates orange/green. Unknown names are a no-op.
         script.onSetEntityTexture = [&](const std::string& name, const std::string& texture) {
             const auto e = findByName(name);
-            const auto it = textureByName.find(texture);
-            if (scene.alive(e) && it != textureByName.end()) {
+            const sandbox::Surface surface = surfaceOf(texture);
+            if (scene.alive(e) && surface.named) {
                 if (auto* mr = scene.tryGet<MeshRendererC>(e)) {
-                    mr->texture = it->second;
-                    mr->textureOverride = true; // explicit: wins over model materials
+                    mr->wear(surface);
                 }
             }
         };
@@ -2884,6 +2970,10 @@ int main() {
                         const float dy = py - camPos.y;
                         const float dz = pz - camPos.z;
                         const float dist2 = dx * dx + dy * dy + dz * dz;
+                        const float limit = mr.drawDistance + reach;
+                        if (mr.drawDistance > 0.0f && dist2 > limit * limit) {
+                            return; // too far for this piece, shadow included
+                        }
                         const float keep = shadowKeep + reach;
                         if (dist2 > keep * keep && scene.tryGet<AnimatorC>(e) == nullptr) {
                             const float depth = dx * camFwd.x + dy * camFwd.y + dz * camFwd.z;
@@ -2899,9 +2989,9 @@ int main() {
                     if (!moving) {
                         model = trs(t);
                     }
-                    glm::vec3 emissive = mr.emissive;
-                    if (e == aimEntity) {
-                        emissive += glm::vec3(0.30f, 0.19f, 0.05f); // "the glove will grab"
+                    if (mr.drawDistance > 0.0f && distanceToBounds(camPos, model, m.boundsMin,
+                                                                   m.boundsMax) > mr.drawDistance) {
+                        return; // the sphere test above is loose for long pieces
                     }
                     uint32_t jointOffset = forge::DrawItem::kNoJoints;
                     if (const auto* a = scene.tryGet<AnimatorC>(e); a != nullptr) {
@@ -2916,11 +3006,20 @@ int main() {
                                        forge::Renderer::kMaxJoints);
                         }
                     }
-                    forge::appendModelDraws(frameItems, m, model,
-                                            forge::ModelLook{mr.texture, mr.textureOverride,
-                                                             emissive, mr.tint, mr.roughness,
-                                                             mr.metallic},
-                                            jointOffset);
+                    forge::ModelLook look;
+                    look.texture = mr.texture;
+                    look.textureOverride = mr.textureOverride;
+                    look.emissive = mr.emissive;
+                    look.tint = mr.tint;
+                    look.roughness = mr.roughness;
+                    look.metallic = mr.metallic;
+                    look.material = mr.material;
+                    look.stateMaterial = mr.stateMaterial;
+                    look.anchor = mr.anchor;
+                    if (e == aimEntity) {
+                        look.highlight = {0.30f, 0.19f, 0.05f}; // "the glove will grab"
+                    }
+                    forge::appendModelDraws(frameItems, m, model, look, jointOffset);
                 });
                 // Local lights: nearest-first to the camera, capped.
                 frameLights.clear();

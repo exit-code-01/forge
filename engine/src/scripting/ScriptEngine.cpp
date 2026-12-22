@@ -253,6 +253,7 @@ void ScriptEngine::bindScene() {
                 options.density = opts->get_or("density", options.density);
                 options.restitution = opts->get_or("restitution", options.restitution);
                 options.yawDeg = opts->get_or("yaw", options.yawDeg);
+                options.drawDistance = opts->get_or("draw_distance", options.drawDistance);
                 if (const sol::optional<float> r = (*opts)["roughness"]) { // ADR-033
                     options.roughness = *r;
                 }
@@ -280,7 +281,7 @@ void ScriptEngine::bindScene() {
         }
     });
     // setRoughness(name, r) / setMetallic(name, m), 0..1 (ADR-033): the
-    // whole entity's surface response; defaults 0.35 / 0.15.
+    // whole entity's surface response, in place of its materials' factors.
     sceneTable.set_function("setRoughness", [this](const std::string& name, float roughness) {
         if (onSetEntityMaterial) {
             onSetEntityMaterial(name, roughness, std::nullopt);

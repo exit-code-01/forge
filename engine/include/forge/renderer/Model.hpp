@@ -19,6 +19,12 @@
 //     part then shows that texture as authored (part base colours dropped),
 //     which keeps the colour-language swaps working on imported models.
 //     Spawn with texture "" to keep a model's own materials.
+//   * STATE PARTS (ADR-038): when any part's material name ends in ".state",
+//     the named texture or material and the entity's emissive apply to those
+//     parts ONLY (a door's coloured panel, not its steel frame), and a named
+//     material uses the mesh's own UVs there, never box projection.
+//   * A named or per-part material (ModelLook::material, ModelPart::material)
+//     takes the place of the texture in all of the above.
 
 #pragma once
 
@@ -28,7 +34,9 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,8 +44,9 @@
 namespace forge {
 
 namespace assets {
+struct MaterialData;
 struct ModelData;
-}
+} // namespace assets
 
 struct ModelPart {
     MeshHandle mesh;
@@ -45,11 +54,16 @@ struct ModelPart {
     glm::vec3 tint{1.0f};  // material base colour, linear
     bool authored = false; // false: the entity's texture shows (see the rule above)
     bool skinned = false;  // mesh carries a skin stream (animated models)
+    // Set when the part is more than a texture times a colour (maps, glow, or
+    // a surface the host resolved by name); `tint` is then already in it.
+    MaterialHandle material{};
+    bool state = false; // the material's name ends in ".state": see the rule
 };
 
 struct Model {
     std::string name;
     std::vector<ModelPart> parts;
+    bool hasState = false;      // any part is a state part
     glm::vec3 boundsMin{-0.5f}; // model space, after the import correction
     glm::vec3 boundsMax{0.5f};
     // Animated models: shared by every entity that spawns this model; each
@@ -69,19 +83,31 @@ struct ModelLook {
     bool textureOverride = false; // a NAMED texture was given — see the rule
     glm::vec3 emissive{0.0f};
     glm::vec3 tint{1.0f};
-    float roughness = DrawItem::kDefaultRoughness; // ADR-033: whole entity, every part
-    float metallic = DrawItem::kDefaultMetallic;
+    float roughness = DrawItem::kInherit; // ADR-033: whole entity, every part
+    float metallic = DrawItem::kInherit;
+    // The named surface (ADR-038), wins over `texture` when valid. stateMaterial
+    // is the same surface on the mesh's own UVs, for state parts.
+    MaterialHandle material{};
+    MaterialHandle stateMaterial{};
+    glm::vec3 anchor{0.0f};    // DrawItem::anchor
+    glm::vec3 highlight{0.0f}; // glow added to every part, state parts or not
 };
 
-// File-backed images already on the GPU, by normalized path: pass the same
-// cache to every uploadModel so a pack's shared atlas uploads once.
+// File-backed images already on the GPU, by normalized path and kind: pass the
+// same cache to every uploadModel so a pack's shared atlas uploads once.
 using TextureCache = std::unordered_map<std::string, TextureHandle>;
+
+// Lets the host replace a file's material by name (ADR-038): return the
+// surface to draw it with, or nullopt to keep what the file says.
+using MaterialResolver =
+    std::function<std::optional<MaterialDesc>(const assets::MaterialData& material)>;
 
 // Uploads every part's mesh and every image (once per model; images shared
 // between materials upload once, and once per `cache` if one is given).
 // Load-time API, like addMesh.
 [[nodiscard]] Model uploadModel(Renderer& renderer, const assets::ModelData& data, std::string name,
-                                TextureCache* cache = nullptr);
+                                TextureCache* cache = nullptr,
+                                const MaterialResolver& resolver = {});
 
 // One mesh as a one-part, material-less model (the built-in cube, sparks).
 [[nodiscard]] Model singleMeshModel(MeshHandle mesh, std::string name);

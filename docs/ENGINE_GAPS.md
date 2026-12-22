@@ -48,6 +48,7 @@ filled from the ADR log so the ledger is complete.
 | 16   | Frame rate + frame stats (ADR-036) | far-plane entity cull in the draw build + camera-frustum cull per DrawItem in the renderer; scene pass sorted by pipeline/texture/mesh; `Renderer::setVsync` (MAILBOX when off) / `presentModeName`; `Renderer::frameStats()` (wait, record, present, GPU timestamps, drawn/items, shadow draws, binds); `PhysicsWorld::renderTransform` (interpolated draw pose); F3 overlay, `FORGE_PERFLOG=1` | 1 d |
 | 16   | HUD/menu scale with resolution (ADR-036) | `EditorUi::setScale(s)`: ImGui lays out in 720p points, glyphs baked at the scaled density (crisp); the host passes framebuffer height / 720 | 0.25 d |
 | 16   | Review fixes (ADR-037) | `ScriptEngine::evalBool/evalString` (host queries of script state: save validity, Continue, load result); `forge.physics.raycast(o, d, max, true)` / `PhysicsWorld::raycast(..., ignoreDynamic)` (level-only ray: hit sweeps never count through a wall or closed door); CPU pre-cull made conservative (view depth + view cone + shadowed range; `Renderer::shadowDistance()`); swapchain rebuild defers at 0x0; menu/unfocused 30 fps cap | 0.5 d |
+| 17   | Material maps beyond base colour | `Renderer::addMaterial` (normal, occlusion/roughness/metallic and emissive maps; box projection in metres); tangents in `Vertex`; the glTF importer reads them; `assets/materials/materials.ini` names surfaces for scripts and models (ADR-038) | — |
 
 ## Considered and cut (week 12 — cheaper answers existed)
 
@@ -71,12 +72,6 @@ filled from the ADR log so the ledger is complete.
 
 ## Open (filed, not scheduled)
 
-- **Material maps beyond base colour** (found week 14) — glTF normal,
-  metallic-roughness, occlusion and emissive maps/factors are not imported;
-  roughness/metallic are per entity since ADR-033 (script-set, defaults
-  0.35 / 0.15), not per material or per texel.
-  Normal maps also need tangents in the vertex layout. Unlocks ambientCG /
-  Poly Haven PBR sets. Not yet costed.
 - **Alpha modes** (week 14) — glTF `alphaMode` MASK/BLEND is ignored, so
   foliage cards and decals draw opaque. Alpha test is cheap; blending needs
   a sorted transparent pass. Not yet costed.

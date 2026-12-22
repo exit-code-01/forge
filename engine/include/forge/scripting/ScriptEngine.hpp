@@ -52,10 +52,14 @@ struct SpawnOptions {
     // CPU triangles.
     bool meshCollider = false;
     float yawDeg = 0.0f; // yaw = degrees about +Y at spawn: visual AND collider
-    // Surface response (ADR-033), 0..1; nullopt = the renderer's defaults
-    // (roughness 0.35, metallic 0.15). Rock and soil want ~0.9 roughness.
+    // Surface response (ADR-033), 0..1; nullopt = the material's, or the
+    // renderer's defaults (roughness 0.35, metallic 0.15). Rock and soil want
+    // ~0.9 roughness.
     std::optional<float> roughness;
     std::optional<float> metallic;
+    // draw_distance (ADR-038): metres from the camera to the entity's bounds
+    // past which it neither draws nor casts a shadow. 0 = no limit.
+    float drawDistance = 0.0f;
 };
 
 // Optional table on forge.anim.play (ADR-030): {loop=, speed=, fade=,

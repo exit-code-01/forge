@@ -95,7 +95,7 @@ constexpr uint32_t kMaxTextures = Renderer::kMaxTextures;
 // draws into DrawRefs, one run per (pipeline, material, mesh), and each run is
 // one instanced draw.
 constexpr uint32_t kMaxInstances = 8192;
-constexpr uint32_t kMaxMaterials = 1024;
+constexpr uint32_t kMaxMaterials = 2 * kMaxTextures; // one per texture, and as many named
 constexpr uint32_t kMaxDrawRefs = 65536;
 static_assert(kMaxDrawRefs >= kMaxInstances * (kShadowCascades + 1),
               "each cascade and the scene pass may draw every instance once");
@@ -137,7 +137,7 @@ struct GpuInstance {
     glm::mat4 prevModel; // = model until the TAA step
     glm::vec4 emissive;  // rgb: linear HDR radiance, a: roughness (< 0 = the material's)
     glm::vec4 tint;      // rgb: albedo multiplier, a: metallic (< 0 = the material's)
-    glm::vec4 anchor;    // reserved for the materials step
+    glm::vec4 anchor;    // xyz: box-projection anchor (DrawItem::anchor)
     glm::uvec4 ids;      // x: material, y: joint offset, z: previous joint offset, w: flags
 };
 static_assert(sizeof(GpuInstance) == 192, "must match GpuInstance in common/draw.glsl");
@@ -145,11 +145,17 @@ struct GpuMaterial {
     glm::vec4 baseColor{1.0f, 1.0f, 1.0f, 0.0f}; // rgb: factor, a: alpha cutoff (0 = opaque)
     glm::vec4 params{0.0f};               // roughness, metallic, normal scale, occlusion strength
     glm::vec4 emissive{0.0f};             // rgb: factor * strength
-    glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f}; // xy: uv multiplier, zw: offset
+    glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f}; // xy: uv multiplier or tiles per metre, zw: offset
     glm::uvec4 tex{0u}; // base colour, normal, ORM, emissive (texture array indices)
     glm::uvec4 flags{0u};
 };
 static_assert(sizeof(GpuMaterial) == 96, "must match GpuMaterial in common/draw.glsl");
+
+// GpuMaterial::flags.x, as in common/draw.glsl.
+constexpr uint32_t kMatBox = 1;
+constexpr uint32_t kMatNormalMap = 2;
+constexpr uint32_t kMatOrmMap = 4;
+constexpr uint32_t kMatEmissiveMap = 8;
 
 // The only scene push constant: the cascade the shadow pass is drawing.
 struct ShadowPush {
@@ -220,7 +226,8 @@ bool formatHasStencil(VkFormat format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
-// Device-local 2D image + memory (depth buffer, shadow map). Throws on failure.
+// 2D image + memory (depth buffer, shadow map, HDR targets): device-local, or
+// any other memory the image can live in when that is full. Throws on failure.
 void allocateImage(const VulkanDevice& device, uint32_t width, uint32_t height, VkFormat format,
                    VkImageUsageFlags usage, VkImage& outImage, VkDeviceMemory& outMemory,
                    uint32_t mipLevels = 1, uint32_t arrayLayers = 1) {
@@ -242,28 +249,10 @@ void allocateImage(const VulkanDevice& device, uint32_t width, uint32_t height, 
 
     VkMemoryRequirements requirements{};
     vkGetImageMemoryRequirements(dev, outImage, &requirements);
-    VkPhysicalDeviceMemoryProperties memProps{};
-    vkGetPhysicalDeviceMemoryProperties(device.physical(), &memProps);
-    uint32_t typeIndex = UINT32_MAX;
-    for (uint32_t i = 0; i < memProps.memoryTypeCount; ++i) {
-        const bool allowed = (requirements.memoryTypeBits & (1u << i)) != 0;
-        const bool local =
-            (memProps.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-        if (allowed && local) {
-            typeIndex = i;
-            break;
-        }
-    }
-    if (typeIndex == UINT32_MAX) {
-        throw std::runtime_error("no device-local memory for image");
-    }
-    VkMemoryAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocInfo.allocationSize = requirements.size;
-    allocInfo.memoryTypeIndex = typeIndex;
-    if (vkAllocateMemory(dev, &allocInfo, nullptr, &outMemory) != VK_SUCCESS) {
+    outMemory = device.allocateMemory(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (outMemory == VK_NULL_HANDLE) {
         vkDestroyImage(dev, outImage, nullptr);
-        throw std::runtime_error("vkAllocateMemory (image) failed");
+        throw std::runtime_error("no memory for a render target");
     }
     vkBindImageMemory(dev, outImage, outMemory, 0);
 }
@@ -392,6 +381,8 @@ struct Renderer::Impl {
     std::array<GpuBuffer, kFramesInFlight> drawRefBuffers;  // uint32_t[kMaxDrawRefs]
     GpuBuffer materialBuffer; // GpuMaterial[kMaxMaterials]; one copy, written at load time
     uint32_t materialCount = 0;
+    uint32_t namedMaterials = 0;     // ...of which made by addMaterial
+    std::vector<bool> materialGlows; // CPU copy of "emissive above 1", per material
 
     // GPU resource tables; handles are indices. Entry 0 of textures is the
     // built-in checker placeholder (ADR-013).
@@ -512,6 +503,7 @@ struct Renderer::Impl {
     // OUT_OF_DATE/SUBOPTIMAL for it (ADR-035).
     VkExtent2D swapchainFor{0, 0};
     bool textureCapWarned = false;
+    bool materialCapWarned = false;
     bool instanceCapWarned = false;
     internal::UiRenderHook* uiHook = nullptr; // borrowed; EditorUi outlives its use
 
@@ -561,7 +553,7 @@ struct Renderer::Impl {
     void createImageSemaphores();
     [[nodiscard]] bool recreateSwapchain();
     void writeTextureSlots(uint32_t first, uint32_t count) const;
-    uint32_t pushMaterial(const GpuMaterial& material);
+    void writeMaterial(uint32_t index, const GpuMaterial& material);
     void buildMeshEntry(std::span<const Vertex> vertices, std::span<const uint32_t> indices,
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
     void recordBloom(VkCommandBuffer cmd) const;
@@ -834,11 +826,15 @@ void Renderer::Impl::writeTextureSlots(uint32_t first, uint32_t count) const {
     vkUpdateDescriptorSets(device->device(), 1, &write, 0, nullptr);
 }
 
-// Appends to the material table (never full: one material per texture).
-uint32_t Renderer::Impl::pushMaterial(const GpuMaterial& material) {
-    static_assert(kMaxMaterials >= kMaxTextures);
-    materialBuffer.writeBytes(&material, sizeof(material), sizeof(material) * materialCount);
-    return materialCount++;
+// Writes material `index`, appending when it is materialCount. Callers check
+// the capacity (addMaterial leaves room for one implicit material per texture).
+void Renderer::Impl::writeMaterial(uint32_t index, const GpuMaterial& material) {
+    materialBuffer.writeBytes(&material, sizeof(material), sizeof(material) * index);
+    // Above 1 in any channel = a light source: it casts no shadow (see record).
+    const glm::vec4& e = material.emissive;
+    materialGlows.resize(std::max<size_t>(materialGlows.size(), index + 1u));
+    materialGlows[index] = e.r > 1.0f || e.g > 1.0f || e.b > 1.0f;
+    materialCount = std::max(materialCount, index + 1u);
 }
 
 // Shared by the scene, shadow and sky pipelines, so the descriptor sets bind
@@ -869,7 +865,7 @@ namespace {
 // at location 4). `positionOnly` = the shadow variant (location 0 only).
 struct VertexInputDesc {
     std::array<VkVertexInputBindingDescription, 2> bindings{};
-    std::array<VkVertexInputAttributeDescription, 5> attributes{};
+    std::array<VkVertexInputAttributeDescription, 6> attributes{};
     VkPipelineVertexInputStateCreateInfo info{};
 
     VertexInputDesc(bool skinned, bool positionOnly) {
@@ -880,6 +876,7 @@ struct VertexInputDesc {
         if (!positionOnly) {
             attributes[count++] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)};
             attributes[count++] = {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)};
+            attributes[count++] = {5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)};
         }
         if (skinned) {
             attributes[count++] = {3, 1, VK_FORMAT_R16G16B16A16_UINT, offsetof(SkinVertex, joints)};
@@ -917,7 +914,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     stages[1].module = frag;
     stages[1].pName = "main";
 
-    // Vertex layout: interleaved position + normal + uv (forge::Vertex),
+    // Vertex layout: interleaved position, normal, uv, tangent (forge::Vertex),
     // plus the SkinVertex stream for the skinned variant.
     const VertexInputDesc vertexInput(skinned, false);
 
@@ -1781,8 +1778,11 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         }
         items = items.first(kMaxInstances);
     }
-    // The material an item draws with: its texture's implicit one.
+    // The material an item draws with: its own, or its texture's implicit one.
     const auto materialOf = [&](const DrawItem& item) {
+        if (item.material.value < materialCount) {
+            return item.material.value;
+        }
         return textures[item.texture.value < textures.size() ? item.texture.value : 0u].material;
     };
 
@@ -1810,18 +1810,9 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         const bool skinned = isSkinned(item);
         const float* m = glm::value_ptr(item.model); // column-major: m[col * 4 + row]
         const uint32_t joints = skinned ? item.jointOffset : 0u;
-        const float look[12] = {item.emissive.r,
-                                item.emissive.g,
-                                item.emissive.b,
-                                item.roughness,
-                                item.tint.r,
-                                item.tint.g,
-                                item.tint.b,
-                                item.metallic,
-                                0.0f,
-                                0.0f,
-                                0.0f,
-                                0.0f};
+        const float look[12] = {item.emissive.r, item.emissive.g, item.emissive.b, item.roughness,
+                                item.tint.r,     item.tint.g,     item.tint.b,     item.metallic,
+                                item.anchor.x,   item.anchor.y,   item.anchor.z,   0.0f};
         const uint32_t ids[4] = {materialOf(item), joints, joints, 0u};
         GpuInstance& out = instances[i];
         std::memcpy(glm::value_ptr(out.model), m, sizeof(out.model));
@@ -1857,7 +1848,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         const DrawItem& item = items[i];
         const ItemSphere& sphere = itemSpheres[i];
         const glm::vec3& e = item.emissive;
-        if (sphere.r == -2.0f || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f) {
+        if (sphere.r == -2.0f || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f ||
+            materialGlows[materialOf(item)]) {
             continue;
         }
         Caster caster{static_cast<uint32_t>(i),
@@ -2328,6 +2320,10 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     constexpr uint8_t kWhite[4] = {255, 255, 255, 255};
     const TextureHandle white = addTexture(1, 1, kWhite);
     (void)white;
+    // Texture 2 = a flat normal map (ADR-038): "no normal map" in a material.
+    constexpr uint8_t kFlatNormal[4] = {128, 128, 255, 255};
+    const TextureHandle flatNormal = addTexture(1, 1, kFlatNormal, TextureKind::Normal);
+    (void)flatNormal;
     FORGE_INFO("renderer ready: dynamic rendering, depth {}, {} frames in flight, "
                "{} x {}x{} shadow cascades to {} m, RGBA16F HDR scene + {}-mip bloom + "
                "ACES composite, checker placeholder as texture 0",
@@ -2388,7 +2384,8 @@ Renderer::~Renderer() {
     }
 }
 
-// Shared by addMesh and updateMesh: build device-local buffers via staging.
+// Shared by addMesh and updateMesh: build buffers via staging, in GPU-local
+// memory while it lasts.
 void Renderer::Impl::buildMeshEntry(std::span<const Vertex> vertices,
                                     std::span<const uint32_t> indices,
                                     std::span<const SkinVertex> skin, MeshEntry& out) const {
@@ -2396,10 +2393,10 @@ void Renderer::Impl::buildMeshEntry(std::span<const Vertex> vertices,
     const VkDeviceSize indexBytes = indices.size_bytes();
     out.vertexBuffer = GpuBuffer(
         *device, vertexBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     out.indexBuffer = GpuBuffer(*device, indexBytes,
                                 VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                                0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     uploadToBuffer(*device, commandPool, out.vertexBuffer.handle(), vertices.data(), vertexBytes);
     uploadToBuffer(*device, commandPool, out.indexBuffer.handle(), indices.data(), indexBytes);
     out.indexCount = static_cast<uint32_t>(indices.size());
@@ -2429,7 +2426,7 @@ void Renderer::Impl::buildMeshEntry(std::span<const Vertex> vertices,
         }
         out.skinBuffer =
             GpuBuffer(*device, skin.size_bytes(),
-                      VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                      VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0,
                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         uploadToBuffer(*device, commandPool, out.skinBuffer.handle(), skin.data(),
                        skin.size_bytes());
@@ -2475,7 +2472,8 @@ void Renderer::updateMesh(MeshHandle handle, std::span<const Vertex> vertices,
                indices.size());
 }
 
-TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<const uint8_t> rgba) {
+TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
+                                   TextureKind kind) {
     Impl& impl = *m_impl;
     // Full table: degrade, never throw (a model pack must not kill a frame).
     // Handles 0 and 1 are created in the constructor, so the fallback exists.
@@ -2489,7 +2487,7 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
     }
     Impl::TextureEntry entry;
     entry.texture =
-        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba);
+        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba, kind);
     const auto handle = static_cast<uint32_t>(impl.textures.size());
     // The implicit material: this texture as authored, with the surface every
     // draw had before materials existed (ADR-033's defaults).
@@ -2498,7 +2496,8 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
         glm::vec4(DrawItem::kDefaultRoughness, DrawItem::kDefaultMetallic, 1.0f, 0.0f);
     constexpr uint32_t kWhite = whiteTexture().value;
     material.tex = glm::uvec4(handle, kWhite, kWhite, kWhite);
-    entry.material = impl.pushMaterial(material);
+    entry.material = impl.materialCount;
+    impl.writeMaterial(entry.material, material);
     impl.textures.push_back(std::move(entry));
     // The upload above ended in a queue wait, so no frame is using the set.
     // Texture 0 fills the whole array: see writeTextureSlots.
@@ -2507,13 +2506,71 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
     return {handle};
 }
 
+uint64_t Renderer::textureBytes() const {
+    uint64_t total = 0;
+    for (const Impl::TextureEntry& entry : m_impl->textures) {
+        total += entry.texture->bytes();
+    }
+    return total;
+}
+
+namespace {
+
+// Handles that do not exist (a full table, a stale value) draw as white.
+GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
+    const auto slot = [&](TextureHandle texture) {
+        return texture.value < textureCount ? texture.value : Renderer::whiteTexture().value;
+    };
+    constexpr uint32_t kWhite = Renderer::whiteTexture().value;
+    GpuMaterial out;
+    out.baseColor = glm::vec4(desc.baseColorFactor, 0.0f);
+    out.params = glm::vec4(desc.roughness, desc.metallic, desc.normalScale, desc.occlusionStrength);
+    out.emissive = glm::vec4(desc.emissiveFactor, 0.0f);
+    out.uv = glm::vec4(desc.uvScale, 0.0f, 0.0f);
+    out.tex =
+        glm::uvec4(slot(desc.baseColor), slot(desc.normal), slot(desc.orm), slot(desc.emissive));
+    // A normal map that fell back to white is no normal map.
+    const bool normalMap = out.tex.y != Renderer::flatNormalTexture().value && out.tex.y != kWhite;
+    out.flags.x = (desc.mapping == MaterialDesc::Mapping::Box ? kMatBox : 0u) |
+                  (normalMap ? kMatNormalMap : 0u) | (out.tex.z != kWhite ? kMatOrmMap : 0u) |
+                  (out.tex.w != kWhite ? kMatEmissiveMap : 0u);
+    return out;
+}
+
+} // namespace
+
+MaterialHandle Renderer::addMaterial(const MaterialDesc& desc) {
+    Impl& impl = *m_impl;
+    if (impl.namedMaterials >= kMaxMaterials - kMaxTextures) {
+        if (!impl.materialCapWarned) {
+            impl.materialCapWarned = true;
+            FORGE_WARN("material table full ({}): further materials are ignored",
+                       impl.namedMaterials);
+        }
+        return {};
+    }
+    ++impl.namedMaterials;
+    const MaterialHandle handle{impl.materialCount};
+    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()));
+    return handle;
+}
+
+void Renderer::updateMaterial(MaterialHandle handle, const MaterialDesc& desc) {
+    Impl& impl = *m_impl;
+    if (handle.value >= impl.materialCount) {
+        return;
+    }
+    impl.device->waitIdle(); // one copy of the table: in-flight frames read it
+    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()));
+}
+
 void Renderer::updateTexture(TextureHandle handle, uint32_t width, uint32_t height,
-                             std::span<const uint8_t> rgba) {
+                             std::span<const uint8_t> rgba, TextureKind kind) {
     Impl& impl = *m_impl;
     Impl::TextureEntry& entry = impl.textures.at(handle.value);
     impl.device->waitIdle(); // the old image may be mid-sample on the GPU
     entry.texture =
-        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba);
+        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba, kind);
     // Slot 0's image also backs every empty slot.
     impl.writeTextureSlots(handle.value, handle.value == 0 ? kMaxTextures : 1u);
     FORGE_INFO("texture[{}] hot-reloaded: {}x{}", handle.value, width, height);

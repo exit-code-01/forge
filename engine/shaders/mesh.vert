@@ -8,11 +8,18 @@
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inUv;
+layout(location = 5) in vec4 inTangent; // w: handedness, 0 = the mesh has none
 
 layout(location = 0) out vec3 vWorldPos;
 layout(location = 1) out vec3 vWorldNormal;
 layout(location = 2) out vec2 vUv;
-layout(location = 3) flat out uint vInstance;
+layout(location = 3) out vec4 vWorldTangent;
+layout(location = 4) out vec3 vProjPos;    // box projection: metres, object axes
+layout(location = 5) out vec3 vProjNormal; // ...and the normal in those axes
+layout(location = 6) flat out uint vInstance;
+layout(location = 7) flat out vec4 vEmissive; // the instance's, as in common/draw.glsl
+layout(location = 8) flat out vec4 vTint;
+layout(location = 9) flat out uint vMaterial;
 
 invariant gl_Position; // a depth prepass must land on the same depth
 
@@ -21,11 +28,23 @@ void main() {
     mat4 model = instances[id].model;
     vec4 world = model * vec4(inPosition, 1.0);
     vWorldPos = world.xyz;
-    // mat3(model) is only correct for uniform scale; non-uniform needs the
-    // inverse-transpose. Axis-aligned normals under axis-aligned scale
-    // survive the normalize() in mesh.frag.
-    vWorldNormal = mat3(model) * inNormal;
+    // model = translate * rotate * scale: dividing by the squared scale first
+    // makes this the inverse-transpose, right for stretched models too. Unit
+    // length again here, or long normals would win when they are interpolated.
+    vec3 scale2 = vec3(dot(model[0].xyz, model[0].xyz), dot(model[1].xyz, model[1].xyz),
+                       dot(model[2].xyz, model[2].xyz));
+    vWorldNormal = normalize(mat3(model) * (inNormal / max(scale2, vec3(1e-12))));
+    vec3 tangent = mat3(model) * inTangent.xyz; // zero when the mesh has none
+    vWorldTangent = vec4(tangent * inversesqrt(max(dot(tangent, tangent), 1e-12)), inTangent.w);
+    // Equals the world position for a box that is not turned and has not
+    // moved since it was spawned, so neighbouring slabs line up.
+    vec3 scale = sqrt(scale2);
+    vProjPos = inPosition * scale + instances[id].anchor.xyz;
+    vProjNormal = inNormal / max(scale, vec3(1e-6));
     vUv = inUv;
     vInstance = id;
+    vEmissive = instances[id].emissive;
+    vTint = instances[id].tint;
+    vMaterial = instances[id].ids.x;
     gl_Position = frame.viewProj * world;
 }

@@ -24,8 +24,8 @@ namespace forge::assets::detail {
 [[nodiscard]] glm::mat4 importCorrection(const ImportOptions& options);
 [[nodiscard]] bool isHidden(const ImportOptions& options, std::string_view nodeName);
 
-// Bakes `transform` into positions and normals (inverse-transpose), and
-// flips the winding when the transform mirrors, so CCW stays front-facing.
+// Bakes `transform` into positions, normals (inverse-transpose) and tangents,
+// and flips the winding when the transform mirrors, so CCW stays front-facing.
 void transformMesh(MeshData& mesh, const glm::mat4& transform);
 // Area-weighted smooth normals, for files that carry none.
 void generateNormals(MeshData& mesh);

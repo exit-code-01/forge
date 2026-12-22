@@ -31,15 +31,23 @@ bool isHidden(const ImportOptions& options, std::string_view nodeName) {
 }
 
 void transformMesh(MeshData& mesh, const glm::mat4& transform) {
-    const glm::mat3 normalMatrix = glm::inverseTranspose(glm::mat3(transform));
+    const glm::mat3 linear(transform);
+    const glm::mat3 normalMatrix = glm::inverseTranspose(linear);
+    const bool mirrors = glm::determinant(linear) < 0.0f;
     for (Vertex& v : mesh.vertices) {
         v.position = glm::vec3(transform * glm::vec4(v.position, 1.0f));
         const glm::vec3 n = normalMatrix * v.normal;
         const float len = glm::length(n);
         v.normal = len > 1e-12f ? n / len : glm::vec3(0.0f, 1.0f, 0.0f);
+        if (v.tangent.w != 0.0f) { // tangents turn with the surface, not like normals
+            const glm::vec3 t = linear * glm::vec3(v.tangent);
+            const float tLen = glm::length(t);
+            v.tangent = tLen > 1e-12f ? glm::vec4(t / tLen, mirrors ? -v.tangent.w : v.tangent.w)
+                                      : glm::vec4(0.0f);
+        }
     }
     // A mirroring transform turns CCW triangles CW: swap two corners back.
-    if (glm::determinant(glm::mat3(transform)) < 0.0f) {
+    if (mirrors) {
         for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
             std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
         }

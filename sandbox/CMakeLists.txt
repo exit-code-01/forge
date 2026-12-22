@@ -1,6 +1,7 @@
 # sandbox/CMakeLists.txt
 add_executable(forge_sandbox
     src/main.cpp
+    src/MaterialLibrary.cpp
 )
 
 target_link_libraries(forge_sandbox

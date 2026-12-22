@@ -2,9 +2,10 @@
 #extension GL_GOOGLE_include_directive : require
 // Cook-Torrance PBR: one shadowed directional key light (3 shadow cascades,
 // ADR-033) + up to 16 unshadowed point lights + hemisphere ambient +
-// exponential fog + per-draw emissive. Roughness and metallic come from the
-// draw's instance, or from its material when the instance leaves them open
-// (ADR-033, ADR-038).
+// exponential fog + emissive. The surface comes from the draw's material
+// (ADR-038): base colour, normal, occlusion/roughness/metallic and emissive
+// maps, on the mesh's UVs or box-projected in metres. The instance adds its
+// tint and glow, and may replace the roughness and metallic factors.
 //
 // Everything here is LINEAR and the output is scene-referred HDR radiance
 // (RGBA16F target): exposure, tone mapping and bloom happen in the post
@@ -15,7 +16,13 @@
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vWorldNormal;
 layout(location = 2) in vec2 vUv;
-layout(location = 3) flat in uint vInstance;
+layout(location = 3) in vec4 vWorldTangent;
+layout(location = 4) in vec3 vProjPos;
+layout(location = 5) in vec3 vProjNormal;
+layout(location = 6) flat in uint vInstance;
+layout(location = 7) flat in vec4 vEmissive; // rgb: HDR radiance, a: roughness (< 0 = material's)
+layout(location = 8) flat in vec4 vTint;     // rgb: albedo multiplier, a: metallic (same)
+layout(location = 9) flat in uint vMaterial; // the same for a whole draw
 
 // One layer per cascade. Comparison sampler: each tap returns 1 (lit) or 0
 // (occluded), and LINEAR filtering gives hardware 2x2 PCF per tap for free.
@@ -146,24 +153,139 @@ float pointAttenuation(float dist, float radius) {
     return (window * window) / (dist * dist + 1.0);
 }
 
-void main() {
-    // _SRGB format: the sampler hands us LINEAR albedo, no manual pow(2.2).
-    // (Instance fields are read one by one: do not copy the 192-byte struct.)
-    vec4 instEmissive = instances[vInstance].emissive;
-    vec4 instTint = instances[vInstance].tint;
-    GpuMaterial mat = materials[instances[vInstance].ids.x];
-    vec3 albedo =
-        texture(uTextures[mat.tex.x], vUv).rgb * mat.baseColor.rgb * instTint.rgb;
+// Where on the material's maps this fragment is. dx/dy are only used (and
+// only set) for box projection, which can switch axis inside a 2x2 quad on a
+// smooth mesh: explicit gradients keep that from picking a tiny mip.
+struct MapCoord {
+    vec2 uv, dx, dy;
+    bool box;
+};
 
-    vec3 n = normalize(vWorldNormal);
+// Box projection, one texture sample per map: the face's dominant axis picks
+// the plane. t = the direction u grows in, b = the direction v SHRINKS in
+// (both in object axes); t, b and the outward axis are right-handed.
+void boxAxes(out vec3 t, out vec3 b) {
+    vec3 an = abs(vProjNormal);
+    vec3 axis;
+    if (an.y >= an.x && an.y >= an.z) {
+        axis = vec3(0.0, sign(vProjNormal.y), 0.0);
+        t = vec3(1.0, 0.0, 0.0);
+    } else if (an.x >= an.z) {
+        axis = vec3(sign(vProjNormal.x), 0.0, 0.0);
+        t = vec3(0.0, 0.0, -axis.x);
+    } else {
+        axis = vec3(0.0, 0.0, sign(vProjNormal.z));
+        t = vec3(axis.z, 0.0, 0.0);
+    }
+    b = cross(axis, t);
+}
+
+MapCoord mapCoord(GpuMaterial mat) {
+    MapCoord c;
+    c.box = (mat.flags.x & kMatBox) != 0u;
+    if (c.box) {
+        vec3 t, b;
+        boxAxes(t, b);
+        vec3 dpx = dFdx(vProjPos);
+        vec3 dpy = dFdy(vProjPos);
+        c.uv = vec2(dot(vProjPos, t), -dot(vProjPos, b)) * mat.uv.xy + mat.uv.zw;
+        c.dx = vec2(dot(dpx, t), -dot(dpx, b)) * mat.uv.xy;
+        c.dy = vec2(dot(dpy, t), -dot(dpy, b)) * mat.uv.xy;
+    } else {
+        c.uv = vUv * mat.uv.xy + mat.uv.zw;
+        c.dx = vec2(0.0);
+        c.dy = vec2(0.0);
+    }
+    return c;
+}
+
+vec4 tap(uint index, MapCoord c) {
+    return c.box ? textureGrad(uTextures[index], c.uv, c.dx, c.dy)
+                 : texture(uTextures[index], c.uv);
+}
+
+// The world normal the material's normal map gives. Maps are "OpenGL" / glTF
+// style: green points toward DECREASING v, which is where b points here.
+vec3 mappedNormal(GpuMaterial mat, MapCoord c, vec3 n) {
+    vec3 t, b;
+    if (c.box) {
+        vec3 objT, objB;
+        boxAxes(objT, objB);
+        mat4 m = instances[vInstance].model; // object axes -> world
+        t = normalize(m[0].xyz) * objT.x + normalize(m[1].xyz) * objT.y +
+            normalize(m[2].xyz) * objT.z;
+        t = normalize(t - n * dot(n, t));
+        b = cross(n, t);
+    } else if (vWorldTangent.w != 0.0) {
+        t = normalize(vWorldTangent.xyz - n * dot(n, vWorldTangent.xyz));
+        b = cross(n, t) * sign(vWorldTangent.w);
+    } else {
+        // No tangents in the mesh: a cotangent frame from screen derivatives.
+        vec3 dp1 = dFdx(vWorldPos);
+        vec3 dp2 = dFdy(vWorldPos);
+        vec2 duv1 = dFdx(c.uv);
+        vec2 duv2 = dFdy(c.uv);
+        vec3 p2 = cross(dp2, n);
+        vec3 p1 = cross(n, dp1);
+        t = p2 * duv1.x + p1 * duv2.x;
+        b = p2 * duv1.y + p1 * duv2.y;
+        // Vulkan's y-down derivatives make this determinant negative: keep its sign.
+        float inv = sign(dot(cross(dp1, dp2), n)) *
+                    inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-20));
+        t *= inv;
+        b *= -inv; // v grows downward, green grows upward
+    }
+    // Only red and green are read (a BC5 map has no more); z is rebuilt.
+    vec2 xy = tap(mat.tex.y, c).rg * 2.0 - 1.0;
+    float z = sqrt(max(1.0 - dot(xy, xy), 0.0));
+    xy *= mat.params.z;
+    return normalize(t * xy.x + b * xy.y + n * z);
+}
+
+void main() {
+    GpuMaterial mat = materials[vMaterial];
+    MapCoord coord = mapCoord(mat);
+    // _SRGB format: the sampler hands us LINEAR albedo, no manual pow(2.2).
+    vec3 albedo = tap(mat.tex.x, coord).rgb * mat.baseColor.rgb * vTint.rgb;
+
+    // Surface response: the instance's own factors, else the material's,
+    // times the map (R occlusion, G roughness, B metallic).
+    float roughness = vEmissive.a >= 0.0 ? vEmissive.a : mat.params.x;
+    float metallic = vTint.a >= 0.0 ? vTint.a : mat.params.y;
+    float occlusion = 1.0;
+    if ((mat.flags.x & kMatOrmMap) != 0u) {
+        vec3 orm = tap(mat.tex.z, coord).rgb;
+        occlusion = mix(1.0, orm.r, mat.params.w);
+        roughness *= orm.g;
+        metallic *= orm.b;
+    }
+
+    // geoNormal is the surface's own; n adds the normal map.
+    vec3 geoNormal = normalize(vWorldNormal);
+    vec3 n = geoNormal;
+    if ((mat.flags.x & kMatNormalMap) != 0u) {
+        n = mappedNormal(mat, coord, geoNormal);
+        // Specular anti-aliasing (Tokuyoshi-Kaplanyan): bumps smaller than a
+        // pixel widen the highlight instead of sparkling.
+        vec3 nx = dFdx(n);
+        vec3 ny = dFdy(n);
+        float kernel = min(0.5 * (dot(nx, nx) + dot(ny, ny)), 0.18);
+        roughness = min(roughness, 1.0);
+        roughness = sqrt(sqrt(min(roughness * roughness * roughness * roughness + kernel, 1.0)));
+    }
+    // The roughness floor keeps the GGX lobe finite.
+    roughness = clamp(roughness, 0.045, 1.0);
+    metallic = clamp(metallic, 0.0, 1.0);
+
+    vec3 emissive = mat.emissive.rgb;
+    if ((mat.flags.x & kMatEmissiveMap) != 0u) {
+        emissive *= tap(mat.tex.w, coord).rgb;
+    }
+    emissive += vEmissive.rgb;
+
     vec3 toCamera = frame.cameraPos.xyz - vWorldPos;
     float viewDist = length(toCamera);
     vec3 v = toCamera / max(viewDist, 1e-5);
-
-    // Surface response: the instance's own value, else the material's.
-    // The roughness floor keeps the GGX lobe finite.
-    float roughness = clamp(instEmissive.a >= 0.0 ? instEmissive.a : mat.params.x, 0.045, 1.0);
-    float metallic = clamp(instTint.a >= 0.0 ? instTint.a : mat.params.y, 0.0, 1.0);
 
     // Metals tint their reflection with albedo; dielectrics reflect ~4% white.
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
@@ -173,7 +295,8 @@ void main() {
     vec3 color = shade(n, v, normalize(frame.lightDirection.xyz), albedo, f0, roughness,
                        metallic, frame.lightColor.rgb);
     if (color.r + color.g + color.b > 0.0) {
-        color *= shadowFactor(vWorldPos, n, viewDist);
+        // (The bias uses the real surface: a bumped normal would speckle.)
+        color *= shadowFactor(vWorldPos, geoNormal, viewDist);
     }
 
     // Local lights: same BRDF, no shadows.
@@ -194,7 +317,7 @@ void main() {
     // Shadows kill direct light only, so this is what gives shadowed
     // interiors their form.
     vec3 ambient = mix(frame.ambientGround.rgb, frame.ambientSky.rgb, n.y * 0.5 + 0.5);
-    color += ambient * albedo;
+    color += ambient * albedo * occlusion;
 
     // Exponential distance fog, in linear HDR (before any tone mapping).
     float density = frame.fogColor.a;
@@ -204,7 +327,7 @@ void main() {
     // Emissive is added AFTER lighting, shadows and fog. It only fades at
     // half the fog rate: emitters are the game's colour language and must
     // read through haze, while still sinking into it at long range.
-    color += instEmissive.rgb * exp(-0.5 * density * viewDist);
+    color += emissive * exp(-0.5 * density * viewDist);
 
     outColor = vec4(color, 1.0);
 }

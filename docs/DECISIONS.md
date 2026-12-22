@@ -1407,3 +1407,64 @@ of 255 on average outside masks. Draw calls fall from 166 to 27 (scene) and 369 
 unchanged on the discrete GPU; on the integrated one the scene pass costs about
 10-15 % more, because fragments now read their material from a buffer (R3 looks at
 this). More than 8192 items in a frame are dropped, with one warning.
+
+### R3: physically based materials
+
+**Context.** A surface was one colour texture stretched over the mesh's UVs (a
+unit cube, so tens of metres of wall per repeat) plus one roughness and metallic
+value per entity. The importer dropped every other map in a glTF file. Normals
+were wrong on stretched models.
+
+**Decision.**
+- `Renderer::addMaterial(MaterialDesc)`: base colour, normal (green up), ORM (R
+  occlusion, G roughness, B metallic) and emissive maps with factors.
+  `DrawItem::material` names one; without it a draw keeps its texture's implicit
+  material. A draw's own roughness or metallic replaces the material's factor and
+  still multiplies the map; the default is now `kInherit`.
+- `Mapping::Box` projects the maps in metres along the object's own axes, from an
+  anchor fixed at spawn: unmoved neighbours line up, and a door, lift or crate
+  carries its texture along. Not for skinned meshes.
+- `TextureKind`: Color is `_SRGB`, Data and Normal are `_UNORM`. Normal maps get
+  their mip levels from the CPU, averaged as vectors and made unit length again.
+- `Vertex` gains a tangent (w = 0: none, the shader derives a frame from the UVs).
+  Stretched models now get correct normals.
+- The glTF importer reads tangents and the normal, metallic-roughness, occlusion
+  and emissive maps and factors. A file's own roughness and metallic only count
+  when a material has such maps, or with `pbr = 1` in import.ini, because most
+  packs export placeholders. An emissive factor without a stated strength is
+  multiplied by 4, so it blooms. Separate occlusion maps are copied into the ORM.
+- `assets/materials/materials.ini` (host: `sandbox/src/MaterialLibrary.*`, which
+  documents the keys) gives scripts and models their surfaces. `[concrete]` is
+  what a script means by that name; `[model:NAME]` replaces the material NAME
+  inside any model. `like` copies any section above. Without the file everything
+  draws as before.
+- State parts: if a part's material name ends in `.state`, an entity's named
+  surface and its emissive reach only such parts, on the mesh's own UVs.
+- `forge.scene.spawn` option `draw_distance`: metres to the entity's bounds past
+  which it neither draws nor casts a shadow.
+- Until textures are compressed (R4), an integrated GPU or the Low tier loads
+  material maps at half size, decided at startup. Buffers and images prefer GPU
+  memory but fall back to any type they can live in. Total texture memory is
+  logged once at startup.
+- `assets/textures` also takes JPG. When two asset files share a stem, the first
+  in name order is used, with a warning.
+
+**Consequences.** With no `materials.ini` the ten views match R2 within 0.14 of 255
+on average. Passing the instance's tint and glow as flat varyings, instead of
+reading them per pixel, keeps plain surfaces at R2's cost. Metals have no
+environment to reflect yet (R6), so they look dark in shade. Rooms need their
+ambient and exposure retuned as surfaces are converted.
+
+GPU ms at 1920x1080, release build, repeated interleaved runs of
+`perf_probe.lua` (RTX 3050 Laptop / AMD integrated). R2 also costs the discrete
+GPU about 0.1 ms; its record above says unchanged.
+
+| Spot | R1 | R2 | R3, plain textures | R3, first material set |
+|---|---|---|---|---|
+| Facility R1 | 1.6 / 4.0 | 1.7 / 4.4 | 1.7 / 4.4 | 2.7 / 6.1 |
+| Facility R17 | 1.6 / 4.3 | 1.6 / 4.4 | 1.7 / 4.5 | 2.4 / 5.8 |
+| Surface | 3.0 / 6.4 | 3.1 / 6.7 | 3.2 / 7.0 | 3.3 / 7.6 |
+| Spillway | 2.0 / 4.5 | 2.1 / 4.7 | 2.2 / 4.9 | 3.1 / 6.5 |
+
+The first material set (nine texture sets, new models) takes 259 MiB of texture memory at
+full size, 89 MiB at half size.
