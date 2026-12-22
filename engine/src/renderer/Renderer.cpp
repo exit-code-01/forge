@@ -1,4 +1,5 @@
 // engine/src/renderer/Renderer.cpp
+#include "AmbientOcclusion.hpp"
 #include "RendererInternal.hpp"
 #include "VulkanBuffer.hpp"
 #include "VulkanCommon.hpp" // volk first: gives glfw3.h the Vulkan types below
@@ -38,6 +39,9 @@
 namespace forge {
 
 namespace {
+
+using vkutil::allocateImage;
+using vkutil::makeShaderModule;
 
 // CPU records frame N+1 while the GPU draws frame N. Two is the sweet spot:
 // three adds latency, one serializes CPU and GPU.
@@ -97,8 +101,8 @@ constexpr uint32_t kMaxTextures = Renderer::kMaxTextures;
 constexpr uint32_t kMaxInstances = 8192;
 constexpr uint32_t kMaxMaterials = 2 * kMaxTextures; // one per texture, and as many named
 constexpr uint32_t kMaxDrawRefs = 65536;
-static_assert(kMaxDrawRefs >= kMaxInstances * (kShadowCascades + 1),
-              "each cascade and the scene pass may draw every instance once");
+static_assert(kMaxDrawRefs >= kMaxInstances * (kShadowCascades + 2),
+              "each cascade, the prepass and the scene pass may draw every instance once");
 
 // Per-frame GPU data (ADR-012). Layout mirrors the std140 block in
 // common/frame.glsl: mat4s then vec4s — nothing that std140 would repack.
@@ -126,9 +130,10 @@ struct FrameUbo {
     glm::mat4 cascadeViewProj[kShadowCascades]; // world -> cascade light clip
     glm::vec4 cascadeTexel;                     // xyz: world size of one texel per cascade
     glm::vec4 shadowParams; // x: fade start, y: fade end (m), z: blend band, w: normal offset
+    glm::vec4 screen;       // xy: 1 / the scene's size in pixels, z: 1 = show ambient occlusion
 };
 static_assert(sizeof(FrameUbo) ==
-                  240 + 32 * Renderer::kMaxPointLights + 144 + 64 * kShadowCascades + 32,
+                  240 + 32 * Renderer::kMaxPointLights + 144 + 64 * kShadowCascades + 48,
               "must match the std140 block in common/frame.glsl");
 
 // One DrawItem on the GPU, and one material (std430, ADR-038).
@@ -142,7 +147,7 @@ struct GpuInstance {
 };
 static_assert(sizeof(GpuInstance) == 192, "must match GpuInstance in common/draw.glsl");
 struct GpuMaterial {
-    glm::vec4 baseColor{1.0f, 1.0f, 1.0f, 0.0f}; // rgb: factor, a: alpha cutoff (0 = opaque)
+    glm::vec4 baseColor{1.0f, 1.0f, 1.0f, 0.0f}; // rgb: factor, a: alpha cutoff (0 = no test)
     glm::vec4 params{0.0f};               // roughness, metallic, normal scale, occlusion strength
     glm::vec4 emissive{0.0f};             // rgb: factor * strength
     glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f}; // xy: uv multiplier or tiles per metre, zw: offset
@@ -156,6 +161,10 @@ constexpr uint32_t kMatBox = 1;
 constexpr uint32_t kMatNormalMap = 2;
 constexpr uint32_t kMatOrmMap = 4;
 constexpr uint32_t kMatEmissiveMap = 8;
+constexpr uint32_t kMatTriplanar = 16;
+constexpr uint32_t kMatFlipBack = 32;
+// GpuInstance::ids.w, as in common/draw.glsl.
+constexpr uint32_t kInstNoAo = 1;
 
 // The only scene push constant: the cascade the shadow pass is drawing.
 struct ShadowPush {
@@ -187,18 +196,6 @@ VkExtent2D framebufferExtent(const Window& window) {
     return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
 }
 
-VkShaderModule makeShaderModule(VkDevice device, const uint32_t* words, size_t byteSize) {
-    VkShaderModuleCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = byteSize;
-    info.pCode = words;
-    VkShaderModule module = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(device, &info, nullptr, &module) != VK_SUCCESS) {
-        throw std::runtime_error("vkCreateShaderModule failed");
-    }
-    return module;
-}
-
 VkSemaphore makeSemaphore(VkDevice device) {
     VkSemaphoreCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -224,37 +221,6 @@ VkFormat findDepthFormat(VkPhysicalDevice gpu) {
 
 bool formatHasStencil(VkFormat format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT;
-}
-
-// 2D image + memory (depth buffer, shadow map, HDR targets): device-local, or
-// any other memory the image can live in when that is full. Throws on failure.
-void allocateImage(const VulkanDevice& device, uint32_t width, uint32_t height, VkFormat format,
-                   VkImageUsageFlags usage, VkImage& outImage, VkDeviceMemory& outMemory,
-                   uint32_t mipLevels = 1, uint32_t arrayLayers = 1) {
-    const VkDevice dev = device.device();
-    VkImageCreateInfo imageInfo{};
-    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imageInfo.imageType = VK_IMAGE_TYPE_2D;
-    imageInfo.format = format;
-    imageInfo.extent = {width, height, 1};
-    imageInfo.mipLevels = mipLevels;
-    imageInfo.arrayLayers = arrayLayers;
-    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imageInfo.usage = usage;
-    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(dev, &imageInfo, nullptr, &outImage) != VK_SUCCESS) {
-        throw std::runtime_error("vkCreateImage failed");
-    }
-
-    VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(dev, outImage, &requirements);
-    outMemory = device.allocateMemory(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (outMemory == VK_NULL_HANDLE) {
-        vkDestroyImage(dev, outImage, nullptr);
-        throw std::runtime_error("no memory for a render target");
-    }
-    vkBindImageMemory(dev, outImage, outMemory, 0);
 }
 
 // Whole-image transition; the mip-aware version lives in vkutil (shared with
@@ -360,7 +326,10 @@ struct Renderer::Impl {
     VkImage depthImage = VK_NULL_HANDLE;
     VkDeviceMemory depthMemory = VK_NULL_HANDLE;
     VkImageView depthView = VK_NULL_HANDLE;
+    VkImageView depthSampleView = VK_NULL_HANDLE; // depth aspect only, for shaders
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+    // Null when the GPU cannot run it; without targets while it is off.
+    std::unique_ptr<AmbientOcclusion> ao;
 
     // Descriptors split by UPDATE FREQUENCY (ADR-017): set 0 = per-frame
     // (UBO, shadow map, per-draw buffers), set 1 = every texture in one array
@@ -381,8 +350,13 @@ struct Renderer::Impl {
     std::array<GpuBuffer, kFramesInFlight> drawRefBuffers;  // uint32_t[kMaxDrawRefs]
     GpuBuffer materialBuffer; // GpuMaterial[kMaxMaterials]; one copy, written at load time
     uint32_t materialCount = 0;
-    uint32_t namedMaterials = 0;     // ...of which made by addMaterial
-    std::vector<bool> materialGlows; // CPU copy of "emissive above 1", per material
+    uint32_t namedMaterials = 0; // ...of which made by addMaterial
+    struct MaterialTraits {      // what recording needs to know of a material
+        bool glows = false;      // emissive above 1: a light source, casts no shadow
+        bool cutout = false;     // has an alpha cutoff: the pipelines that discard
+        bool doubleSided = false;
+    };
+    std::vector<MaterialTraits> materialTraits;
 
     // GPU resource tables; handles are indices. Entry 0 of textures is the
     // built-in checker placeholder (ADR-013).
@@ -450,11 +424,17 @@ struct Renderer::Impl {
     VkPipeline compositePipeline = VK_NULL_HANDLE; // -> swapchain format
 
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    VkPipeline shadowPipeline = VK_NULL_HANDLE;        // depth-only, light's POV
-    VkPipeline skinnedPipeline = VK_NULL_HANDLE;       // ADR-030: + SkinVertex stream
-    VkPipeline skinnedShadowPipeline = VK_NULL_HANDLE; // ...and its shadow twin
-    VkPipeline skyPipeline = VK_NULL_HANDLE;           // ADR-030: fullscreen, behind all
+    // One pass's mesh pipelines, by variant(): skinned (ADR-030: + SkinVertex
+    // stream) and cutout (discards by alpha, ADR-038). Kept apart so opaque
+    // surfaces never carry a discard, which would cost them the early depth test.
+    using MeshPipelines = std::array<VkPipeline, 4>;
+    static constexpr size_t variant(bool skinned, bool cutout) {
+        return (skinned ? 1u : 0u) + (cutout ? 2u : 0u);
+    }
+    MeshPipelines scenePipelines{};
+    MeshPipelines prepassPipelines{};        // depth-only, the camera's
+    MeshPipelines shadowPipelines{};         // depth-only, light's POV
+    VkPipeline skyPipeline = VK_NULL_HANDLE; // ADR-030: fullscreen, behind all
     VkCommandPool commandPool = VK_NULL_HANDLE;
 
     // Per frame-in-flight: recording + acquire sync.
@@ -489,6 +469,8 @@ struct Renderer::Impl {
     struct Caster {
         uint32_t item; // index into the frame's items (= its GPU instance)
         uint32_t mesh;
+        uint32_t material; // cutouts only; 0 for the rest, whose depth it cannot change
+        bool cutout;
         bool skinned;
         bool cullable;
         float x, y, z; // light-view space centre
@@ -540,33 +522,38 @@ struct Renderer::Impl {
     void savePipelineCache() const;
     void createDescriptors();
     void createPipelineLayout();
-    [[nodiscard]] VkPipeline makeScenePipeline(bool skinned) const;
-    [[nodiscard]] VkPipeline makeShadowPipeline(bool skinned) const;
+    enum class MeshPass : uint8_t { Depth, Shaded };
+    [[nodiscard]] VkPipeline makeScenePipeline(MeshPass pass, bool skinned, bool cutout) const;
+    [[nodiscard]] VkPipeline makeShadowPipeline(bool skinned, bool cutout) const;
     [[nodiscard]] VkPipeline makeSkyPipeline() const;
     void createPostResources();
     void destroyPostResources();
     void createPostTargets();
     void destroyPostTargets();
+    [[nodiscard]] bool aoOn() const { return ao != nullptr && settings.aoSlices > 0; }
+    void createAoTargets();
+    void writeAoDescriptors() const;
     [[nodiscard]] VkPipeline makePostPipeline(const uint32_t* fragWords, size_t fragBytes,
                                               VkFormat colorFormat, bool additive) const;
     void createFrameObjects();
     void createImageSemaphores();
     [[nodiscard]] bool recreateSwapchain();
     void writeTextureSlots(uint32_t first, uint32_t count) const;
-    void writeMaterial(uint32_t index, const GpuMaterial& material);
+    void writeMaterial(uint32_t index, const GpuMaterial& material, bool doubleSided);
     void buildMeshEntry(std::span<const Vertex> vertices, std::span<const uint32_t> indices,
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
     void recordBloom(VkCommandBuffer cmd) const;
     class ZoneScope; // per-pass GPU timer (ADR-038)
     void record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
-                std::span<const DrawItem> items);
+                std::span<const DrawItem> items, const AmbientOcclusion::View& view);
 };
 
 void Renderer::Impl::createDepthResources() {
     const VkDevice dev = device->device();
     depthFormat = findDepthFormat(device->physical());
     allocateImage(*device, swapchain->extent().width, swapchain->extent().height, depthFormat,
-                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, depthImage, depthMemory);
+                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                  depthImage, depthMemory);
 
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     if (formatHasStencil(depthFormat)) {
@@ -580,6 +567,10 @@ void Renderer::Impl::createDepthResources() {
     viewInfo.subresourceRange = {aspect, 0, 1, 0, 1};
     if (vkCreateImageView(dev, &viewInfo, nullptr, &depthView) != VK_SUCCESS) {
         throw std::runtime_error("vkCreateImageView (depth) failed");
+    }
+    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (vkCreateImageView(dev, &viewInfo, nullptr, &depthSampleView) != VK_SUCCESS) {
+        throw std::runtime_error("vkCreateImageView (depth, sampled) failed");
     }
 }
 
@@ -636,6 +627,36 @@ void Renderer::Impl::writeShadowDescriptors() const {
     }
 }
 
+// Points set 0 binding 6 of every frame at the ambient occlusion, or at plain
+// white while there is none. Callers make sure the GPU is idle.
+void Renderer::Impl::writeAoDescriptors() const {
+    const VkImageView view =
+        aoOn() ? ao->result() : textures[Renderer::whiteTexture().value].texture->view();
+    const VkDescriptorImageInfo info{postSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    for (const VkDescriptorSet set : frameSets) {
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = 6;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &info;
+        vkUpdateDescriptorSets(device->device(), 1, &write, 0, nullptr);
+    }
+}
+
+// Screen-sized, like the depth buffer it reads: made again with it. Leaves the
+// images out while ambient occlusion is off. Callers make sure the GPU is idle.
+void Renderer::Impl::createAoTargets() {
+    if (ao != nullptr) {
+        ao->destroyTargets();
+    }
+    if (aoOn()) {
+        ao->createTargets(swapchain->extent(), depthSampleView, settings.aoHalfSize);
+    }
+    writeAoDescriptors();
+}
+
 // The one sampler every material texture is read through: trilinear, repeat,
 // anisotropic where the settings and the device allow.
 void Renderer::Impl::createMaterialSampler() {
@@ -679,9 +700,11 @@ void Renderer::Impl::createShadowSampler() {
 void Renderer::Impl::destroyDepthResources() {
     const VkDevice dev = device->device();
     vkDestroyImageView(dev, depthView, nullptr);
+    vkDestroyImageView(dev, depthSampleView, nullptr);
     vkDestroyImage(dev, depthImage, nullptr);
     vkFreeMemory(dev, depthMemory, nullptr);
     depthView = VK_NULL_HANDLE;
+    depthSampleView = VK_NULL_HANDLE;
     depthImage = VK_NULL_HANDLE;
     depthMemory = VK_NULL_HANDLE;
 }
@@ -690,17 +713,19 @@ void Renderer::Impl::createDescriptors() {
     const VkDevice dev = device->device();
 
     // SET 0 (per-frame): 0 UBO, 1 shadow map, 2 joint palette (skinned vertex
-    // stages, ADR-030), 3 instances, 4 materials, 5 draw refs (ADR-038).
+    // stages, ADR-030), 3 instances, 4 materials, 5 draw refs, 6 ambient
+    // occlusion (ADR-038).
     constexpr VkShaderStageFlags kVertex = VK_SHADER_STAGE_VERTEX_BIT;
     constexpr VkShaderStageFlags kFragment = VK_SHADER_STAGE_FRAGMENT_BIT;
     constexpr VkShaderStageFlags kBoth = kVertex | kFragment;
-    const std::array<VkDescriptorSetLayoutBinding, 6> frameBindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 7> frameBindings{{
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kBoth, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kFragment, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVertex, nullptr},
         {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kBoth, nullptr},
         {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kBoth, nullptr},
         {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVertex, nullptr},
+        {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kFragment, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo frameLayoutInfo{};
     frameLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -730,7 +755,8 @@ void Renderer::Impl::createDescriptors() {
 
     VkDescriptorPoolSize poolSizes[3]{};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight + kMaxTextures};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                    2 * kFramesInFlight + kMaxTextures}; // shadow map + AO, and the array
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kFramesInFlight};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -828,12 +854,13 @@ void Renderer::Impl::writeTextureSlots(uint32_t first, uint32_t count) const {
 
 // Writes material `index`, appending when it is materialCount. Callers check
 // the capacity (addMaterial leaves room for one implicit material per texture).
-void Renderer::Impl::writeMaterial(uint32_t index, const GpuMaterial& material) {
+void Renderer::Impl::writeMaterial(uint32_t index, const GpuMaterial& material, bool doubleSided) {
     materialBuffer.writeBytes(&material, sizeof(material), sizeof(material) * index);
-    // Above 1 in any channel = a light source: it casts no shadow (see record).
     const glm::vec4& e = material.emissive;
-    materialGlows.resize(std::max<size_t>(materialGlows.size(), index + 1u));
-    materialGlows[index] = e.r > 1.0f || e.g > 1.0f || e.b > 1.0f;
+    materialTraits.resize(std::max<size_t>(materialTraits.size(), index + 1u));
+    materialTraits[index] = {.glows = e.r > 1.0f || e.g > 1.0f || e.b > 1.0f,
+                             .cutout = material.baseColor.a > 0.0f,
+                             .doubleSided = doubleSided};
     materialCount = std::max(materialCount, index + 1u);
 }
 
@@ -862,7 +889,7 @@ namespace {
 
 // Vertex input for the mesh pipelines: binding 0 = forge::Vertex; skinned
 // adds binding 1 = forge::SkinVertex (joints u16x4 at location 3, weights
-// at location 4). `positionOnly` = the shadow variant (location 0 only).
+// at location 4). `positionOnly` = the opaque shadow variant (location 0 only).
 struct VertexInputDesc {
     std::array<VkVertexInputBindingDescription, 2> bindings{};
     std::array<VkVertexInputAttributeDescription, 6> attributes{};
@@ -895,14 +922,23 @@ struct VertexInputDesc {
 
 } // namespace
 
-VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
+// Depth: the prepass, whose depth the ambient occlusion reads and the scene
+// pass then only compares with. The SAME vertex shader as Shaded, so both land
+// on the same depth to the last bit (gl_Position is invariant), and no fragment
+// shader unless there are holes to leave out.
+VkPipeline Renderer::Impl::makeScenePipeline(MeshPass pass, bool skinned, bool cutout) const {
+    const bool depthOnly = pass == MeshPass::Depth;
     const VkDevice dev = device->device();
     const VkShaderModule vert =
         skinned
             ? makeShaderModule(dev, shaders::kMeshSkinnedVert, sizeof(shaders::kMeshSkinnedVert))
             : makeShaderModule(dev, shaders::kMeshVert, sizeof(shaders::kMeshVert));
     const VkShaderModule frag =
-        makeShaderModule(dev, shaders::kMeshFrag, sizeof(shaders::kMeshFrag));
+        depthOnly ? makeShaderModule(dev, shaders::kCutoutFrag, sizeof(shaders::kCutoutFrag))
+                  : makeShaderModule(dev, shaders::kMeshFrag, sizeof(shaders::kMeshFrag));
+    const VkBool32 alphaTest = cutout ? VK_TRUE : VK_FALSE; // mesh.frag's kAlphaTest
+    const VkSpecializationMapEntry alphaTestEntry{0, 0, sizeof(alphaTest)};
+    const VkSpecializationInfo fragConstants{1, &alphaTestEntry, sizeof(alphaTest), &alphaTest};
 
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -913,6 +949,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = frag;
     stages[1].pName = "main";
+    stages[1].pSpecializationInfo = depthOnly ? nullptr : &fragConstants;
 
     // Vertex layout: interleaved position, normal, uv, tangent (forge::Vertex),
     // plus the SkinVertex stream for the skinned variant.
@@ -922,22 +959,24 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-    // Viewport/scissor are DYNAMIC: resizing never rebuilds the pipeline.
+    // Viewport/scissor are DYNAMIC: resizing never rebuilds the pipeline. So
+    // is culling (a double-sided material needs no pipeline of its own), and
+    // whether a draw writes its depth or compares with the prepass's.
     VkPipelineViewportStateCreateInfo viewportState{};
     viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
     viewportState.viewportCount = 1;
     viewportState.scissorCount = 1;
-    constexpr VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT,
-                                                VK_DYNAMIC_STATE_SCISSOR};
+    constexpr VkDynamicState dynamicStates[] = {
+        VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE,
+        VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
     VkPipelineDynamicStateCreateInfo dynamic{};
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic.dynamicStateCount = 2;
+    dynamic.dynamicStateCount = 5;
     dynamic.pDynamicStates = dynamicStates;
 
     VkPipelineRasterizationStateCreateInfo raster{};
     raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = VK_CULL_MODE_BACK_BIT;
     // Empirically verified with normal-visualization (P3.1 debug session):
     // geometry authored CCW-outward + our projection Y-flip (ADR-012) nets
     // out to COUNTER_CLOCKWISE front faces on screen. Sign bookkeeping across
@@ -952,9 +991,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
 
     VkPipelineDepthStencilStateCreateInfo depthStencil{};
     depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depthStencil.depthTestEnable = VK_TRUE;
-    depthStencil.depthWriteEnable = VK_TRUE;
-    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS; // 0..1 range, near is smaller
+    depthStencil.depthTestEnable = VK_TRUE; // 0..1 range, near is smaller
 
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
@@ -970,14 +1007,14 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     const VkFormat colorFormat = kHdrFormat;
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
+    rendering.colorAttachmentCount = depthOnly ? 0u : 1u;
     rendering.pColorAttachmentFormats = &colorFormat;
     rendering.depthAttachmentFormat = depthFormat;
 
     VkGraphicsPipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     pipelineInfo.pNext = &rendering;
-    pipelineInfo.stageCount = 2;
+    pipelineInfo.stageCount = depthOnly && !cutout ? 1u : 2u;
     pipelineInfo.pStages = stages;
     pipelineInfo.pVertexInputState = &vertexInput.info;
     pipelineInfo.pInputAssemblyState = &inputAssembly;
@@ -985,7 +1022,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     pipelineInfo.pRasterizationState = &raster;
     pipelineInfo.pMultisampleState = &multisample;
     pipelineInfo.pDepthStencilState = &depthStencil;
-    pipelineInfo.pColorBlendState = &blend;
+    pipelineInfo.pColorBlendState = depthOnly ? nullptr : &blend;
     pipelineInfo.pDynamicState = &dynamic;
     pipelineInfo.layout = pipelineLayout;
 
@@ -1000,22 +1037,31 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     return result;
 }
 
-VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
+VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned, bool cutout) const {
     const VkDevice dev = device->device();
+    const auto module = [&](const auto& words) {
+        return makeShaderModule(dev, words, sizeof(words));
+    };
     const VkShaderModule vert =
-        skinned ? makeShaderModule(dev, shaders::kShadowSkinnedVert,
-                                   sizeof(shaders::kShadowSkinnedVert))
-                : makeShaderModule(dev, shaders::kShadowVert, sizeof(shaders::kShadowVert));
+        cutout ? (skinned ? module(shaders::kShadowCutoutSkinnedVert)
+                          : module(shaders::kShadowCutoutVert))
+               : (skinned ? module(shaders::kShadowSkinnedVert) : module(shaders::kShadowVert));
+    const VkShaderModule frag = cutout ? module(shaders::kCutoutFrag) : VK_NULL_HANDLE;
 
-    // ONE stage: no fragment shader — the depth write is the whole job.
-    VkPipelineShaderStageCreateInfo stage{};
-    stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stage.module = vert;
-    stage.pName = "main";
+    // Opaque: ONE stage, no fragment shader — the depth write is the whole
+    // job. Cutouts need one to leave their holes out.
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vert;
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = frag;
+    stages[1].pName = "main";
 
-    // Same vertex buffers, but the shader consumes only position (+ skin).
-    const VertexInputDesc vertexInput(skinned, true);
+    // Same vertex buffers; the opaque shader consumes only position (+ skin).
+    const VertexInputDesc vertexInput(skinned, !cutout);
 
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -1065,8 +1111,8 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
     VkGraphicsPipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     pipelineInfo.pNext = &rendering;
-    pipelineInfo.stageCount = 1;
-    pipelineInfo.pStages = &stage;
+    pipelineInfo.stageCount = cutout ? 2u : 1u;
+    pipelineInfo.pStages = stages;
     pipelineInfo.pVertexInputState = &vertexInput.info;
     pipelineInfo.pInputAssemblyState = &inputAssembly;
     pipelineInfo.pViewportState = &viewportState;
@@ -1080,6 +1126,7 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
     const VkResult created =
         vkCreateGraphicsPipelines(dev, pipelineCache, 1, &pipelineInfo, nullptr, &result);
     vkDestroyShaderModule(dev, vert, nullptr);
+    vkDestroyShaderModule(dev, frag, nullptr);
     if (created != VK_SUCCESS) {
         throw std::runtime_error("vkCreateGraphicsPipelines (shadow) failed");
     }
@@ -1434,10 +1481,14 @@ void Renderer::Impl::createPostTargets() {
     for (uint32_t i = 0; i < mipCount; ++i) {
         writeSet(bloomSets[i], bloomViews[i], bloomViews[i]);
     }
+    createAoTargets();
 }
 
 void Renderer::Impl::destroyPostTargets() {
     const VkDevice dev = device->device();
+    if (ao != nullptr) {
+        ao->destroyTargets(); // reads the depth buffer, which goes next
+    }
     for (const VkImageView view : bloomViews) {
         vkDestroyImageView(dev, view, nullptr);
     }
@@ -1698,7 +1749,7 @@ private:
 };
 
 void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
-                            std::span<const DrawItem> items) {
+                            std::span<const DrawItem> items, const AmbientOcclusion::View& view) {
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     vkBeginCommandBuffer(cmd, &beginInfo);
@@ -1734,6 +1785,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     uint64_t runKey = kNoRun;
     uint64_t boundMesh = kNoRun;
     VkPipeline boundPipeline = VK_NULL_HANDLE;
+    constexpr VkCullModeFlags kCullUnset = VK_CULL_MODE_FLAG_BITS_MAX_ENUM;
+    VkCullModeFlags boundCull = kCullUnset;
     const auto flushRun = [&] {
         if (refCount > runFirst) {
             const uint32_t mesh = static_cast<uint32_t>(runKey & 0xFFFFFFFFu);
@@ -1743,17 +1796,23 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         runFirst = refCount;
         runKey = kNoRun; // the next entry re-checks its bindings
     };
+    // cull: what the run needs of a pipeline whose cull mode is dynamic, or
+    // kCullUnset for one with a fixed mode.
     const auto draw = [&](uint32_t itemIndex, uint32_t mesh, bool skinned, uint32_t material,
-                          VkPipeline staticPipe, VkPipeline skinnedPipe) {
+                          VkPipeline wanted, VkCullModeFlags cull) {
         const uint64_t key =
             (static_cast<uint64_t>(skinned) << 63) | (static_cast<uint64_t>(material) << 32) | mesh;
         if (key != runKey) {
             flushRun();
             runKey = key;
-            const VkPipeline wanted = skinned ? skinnedPipe : staticPipe;
             if (wanted != boundPipeline) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
                 boundPipeline = wanted;
+                boundCull = kCullUnset; // a pipeline with a fixed mode forgets it
+            }
+            if (cull != boundCull) {
+                vkCmdSetCullMode(cmd, cull);
+                boundCull = cull;
             }
             const uint64_t meshKey = (static_cast<uint64_t>(skinned) << 63) | mesh;
             if (meshKey != boundMesh) {
@@ -1786,6 +1845,16 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         return textures[item.texture.value < textures.size() ? item.texture.value : 0u].material;
     };
 
+    // Light sources: they cast no shadow, and nothing is darker for standing
+    // next to one.
+    const auto glows = [&](const DrawItem& item) {
+        const glm::vec3& e = item.emissive;
+        return e.r > 1.0f || e.g > 1.0f || e.b > 1.0f || materialTraits[materialOf(item)].glows;
+    };
+    // Items the scene pass draws with their own depth test, not in the prepass:
+    // ambient occlusion then neither sees them nor darkens them.
+    const auto outsideAo = [&](const DrawItem& item) { return item.viewModel || glows(item); };
+
     // Both sets serve the shadow, sky and scene passes (one pipeline layout).
     const VkDescriptorSet sets[2] = {frameSets[frame], textureSet};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 2, sets, 0,
@@ -1813,7 +1882,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         const float look[12] = {item.emissive.r, item.emissive.g, item.emissive.b, item.roughness,
                                 item.tint.r,     item.tint.g,     item.tint.b,     item.metallic,
                                 item.anchor.x,   item.anchor.y,   item.anchor.z,   0.0f};
-        const uint32_t ids[4] = {materialOf(item), joints, joints, 0u};
+        const uint32_t ids[4] = {materialOf(item), joints, joints,
+                                 outsideAo(item) ? kInstNoAo : 0u};
         GpuInstance& out = instances[i];
         std::memcpy(glm::value_ptr(out.model), m, sizeof(out.model));
         std::memcpy(glm::value_ptr(out.prevModel), m, sizeof(out.prevModel));
@@ -1847,13 +1917,15 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     for (size_t i = 0; i < items.size(); ++i) {
         const DrawItem& item = items[i];
         const ItemSphere& sphere = itemSpheres[i];
-        const glm::vec3& e = item.emissive;
-        if (sphere.r == -2.0f || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f ||
-            materialGlows[materialOf(item)]) {
+        if (sphere.r == -2.0f || glows(item)) {
             continue;
         }
+        const uint32_t material = materialOf(item);
+        const MaterialTraits& traits = materialTraits[material];
         Caster caster{static_cast<uint32_t>(i),
                       item.mesh.value,
+                      traits.cutout ? material : 0u,
+                      traits.cutout,
                       isSkinned(item),
                       false,
                       0.0f,
@@ -1877,9 +1949,11 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         }
         casters.push_back(caster);
     }
-    // Grouped by mesh: each cascade draws one instanced run per mesh.
-    std::sort(casters.begin(), casters.end(),
-              [](const Caster& a, const Caster& b) { return a.mesh < b.mesh; });
+    // Grouped by mesh: each cascade draws one instanced run per mesh. Cutouts
+    // (material not 0) come last, a run per material and mesh.
+    std::sort(casters.begin(), casters.end(), [](const Caster& a, const Caster& b) {
+        return a.material != b.material ? a.material < b.material : a.mesh < b.mesh;
+    });
     casters.insert(casters.end(), skinnedCasters.begin(), skinnedCasters.end());
 
     ZoneScope shadowZone(*this, cmd, frame, kZoneShadow);
@@ -1930,9 +2004,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
                     continue;
                 }
             }
-            // Material 0 for all: depth does not care, so runs only split by mesh.
-            draw(caster.item, caster.mesh, caster.skinned, 0u, shadowPipeline,
-                 skinnedShadowPipeline);
+            draw(caster.item, caster.mesh, caster.skinned, caster.material,
+                 shadowPipelines[variant(caster.skinned, caster.cutout)], kCullUnset);
         }
         flushRun();
         vkCmdEndRendering(cmd);
@@ -1940,88 +2013,24 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     stats.shadowDraws = refCount;
     stats.shadowBatches = batches;
 
-    // Depth writes done -> fragment shader reads (pass 2 samples the map).
+    // Depth writes done -> fragment shader reads (pass 4 samples the map).
     transitionImage(
         cmd, shadowImage, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     shadowZone.end();
-    ZoneScope sceneZone(*this, cmd, frame, kZoneScene);
-
-    // ---- Pass 2: the scene, from the camera, into the HDR target.
-    // Cleared every frame, so UNDEFINED is honest; the source scope covers
-    // the previous frame's uses of this shared image (attachment writes, then
-    // sampling by bloom/composite), which makes this the frame-N/N+1 barrier.
-    transitionImage(
-        cmd, hdrImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    // Depth: contents are cleared every frame, so UNDEFINED is honest AND
-    // this doubles as the frame-N/N+1 execution barrier on the shared image.
-    VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
-    if (formatHasStencil(depthFormat)) {
-        depthAspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
-    }
-    transitionImage(
-        cmd, depthImage, depthAspect, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-
-    VkRenderingAttachmentInfo colorAttachment{};
-    colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    colorAttachment.imageView = hdrView;
-    colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    // The sky pass covers every pixel, so the colour target needs no clear.
-    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-
-    VkRenderingAttachmentInfo depthAttachment{};
-    depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    depthAttachment.imageView = depthView;
-    depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // nobody reads it after
-    depthAttachment.clearValue.depthStencil = {1.0f, 0};        // far plane
-
-    VkRenderingInfo renderingInfo{};
-    renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    renderingInfo.renderArea = {{0, 0}, swapchain->extent()};
-    renderingInfo.layerCount = 1;
-    renderingInfo.colorAttachmentCount = 1;
-    renderingInfo.pColorAttachments = &colorAttachment;
-    renderingInfo.pDepthAttachment = &depthAttachment;
-
-    vkCmdBeginRendering(cmd, &renderingInfo);
-    const VkViewport viewport{0.0f,
-                              0.0f,
-                              static_cast<float>(swapchain->extent().width),
-                              static_cast<float>(swapchain->extent().height),
-                              0.0f,
-                              1.0f};
-    const VkRect2D scissor{{0, 0}, swapchain->extent()};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
-
-    // Sky first (ADR-030): every pixel, no depth — the meshes draw over it.
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
-    boundPipeline = skyPipeline;
-    vkCmdDraw(cmd, 3, 1, 0, 0);
-
     // Scene-pass culling and ordering (ADR-036): each item's world sphere
     // against the camera frustum, far plane = Camera::farPlane (the other
     // locations, 400 m off, and everything behind the camera cost nothing).
     // Survivors draw sorted by (pipeline, material, mesh): each such group is
-    // one instanced run. The scene pass is opaque, depth LESS: order only
-    // decides which of two exactly coplanar faces wins, and the index
-    // tie-break keeps that stable frame to frame. Key: skinned 1 |
-    // material 15 | mesh 24 | item index 24 bits.
+    // one instanced run. Everything is opaque: order only decides which of two
+    // exactly coplanar faces wins, and the index tie-break keeps that stable
+    // frame to frame. Key: in the prepass 1 (the others come first in the
+    // scene pass, and hide what is behind them) | cutout 1 | skinned 1 |
+    // material 13 | mesh 24 | item index 24 bits.
+    static_assert(kMaxMaterials <= 1u << 13);
+    constexpr uint64_t kInPrepass = 1ull << 63;
     drawKeys.clear();
     for (size_t i = 0; i < items.size(); ++i) {
         const ItemSphere& s = itemSpheres[i];
@@ -2041,18 +2050,156 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
             }
         }
         const DrawItem& item = items[i];
-        drawKeys.push_back((static_cast<uint64_t>(isSkinned(item)) << 63) |
-                           ((static_cast<uint64_t>(materialOf(item)) & 0x7FFFu) << 48) |
+        const uint32_t material = materialOf(item);
+        drawKeys.push_back((outsideAo(item) ? 0u : kInPrepass) |
+                           (static_cast<uint64_t>(materialTraits[material].cutout) << 62) |
+                           (static_cast<uint64_t>(isSkinned(item)) << 61) |
+                           (static_cast<uint64_t>(material) << 48) |
                            ((static_cast<uint64_t>(item.mesh.value) & 0xFFFFFFu) << 24) |
                            static_cast<uint64_t>(i));
     }
     std::sort(drawKeys.begin(), drawKeys.end());
     stats.drawn = static_cast<uint32_t>(drawKeys.size());
-    batches = 0;
-    for (const uint64_t key : drawKeys) {
+    // One item of a pass, by its key.
+    const auto drawKey = [&](uint64_t key, const MeshPipelines& pipelines) {
         const auto index = static_cast<uint32_t>(key & 0xFFFFFFu);
-        draw(index, items[index].mesh.value, (key >> 63) != 0,
-             static_cast<uint32_t>((key >> 48) & 0x7FFFu), pipeline, skinnedPipeline);
+        const bool skinned = ((key >> 61) & 1u) != 0;
+        const auto material = static_cast<uint32_t>((key >> 48) & 0x1FFFu);
+        const MaterialTraits& traits = materialTraits[material];
+        // Holes are cut where depth is written; the prepass did it for its items.
+        const bool cutout = traits.cutout && (&pipelines == &prepassPipelines || key < kInPrepass);
+        draw(index, items[index].mesh.value, skinned, material, pipelines[variant(skinned, cutout)],
+             traits.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
+    };
+
+    const VkViewport viewport{0.0f,
+                              0.0f,
+                              static_cast<float>(swapchain->extent().width),
+                              static_cast<float>(swapchain->extent().height),
+                              0.0f,
+                              1.0f};
+    const VkRect2D scissor{{0, 0}, swapchain->extent()};
+    VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (formatHasStencil(depthFormat)) {
+        depthAspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    constexpr VkPipelineStageFlags2 kDepthTests =
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    constexpr VkAccessFlags2 kDepthReadWrite = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                               VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    VkRenderingAttachmentInfo depthAttachment{};
+    depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depthAttachment.imageView = depthView;
+    depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    depthAttachment.clearValue.depthStencil = {1.0f, 0}; // far plane
+
+    // ---- Pass 2: the scene's depth alone (ADR-038, R5). The ambient occlusion
+    // needs all of it before anything is lit; and the scene pass then shades
+    // each pixel once.
+    {
+        const ZoneScope prepassZone(*this, cmd, frame, kZonePrepass);
+        // Contents are cleared every frame, so UNDEFINED is honest AND this
+        // doubles as the frame-N/N+1 execution barrier on the shared image.
+        transitionImage(cmd, depthImage, depthAspect, VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                        kDepthTests | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kDepthTests,
+                        kDepthReadWrite);
+        VkRenderingInfo prepassInfo{};
+        prepassInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        prepassInfo.renderArea = {{0, 0}, swapchain->extent()};
+        prepassInfo.layerCount = 1;
+        prepassInfo.pDepthAttachment = &depthAttachment;
+        vkCmdBeginRendering(cmd, &prepassInfo);
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdSetDepthWriteEnable(cmd, VK_TRUE);
+        vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_LESS);
+        for (const uint64_t key : drawKeys) {
+            if (key >= kInPrepass) {
+                drawKey(key, prepassPipelines);
+            }
+        }
+        flushRun();
+        vkCmdEndRendering(cmd);
+    }
+
+    // ---- Pass 3: ambient occlusion, from that depth.
+    if (aoOn()) {
+        const ZoneScope aoZone(*this, cmd, frame, kZoneAo);
+        transitionImage(cmd, depthImage, depthAspect, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kDepthTests,
+                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        ao->record(cmd, view, {.slices = settings.aoSlices, .steps = settings.aoSteps});
+        transitionImage(cmd, depthImage, depthAspect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE, kDepthTests,
+                        kDepthReadWrite);
+    } else {
+        transitionImage(cmd, depthImage, depthAspect, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, kDepthTests,
+                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kDepthTests,
+                        kDepthReadWrite);
+    }
+    ZoneScope sceneZone(*this, cmd, frame, kZoneScene);
+
+    // ---- Pass 4: the scene, from the camera, into the HDR target.
+    // Cleared every frame, so UNDEFINED is honest; the source scope covers
+    // the previous frame's uses of this shared image (attachment writes, then
+    // sampling by bloom/composite), which makes this the frame-N/N+1 barrier.
+    transitionImage(
+        cmd, hdrImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+
+    VkRenderingAttachmentInfo colorAttachment{};
+    colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    colorAttachment.imageView = hdrView;
+    colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    // The sky pass covers every pixel, so the colour target needs no clear.
+    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+    depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;        // the prepass's
+    depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // nobody reads it after
+
+    VkRenderingInfo renderingInfo{};
+    renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    renderingInfo.renderArea = {{0, 0}, swapchain->extent()};
+    renderingInfo.layerCount = 1;
+    renderingInfo.colorAttachmentCount = 1;
+    renderingInfo.pColorAttachments = &colorAttachment;
+    renderingInfo.pDepthAttachment = &depthAttachment;
+
+    vkCmdBeginRendering(cmd, &renderingInfo);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+    // Sky first (ADR-030): every pixel, no depth — the meshes draw over it.
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
+    boundPipeline = skyPipeline;
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+
+    // What the prepass left out first, with an ordinary depth test; then the
+    // rest, each pixel only where it is what the prepass saw.
+    batches = 0;
+    bool compared = false;
+    vkCmdSetDepthWriteEnable(cmd, VK_TRUE);
+    vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_LESS_OR_EQUAL);
+    for (const uint64_t key : drawKeys) {
+        if (key >= kInPrepass && !compared) {
+            flushRun();
+            vkCmdSetDepthWriteEnable(cmd, VK_FALSE);
+            vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_EQUAL);
+            compared = true;
+        }
+        drawKey(key, scenePipelines);
     }
     flushRun();
     stats.sceneBatches = batches;
@@ -2067,14 +2214,14 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
 
     sceneZone.end();
 
-    // ---- Pass 3: bloom chain (leaves bloom mip 0 sampleable either way).
+    // ---- Pass 5: bloom chain (leaves bloom mip 0 sampleable either way).
     {
         const ZoneScope bloomZone(*this, cmd, frame, kZoneBloom);
         recordBloom(cmd);
     }
     ZoneScope compositeZone(*this, cmd, frame, kZoneComposite);
 
-    // ---- Pass 4: composite into the swapchain image — bloom add, exposure,
+    // ---- Pass 6: composite into the swapchain image — bloom add, exposure,
     // ACES tone map — then the UI on top, un-tonemapped, in the same pass.
     // The fullscreen triangle overwrites every pixel: UNDEFINED + DONT_CARE.
     transitionImage(cmd, swapchain->image(imageIndex), VK_IMAGE_ASPECT_COLOR_BIT,
@@ -2105,7 +2252,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
                             0, nullptr);
     // Every mip of the chain was summed into mip 0; dividing by the count
     // keeps "intensity" meaning the same thing at any window size.
-    const float bloomStrength = bloomIntensity * kBloomGain / static_cast<float>(bloomViews.size());
+    // A strength below 0 asks for the scene as it is: the ambient occlusion view.
+    const float bloomStrength =
+        settings.showAo ? -1.0f
+                        : bloomIntensity * kBloomGain / static_cast<float>(bloomViews.size());
     const PostPush compositePush{glm::vec4(1.0f / static_cast<float>(bloomExtents[0].width),
                                            1.0f / static_cast<float>(bloomExtents[0].height),
                                            bloomStrength, exposure)};
@@ -2135,13 +2285,28 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
 RenderSettings RenderSettings::preset(GraphicsTier tier) {
     switch (tier) {
     case GraphicsTier::Low:
-        return {.tier = tier, .anisotropy = 4.0f, .shadowMapSize = 1024};
+        return {.tier = tier,
+                .anisotropy = 4.0f,
+                .shadowMapSize = 1024,
+                .aoSlices = 1,
+                .aoSteps = 5,
+                .aoHalfSize = true};
     case GraphicsTier::Medium:
-        return {.tier = tier, .anisotropy = 8.0f, .shadowMapSize = 2048};
+        return {.tier = tier,
+                .anisotropy = 8.0f,
+                .shadowMapSize = 2048,
+                .aoSlices = 2,
+                .aoSteps = 6,
+                .aoHalfSize = true};
     case GraphicsTier::High:
         break;
     }
-    return {.tier = GraphicsTier::High, .anisotropy = 16.0f, .shadowMapSize = 2048};
+    return {.tier = GraphicsTier::High,
+            .anisotropy = 16.0f,
+            .shadowMapSize = 2048,
+            .aoSlices = 2,
+            .aoSteps = 4,
+            .aoHalfSize = false};
 }
 
 void Renderer::Impl::clampSettings() {
@@ -2150,6 +2315,8 @@ void Renderer::Impl::clampSettings() {
     settings.anisotropy = std::clamp(settings.anisotropy, 1.0f, std::max(maxAniso, 1.0f));
     settings.shadowMapSize =
         std::clamp(settings.shadowMapSize, 256u, std::min(caps.limits.maxImageDimension2D, 8192u));
+    settings.aoSlices = std::min(settings.aoSlices, 16u);
+    settings.aoSteps = std::clamp(settings.aoSteps, 1u, 16u);
 }
 
 GraphicsTier Renderer::recommendedTier() const {
@@ -2163,8 +2330,10 @@ void Renderer::setRenderSettings(const RenderSettings& wanted) {
     impl.clampSettings();
     const bool sampler = impl.settings.anisotropy != old.anisotropy;
     const bool shadow = impl.settings.shadowMapSize != old.shadowMapSize;
-    if (sampler || shadow) {
-        impl.device->waitIdle(); // in-flight frames read both
+    const bool ao = (impl.settings.aoSlices > 0) != (old.aoSlices > 0) ||
+                    impl.settings.aoHalfSize != old.aoHalfSize;
+    if (sampler || shadow || ao) {
+        impl.device->waitIdle(); // in-flight frames read them
     }
     if (sampler) {
         vkDestroySampler(impl.device->device(), impl.materialSampler, nullptr);
@@ -2176,11 +2345,17 @@ void Renderer::setRenderSettings(const RenderSettings& wanted) {
         impl.createShadowImage();
         impl.writeShadowDescriptors();
     }
-    FORGE_INFO("render settings: tier {}, anisotropy {}x, shadow maps {}",
+    if (ao && impl.swapchain) { // (without a swapchain its rebuild makes them)
+        impl.createAoTargets();
+    }
+    FORGE_INFO("render settings: tier {}, anisotropy {}x, shadow maps {}, ambient occlusion {}",
                impl.settings.tier == GraphicsTier::High     ? "high"
                : impl.settings.tier == GraphicsTier::Medium ? "medium"
                                                             : "low",
-               impl.settings.anisotropy, impl.settings.shadowMapSize);
+               impl.settings.anisotropy, impl.settings.shadowMapSize,
+               !impl.aoOn()               ? "off"
+               : impl.settings.aoHalfSize ? "at half size"
+                                          : "at full size");
 }
 
 // The driver validates cache data itself; checking the header first keeps a
@@ -2304,13 +2479,23 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     m_impl->createMaterialSampler(); // before any texture slot is written
     m_impl->createDescriptors();
     m_impl->createPipelineLayout();
-    m_impl->pipeline = m_impl->makeScenePipeline(false);
-    m_impl->skinnedPipeline = m_impl->makeScenePipeline(true);
-    m_impl->shadowPipeline = m_impl->makeShadowPipeline(false);
-    m_impl->skinnedShadowPipeline = m_impl->makeShadowPipeline(true);
+    for (const bool skinned : {false, true}) {
+        for (const bool cutout : {false, true}) {
+            const size_t at = Impl::variant(skinned, cutout);
+            m_impl->prepassPipelines[at] =
+                m_impl->makeScenePipeline(Impl::MeshPass::Depth, skinned, cutout);
+            m_impl->scenePipelines[at] =
+                m_impl->makeScenePipeline(Impl::MeshPass::Shaded, skinned, cutout);
+            m_impl->shadowPipelines[at] = m_impl->makeShadowPipeline(skinned, cutout);
+        }
+    }
     m_impl->skyPipeline = m_impl->makeSkyPipeline();
     m_impl->createPostResources();
-    m_impl->createPostTargets();
+    if (m_impl->device->caps().storageFormats) {
+        m_impl->ao = std::make_unique<AmbientOcclusion>(*m_impl->device, m_impl->pipelineCache);
+    } else {
+        FORGE_WARN("ambient occlusion off: this GPU cannot write R8 and RG16F images from shaders");
+    }
     // Texture 0 = the built-in checker placeholder (ADR-013), created through
     // the same public path every real asset uses.
     const TextureHandle checker = addTexture(256, 256, makeCheckerTexels(256, 32));
@@ -2324,6 +2509,7 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     constexpr uint8_t kFlatNormal[4] = {128, 128, 255, 255};
     const TextureHandle flatNormal = addTexture(1, 1, kFlatNormal, TextureKind::Normal);
     (void)flatNormal;
+    m_impl->createPostTargets(); // after white, which stands in for missing AO
     FORGE_INFO("renderer ready: dynamic rendering, depth {}, {} frames in flight, "
                "{} x {}x{} shadow cascades to {} m, RGBA16F HDR scene + {}-mip bloom + "
                "ACES composite, checker placeholder as texture 0",
@@ -2347,12 +2533,15 @@ Renderer::~Renderer() {
         if (m_impl->timestampPool != VK_NULL_HANDLE) {
             vkDestroyQueryPool(dev, m_impl->timestampPool, nullptr);
         }
-        vkDestroyPipeline(dev, m_impl->pipeline, nullptr);
-        vkDestroyPipeline(dev, m_impl->shadowPipeline, nullptr);
-        vkDestroyPipeline(dev, m_impl->skinnedPipeline, nullptr);
-        vkDestroyPipeline(dev, m_impl->skinnedShadowPipeline, nullptr);
+        for (const auto* pipelines :
+             {&m_impl->prepassPipelines, &m_impl->scenePipelines, &m_impl->shadowPipelines}) {
+            for (const VkPipeline pipeline : *pipelines) {
+                vkDestroyPipeline(dev, pipeline, nullptr);
+            }
+        }
         vkDestroyPipeline(dev, m_impl->skyPipeline, nullptr);
         m_impl->destroyPostTargets();
+        m_impl->ao.reset();
         m_impl->destroyPostResources();
         vkDestroyPipelineLayout(dev, m_impl->pipelineLayout, nullptr);
         vkDestroyDescriptorPool(dev, m_impl->descriptorPool, nullptr); // frees ALL sets
@@ -2473,7 +2662,7 @@ void Renderer::updateMesh(MeshHandle handle, std::span<const Vertex> vertices,
 }
 
 TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
-                                   TextureKind kind) {
+                                   TextureKind kind, float alphaCutoff) {
     Impl& impl = *m_impl;
     // Full table: degrade, never throw (a model pack must not kill a frame).
     // Handles 0 and 1 are created in the constructor, so the fallback exists.
@@ -2486,8 +2675,8 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
         return whiteTexture();
     }
     Impl::TextureEntry entry;
-    entry.texture =
-        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba, kind);
+    entry.texture = std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height,
+                                                    rgba, kind, alphaCutoff);
     const auto handle = static_cast<uint32_t>(impl.textures.size());
     // The implicit material: this texture as authored, with the surface every
     // draw had before materials existed (ADR-033's defaults).
@@ -2497,7 +2686,7 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
     constexpr uint32_t kWhite = whiteTexture().value;
     material.tex = glm::uvec4(handle, kWhite, kWhite, kWhite);
     entry.material = impl.materialCount;
-    impl.writeMaterial(entry.material, material);
+    impl.writeMaterial(entry.material, material, false);
     impl.textures.push_back(std::move(entry));
     // The upload above ended in a queue wait, so no frame is using the set.
     // Texture 0 fills the whole array: see writeTextureSlots.
@@ -2524,6 +2713,9 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
     constexpr uint32_t kWhite = Renderer::whiteTexture().value;
     GpuMaterial out;
     out.baseColor = glm::vec4(desc.baseColorFactor, 0.0f);
+    if (slot(desc.baseColor) != kWhite) { // without a map there is nothing to test
+        out.baseColor.a = std::max(desc.alphaCutoff, 0.0f);
+    }
     out.params = glm::vec4(desc.roughness, desc.metallic, desc.normalScale, desc.occlusionStrength);
     out.emissive = glm::vec4(desc.emissiveFactor, 0.0f);
     out.uv = glm::vec4(desc.uvScale, 0.0f, 0.0f);
@@ -2531,9 +2723,14 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
         glm::uvec4(slot(desc.baseColor), slot(desc.normal), slot(desc.orm), slot(desc.emissive));
     // A normal map that fell back to white is no normal map.
     const bool normalMap = out.tex.y != Renderer::flatNormalTexture().value && out.tex.y != kWhite;
+    using Back = MaterialDesc::BackNormal;
+    const bool flip = desc.backNormal == Back::Flip ||
+                      (desc.backNormal == Back::Auto && desc.alphaCutoff <= 0.0f);
     out.flags.x = (desc.mapping == MaterialDesc::Mapping::Box ? kMatBox : 0u) |
+                  (desc.mapping == MaterialDesc::Mapping::Triplanar ? kMatTriplanar : 0u) |
                   (normalMap ? kMatNormalMap : 0u) | (out.tex.z != kWhite ? kMatOrmMap : 0u) |
-                  (out.tex.w != kWhite ? kMatEmissiveMap : 0u);
+                  (out.tex.w != kWhite ? kMatEmissiveMap : 0u) |
+                  (desc.doubleSided && flip ? kMatFlipBack : 0u);
     return out;
 }
 
@@ -2551,7 +2748,7 @@ MaterialHandle Renderer::addMaterial(const MaterialDesc& desc) {
     }
     ++impl.namedMaterials;
     const MaterialHandle handle{impl.materialCount};
-    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()));
+    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()), desc.doubleSided);
     return handle;
 }
 
@@ -2561,16 +2758,16 @@ void Renderer::updateMaterial(MaterialHandle handle, const MaterialDesc& desc) {
         return;
     }
     impl.device->waitIdle(); // one copy of the table: in-flight frames read it
-    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()));
+    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()), desc.doubleSided);
 }
 
 void Renderer::updateTexture(TextureHandle handle, uint32_t width, uint32_t height,
-                             std::span<const uint8_t> rgba, TextureKind kind) {
+                             std::span<const uint8_t> rgba, TextureKind kind, float alphaCutoff) {
     Impl& impl = *m_impl;
     Impl::TextureEntry& entry = impl.textures.at(handle.value);
     impl.device->waitIdle(); // the old image may be mid-sample on the GPU
-    entry.texture =
-        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba, kind);
+    entry.texture = std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height,
+                                                    rgba, kind, alphaCutoff);
     // Slot 0's image also backs every empty slot.
     impl.writeTextureSlots(handle.value, handle.value == 0 ? kMaxTextures : 1u);
     FORGE_INFO("texture[{}] hot-reloaded: {}x{}", handle.value, width, height);
@@ -2763,6 +2960,9 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     const float shadowEnd = std::min(kShadowFar, camera.farPlane);
     ubo.shadowParams = glm::vec4(kShadowFadeStart * (shadowEnd / kShadowFar), shadowEnd,
                                  kCascadeBlendBand, kShadowNormalOffsetTexels);
+    ubo.screen = glm::vec4(1.0f / static_cast<float>(impl.swapchain->extent().width),
+                           1.0f / static_cast<float>(impl.swapchain->extent().height),
+                           impl.settings.showAo ? 1.0f : 0.0f, 0.0f);
     impl.frameUbos[frame].writeBytes(&ubo, sizeof(ubo));
     // Joint palette (ADR-030): same fence-guarded slot as the UBO. Overflow
     // is clipped; draws whose slice no longer fits fall back to bind pose.
@@ -2777,7 +2977,12 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     const VkCommandBuffer cmd = impl.commandBuffers[frame];
     vkResetCommandBuffer(cmd, 0);
     impl.stats.items = static_cast<uint32_t>(items.size());
-    impl.record(cmd, imageIndex, frame, items);
+    const float tanHalfFov = std::tan(glm::radians(camera.fovYDegrees) * 0.5f);
+    impl.record(cmd, imageIndex, frame, items,
+                {.tanHalfFovX = tanHalfFov * aspect,
+                 .tanHalfFovY = tanHalfFov,
+                 .nearPlane = camera.nearPlane,
+                 .farPlane = camera.farPlane});
 
     VkSemaphoreSubmitInfo waitInfo{};
     waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;

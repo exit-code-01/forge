@@ -34,7 +34,10 @@ QueueFamilies findQueueFamilies(VkPhysicalDevice gpu, VkSurfaceKHR surface) {
 
     QueueFamilies out;
     for (uint32_t i = 0; i < count; ++i) {
-        const bool graphics = (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
+        // Compute passes are recorded between the draws (ADR-038). Vulkan
+        // promises a family that does both wherever there is graphics at all.
+        constexpr VkQueueFlags kNeeded = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+        const bool graphics = (families[i].queueFlags & kNeeded) == kNeeded;
         VkBool32 present = VK_FALSE;
         vkGetPhysicalDeviceSurfaceSupportKHR(gpu, i, surface, &present);
         if (graphics && present == VK_TRUE) {
@@ -191,9 +194,12 @@ VulkanDevice::VulkanDevice(VkInstance instance, VkSurfaceKHR surface,
     features2.features.samplerAnisotropy = supported.samplerAnisotropy;
     features2.features.textureCompressionBC = supported.textureCompressionBC;
     features2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+    features2.features.shaderStorageImageExtendedFormats =
+        supported.shaderStorageImageExtendedFormats;
     m_caps.discrete = bestProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     m_caps.samplerAnisotropy = supported.samplerAnisotropy == VK_TRUE;
     m_caps.textureCompressionBC = supported.textureCompressionBC == VK_TRUE;
+    m_caps.storageFormats = supported.shaderStorageImageExtendedFormats == VK_TRUE;
     m_caps.limits = bestProps.limits;
     vkGetPhysicalDeviceMemoryProperties(m_physical, &m_memory);
 
@@ -264,5 +270,50 @@ VkDeviceMemory VulkanDevice::allocateMemory(const VkMemoryRequirements& requirem
     }
     return VK_NULL_HANDLE;
 }
+
+namespace vkutil {
+
+VkShaderModule makeShaderModule(VkDevice device, const uint32_t* words, size_t byteSize) {
+    VkShaderModuleCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = byteSize;
+    info.pCode = words;
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(device, &info, nullptr, &module) != VK_SUCCESS) {
+        throw std::runtime_error("vkCreateShaderModule failed");
+    }
+    return module;
+}
+
+void allocateImage(const VulkanDevice& device, uint32_t width, uint32_t height, VkFormat format,
+                   VkImageUsageFlags usage, VkImage& outImage, VkDeviceMemory& outMemory,
+                   uint32_t mipLevels, uint32_t arrayLayers) {
+    const VkDevice dev = device.device();
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = format;
+    imageInfo.extent = {width, height, 1};
+    imageInfo.mipLevels = mipLevels;
+    imageInfo.arrayLayers = arrayLayers;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = usage;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkCreateImage(dev, &imageInfo, nullptr, &outImage) != VK_SUCCESS) {
+        throw std::runtime_error("vkCreateImage failed");
+    }
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(dev, outImage, &requirements);
+    outMemory = device.allocateMemory(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (outMemory == VK_NULL_HANDLE) {
+        vkDestroyImage(dev, outImage, nullptr);
+        throw std::runtime_error("no memory for a render target");
+    }
+    vkBindImageMemory(dev, outImage, outMemory, 0);
+}
+
+} // namespace vkutil
 
 } // namespace forge

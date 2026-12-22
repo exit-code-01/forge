@@ -9,7 +9,7 @@ layout(set = 0, binding = 0) uniform sampler2D uScene; // RGBA16F, full res
 layout(set = 0, binding = 1) uniform sampler2D uBloom; // RGBA16F, half res (chain mip 0)
 
 layout(push_constant) uniform Push {
-    vec4 params; // xy: bloom texel size, z: bloom strength (0 = off), w: exposure
+    vec4 params; // xy: bloom texel size, z: bloom strength (0 = off, < 0 = show uScene as it is), w: exposure
 }
 push;
 
@@ -49,6 +49,10 @@ float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00
 
 void main() {
     vec3 hdr = texture(uScene, vUv).rgb;
+    if (push.params.z < 0.0) { // debug views
+        outColor = vec4(hdr, 1.0);
+        return;
+    }
 
     if (push.params.z > 0.0) {
         // Last upsample of the bloom chain (half -> full res) with the same

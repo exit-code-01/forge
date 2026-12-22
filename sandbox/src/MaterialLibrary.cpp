@@ -77,7 +77,7 @@ void MaterialLibrary::load(const std::string& path) {
         Surface& surface = m_named[each];
         surface.material = m_renderer.addMaterial(desc);
         surface.materialOnUvs = surface.material;
-        if (section.box) {
+        if (section.mapping != forge::MaterialDesc::Mapping::Uv) {
             desc.mapping = forge::MaterialDesc::Mapping::Uv;
             desc.uvScale = glm::vec2(1.0f);
             surface.materialOnUvs = m_renderer.addMaterial(desc);
@@ -113,8 +113,11 @@ void MaterialLibrary::set(Section& section, const std::string& where, const std:
         section.orm = value;
     } else if (key == "emissive_map") {
         section.emissiveMap = value;
-    } else if (key == "mapping" && (value == "box" || value == "uv")) {
-        section.box = value == "box";
+    } else if (key == "mapping" && (value == "box" || value == "uv" || value == "triplanar")) {
+        using Mapping = forge::MaterialDesc::Mapping;
+        section.mapping = value == "box"         ? Mapping::Box
+                          : value == "triplanar" ? Mapping::Triplanar
+                                                 : Mapping::Uv;
     } else if (key == "tile") {
         readNumber(section.tile);
     } else if (key == "tint") {
@@ -133,17 +136,26 @@ void MaterialLibrary::set(Section& section, const std::string& where, const std:
         readNumber(section.normalScale);
     } else if (key == "emissive") {
         readColor(section.emissive);
+    } else if (key == "alpha_cutoff") {
+        readNumber(section.alphaCutoff);
+    } else if (key == "double_sided") {
+        section.doubleSided = value == "1";
+    } else if (key == "back_normals" && (value == "flip" || value == "keep")) {
+        using Back = forge::MaterialDesc::BackNormal;
+        section.backNormal = value == "flip" ? Back::Flip : Back::Keep;
     } else {
         FORGE_WARN("{} does not understand '{} = {}'", where, key, value);
     }
 }
 
 forge::TextureHandle MaterialLibrary::map(const std::string& file, forge::TextureKind kind,
-                                          forge::TextureHandle fallback) {
+                                          forge::TextureHandle fallback, float alphaCutoff) {
     if (file.empty()) {
         return fallback;
     }
-    const std::string key = std::to_string(static_cast<int>(kind)) + file;
+    const bool cutout = kind == forge::TextureKind::Cutout;
+    const std::string key = std::to_string(static_cast<int>(kind)) +
+                            (cutout ? std::to_string(alphaCutoff) + "|" : "") + file;
     if (const auto it = m_maps.find(key); it != m_maps.end()) {
         return it->second;
     }
@@ -151,9 +163,13 @@ forge::TextureHandle MaterialLibrary::map(const std::string& file, forge::Textur
     try {
         forge::assets::ImageData image = forge::assets::loadImage(m_folder + "/" + file);
         if (m_half) {
+            const float coverage = cutout ? forge::assets::alphaCoverage(image, alphaCutoff) : 0.0f;
             image = forge::assets::halveImage(image, kind);
+            if (cutout) {
+                forge::assets::restoreAlphaCoverage(image, alphaCutoff, coverage);
+            }
         }
-        texture = m_renderer.addTexture(image.width, image.height, image.rgba, kind);
+        texture = m_renderer.addTexture(image.width, image.height, image.rgba, kind, alphaCutoff);
     } catch (const std::exception& e) {
         FORGE_WARN("materials: map skipped: {}", e.what());
     }
@@ -161,11 +177,17 @@ forge::TextureHandle MaterialLibrary::map(const std::string& file, forge::Textur
     return texture;
 }
 
-forge::MaterialDesc MaterialLibrary::describe(const Section& section) {
+forge::MaterialDesc MaterialLibrary::describe(const Section& section,
+                                              const forge::assets::MaterialData* file) {
     using forge::TextureKind;
     const bool hasOrm = !section.orm.empty();
     forge::MaterialDesc desc;
-    desc.baseColor = map(section.base, TextureKind::Color, desc.baseColor);
+    desc.alphaCutoff = section.alphaCutoff.value_or(file != nullptr ? file->alphaCutoff : 0.0f);
+    desc.doubleSided = section.doubleSided.value_or(file != nullptr && file->doubleSided);
+    desc.backNormal = section.backNormal;
+    desc.baseColor =
+        map(section.base, desc.alphaCutoff > 0.0f ? TextureKind::Cutout : TextureKind::Color,
+            desc.baseColor, desc.alphaCutoff);
     desc.normal = map(section.normal, TextureKind::Normal, desc.normal);
     desc.orm = map(section.orm, TextureKind::Data, desc.orm);
     desc.emissive = map(section.emissiveMap, TextureKind::Color, desc.emissive);
@@ -176,8 +198,8 @@ forge::MaterialDesc MaterialLibrary::describe(const Section& section) {
     desc.metallic = section.metallic.value_or(hasOrm ? 1.0f : desc.metallic);
     desc.occlusionStrength = section.occlusion.value_or(hasOrm ? 1.0f : 0.0f);
     desc.normalScale = section.normalScale;
-    if (section.box) {
-        desc.mapping = forge::MaterialDesc::Mapping::Box;
+    desc.mapping = section.mapping;
+    if (section.mapping != forge::MaterialDesc::Mapping::Uv) {
         desc.uvScale = glm::vec2(1.0f / std::max(section.tile, 0.01f));
     }
     return desc;
@@ -197,7 +219,7 @@ MaterialLibrary::forModel(const forge::assets::MaterialData& material) {
     if (it == m_sections.end()) {
         return std::nullopt;
     }
-    forge::MaterialDesc desc = describe(it->second);
+    forge::MaterialDesc desc = describe(it->second, &material);
     if (it->second.keepColor) {
         desc.baseColorFactor *= glm::vec3(material.baseColor);
     }

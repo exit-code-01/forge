@@ -1,0 +1,52 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Ambient occlusion, step 1 (R5): smaller and smaller copies of the depth buffer
+// as view depth in metres, 1/2 to 1/16 of the AO grid, so that far samples read
+// few texels. (Near ones read the depth buffer itself.) One 8x8 group makes an
+// 8x8 tile of the largest copy and everything below it.
+#include "common/ao.glsl"
+
+layout(set = 0, binding = 3, r32f) uniform writeonly image2D uLevels[4];
+
+shared float sLevel[8][8];
+
+// The mean of four, leaving out what stands well in front of the farthest: a
+// thin rail must not turn into a wide blurred step on the smaller levels.
+float reduce(vec4 z) {
+    float farthest = max(max(z.x, z.y), max(z.z, z.w));
+    vec4 w = clamp(1.0 - (farthest - z) / (0.6 * pc.radius), 0.0, 1.0);
+    return dot(z, w) / dot(w, vec4(1.0));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 q = p * 2;
+    float level = reduce(vec4(gridDepth(q), gridDepth(q + ivec2(1, 0)), gridDepth(q + ivec2(0, 1)),
+                              gridDepth(q + ivec2(1, 1))));
+    imageStore(uLevels[0], p, vec4(level));
+
+    uvec2 l = gl_LocalInvocationID.xy;
+    sLevel[l.y][l.x] = level;
+    memoryBarrierShared();
+    barrier();
+    if ((l.x & 1u) == 0u && (l.y & 1u) == 0u) {
+        level = reduce(vec4(sLevel[l.y][l.x], sLevel[l.y][l.x + 1u], sLevel[l.y + 1u][l.x],
+                            sLevel[l.y + 1u][l.x + 1u]));
+        imageStore(uLevels[1], p / 2, vec4(level));
+        sLevel[l.y][l.x] = level;
+    }
+    memoryBarrierShared();
+    barrier();
+    if ((l.x & 3u) == 0u && (l.y & 3u) == 0u) {
+        level = reduce(vec4(sLevel[l.y][l.x], sLevel[l.y][l.x + 2u], sLevel[l.y + 2u][l.x],
+                            sLevel[l.y + 2u][l.x + 2u]));
+        imageStore(uLevels[2], p / 4, vec4(level));
+        sLevel[l.y][l.x] = level;
+    }
+    memoryBarrierShared();
+    barrier();
+    if (l.x == 0u && l.y == 0u) {
+        level = reduce(vec4(sLevel[0][0], sLevel[0][4], sLevel[4][0], sLevel[4][4]));
+        imageStore(uLevels[3], p / 8, vec4(level));
+    }
+}

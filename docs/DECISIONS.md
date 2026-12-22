@@ -1468,3 +1468,97 @@ GPU about 0.1 ms; its record above says unchanged.
 
 The first material set (nine texture sets, new models) takes 259 MiB of texture memory at
 full size, 89 MiB at half size.
+
+### Alpha cutout, double-sided surfaces, triplanar projection
+
+**Context.** glTF `alphaMode` MASK and `doubleSided` were ignored, so foliage cards
+drew as solid sheets that vanished from behind. Box projection switches plane in
+one step, which shows as a cut across smooth rock and terrain.
+
+**Decision.**
+- `MaterialDesc::alphaCutoff` leaves holes where the base colour map's alpha is below
+  it, in the scene and in the shadow maps, static and skinned. Cutouts have their own
+  pipelines (a specialization constant in `mesh.frag`, `cutout.frag` for depth-only
+  passes), so opaque draws never carry a discard and keep the early depth test.
+  They draw last, a run per material.
+- `common/surface.glsl` holds where the maps lie on a fragment, shared by `mesh.frag`
+  and `cutout.frag`: a hole is the same hole in every pass, projected maps included.
+- `TextureKind::Cutout`: mip levels made on the CPU. Each level's alpha is scaled until
+  the share of texels that pass the cutoff is that of the full image, so a tree keeps
+  its leaves at a distance; colours count by their alpha, so holes do not bleed.
+- `MaterialDesc::doubleSided` turns culling off (dynamic state, no extra pipelines).
+  Seen from behind, the normal flips toward the viewer, except on cutouts, where it
+  stays as authored: foliage normals are bent outward so a crown shades as one shape.
+  `backNormal` (`back_normals` in materials.ini) overrides that.
+- The glTF importer reads all of this. A MASK material uses the file's own roughness
+  and metallic (the engine's defaults are for painted boxes). BLEND still draws opaque.
+- `Mapping::Triplanar` (`mapping = triplanar`): box projection's metres and anchor, but
+  up to three planes blended by the 8th power of the normal. A plane under 4 % is not
+  sampled, so a face within 34 degrees of an axis costs what box costs. Each plane's
+  normal map bends the surface's own normal, in that plane's directions.
+
+**Consequences.** Without such materials the ten `shot_gfx` views match the old build
+within 0.07 of 255 on average. GPU time at 1920x1080 is unchanged on the discrete GPU
+(within 0.05 ms) and 0.1 to 0.3 ms higher on the integrated one. Half the props in the
+repo are exported as double-sided although they are closed; their hidden back faces
+are now drawn. Alpha-tested edges shimmer a little until anti-aliasing (R8).
+
+### R5: depth prepass, ambient occlusion, mirrored ambient light
+
+**Context.** Ambient light reached every corner alike, so crates and walls did not
+sit on the floor, and it was matte only: metals had nothing to mirror.
+
+**Decision.**
+- A depth-only prepass of everything the scene pass draws, with the scene pass's own
+  vertex shaders (`invariant gl_Position`). The scene pass then compares with EQUAL and
+  writes no depth: each pixel is shaded once, and cutouts need no discard there.
+- Light sources (emissive above 1) and the first-person glove (`DrawItem::viewModel`)
+  stay out of the prepass and draw first in the scene pass with an ordinary depth
+  test. Ambient occlusion neither sees them nor darkens them, so a beam casts no dark
+  line and the glove no outline, without special cases in the AO itself.
+- Ambient occlusion is GTAO (Jimenez et al. 2016; after Intel's XeGTAO, MIT) in
+  the engine's first compute shaders: `depth_mips.comp`, `gtao.comp`,
+  `gtao_blur.comp` twice, and `gtao_upsample.comp` for half-size grids, all in
+  `AmbientOcclusion.*`. Radius 0.8 m; it fades out where that is only a few pixels.
+- No temporal filter exists yet, so the noise must go within the frame: a 4x4 pattern
+  turns the samples, and the blur's weights hold each of its texels equally often, so
+  the pattern cancels. Clamping and contrast come after the blur; before it, they
+  made flat floors grey with one slice.
+- `depth_mips.comp` makes only the smaller copies; near samples and normals read the
+  depth buffer itself.
+- A half-size grid reads every second pixel, not an average: its place is exact, and
+  no surface shadows itself.
+- Tiers: High full size, 2 slices x 4 steps; Medium half size, 2 x 6; Low half size,
+  1 x 5. `ao=0` in settings.ini or `FORGE_AO=0` turns it off (the prepass stays);
+  `FORGE_AO=only` shows the occlusion alone. A GPU that cannot write R8 or RG16F images
+  from shaders runs without it.
+- It dims ambient light only, never direct light or emissive. The material's own
+  occlusion map and the scene's do not multiply: the darker one counts. Pale surfaces
+  get some light back in corners (multi-bounce fit).
+- Ambient light gains a mirrored part: the same two hemisphere colours, seen along the
+  reflection, through Karis' analytic environment BRDF with energy compensation, and
+  its own occlusion. Metals lose their matte ambient in exchange.
+- GPU zones `pre` and `ao` on F3 and the `perf:` line. A device's graphics queue family
+  must offer compute (every Vulkan GPU has such a family).
+
+**Consequences.** Contact shadows in corners and under props wherever ambient light
+counts; in rooms lit mostly by unshadowed point lights they stay faint until those
+lights cast shadows (R10). Average brightness of the ten `shot_gfx` views moves by -2 to
++5 %, and +8 % in the near-black turbine hall. Rails a pixel or two wide show a dashed
+edge in the occlusion on the half-size tiers.
+Memory at 1920x1080: 19 MiB on High, 7 MiB on Medium and Low.
+
+GPU ms at 1920x1080, release build, `perf_probe.lua`: whole frame before -> after,
+and what the two new passes take of it. The scene pass gets 0.4 to 1.0 ms cheaper on
+the discrete GPU and 0.1 to 0.9 on the integrated one, because it shades each pixel
+once.
+
+| Spot | RTX 3050 Laptop (High) | prepass / AO | AMD integrated (Low) | prepass / AO |
+|---|---|---|---|---|
+| Facility R1 | 2.8 -> 3.9 | 0.16 / 1.78 | 6.3 -> 7.3 | 0.21 / 1.15 |
+| Facility R17 | 2.5 -> 3.7 | 0.06 / 1.81 | 6.0 -> 7.1 | 0.16 / 1.18 |
+| Surface | 3.4 -> 4.6 | 0.15 / 1.65 | 7.8 -> 8.8 | 0.62 / 1.29 |
+| Spillway | 3.1 -> 3.9 | 0.08 / 1.64 | 6.8 -> 7.2 | 0.17 / 1.17 |
+
+On High the occlusion costs more than the 0.6 to 1.1 ms planned for it; Medium takes
+about 0.7 ms on the same GPU.

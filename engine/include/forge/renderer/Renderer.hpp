@@ -85,8 +85,10 @@ struct MaterialDesc; // below, after Renderer
 // What a texture's numbers mean. Color: sRGB-authored, made linear when
 // sampled. Data: plain numbers (occlusion/roughness/metallic). Normal: Data
 // holding unit vectors; its mip levels are averaged as vectors and
-// re-normalized, so bumps do not flatten with distance.
-enum class TextureKind : uint8_t { Color, Data, Normal };
+// re-normalized, so bumps do not flatten with distance. Cutout: Color whose
+// alpha is tested against a cutoff; its mip levels keep the share of texels
+// that pass, so leaves do not thin out with distance.
+enum class TextureKind : uint8_t { Color, Data, Normal, Cutout };
 
 // One draw: THIS mesh, THIS texture, THERE. The scene is a span of these —
 // a real scene graph is P7's business; the renderer only needs the list.
@@ -121,6 +123,9 @@ struct DrawItem {
     // keep it: unmoved neighbours then line up, and a moving object carries
     // its texture along.
     glm::vec3 anchor{0.0f};
+    // The first-person tool in front of the camera: it takes no part in
+    // ambient occlusion, or it would drag a dark outline over the world.
+    bool viewModel = false;
 };
 
 // A local omni light: inverse-square-ish falloff windowed to zero at `radius`.
@@ -161,6 +166,12 @@ struct RenderSettings {
     GraphicsTier tier = GraphicsTier::High;
     float anisotropy = 16.0f;      // clamped to the device limit; 1 = off
     uint32_t shadowMapSize = 2048; // per cascade
+    // Ambient occlusion: directions per pixel (0 = off) and depth samples along
+    // each side of one, at the full or half the resolution.
+    uint32_t aoSlices = 2;
+    uint32_t aoSteps = 4;
+    bool aoHalfSize = false;
+    bool showAo = false; // debug view: the occlusion alone, white = open
     [[nodiscard]] static RenderSettings preset(GraphicsTier tier);
 };
 
@@ -171,7 +182,15 @@ struct RendererConfig {
 };
 
 // The timed GPU passes (FrameStats::zoneMs).
-enum GpuZone : uint32_t { kZoneShadow, kZoneScene, kZoneBloom, kZoneComposite, kZoneCount };
+enum GpuZone : uint32_t {
+    kZoneShadow,
+    kZonePrepass, // depth of the scene, before it is shaded
+    kZoneAo,      // ambient occlusion from that depth
+    kZoneScene,
+    kZoneBloom,
+    kZoneComposite,
+    kZoneCount
+};
 
 class Renderer {
 public:
@@ -200,10 +219,12 @@ public:
                                             std::span<const uint32_t> indices,
                                             std::span<const SkinVertex> skin);
     // rgba: 8-bit RGBA, row 0 = top (assets::ImageData fits). `kind` says how
-    // the numbers are read; see TextureKind.
+    // the numbers are read; see TextureKind. alphaCutoff is only for Cutout:
+    // the cutoff of the material that will use the texture.
     [[nodiscard]] TextureHandle addTexture(uint32_t width, uint32_t height,
                                            std::span<const uint8_t> rgba,
-                                           TextureKind kind = TextureKind::Color);
+                                           TextureKind kind = TextureKind::Color,
+                                           float alphaCutoff = 0.5f);
     // The built-in checker placeholder — valid from construction.
     [[nodiscard]] static constexpr TextureHandle defaultTexture() { return {0}; }
     // Built-in 1x1 white (ADR-030): untextured materials draw it times their
@@ -230,7 +251,8 @@ public:
     void updateMesh(MeshHandle handle, std::span<const Vertex> vertices,
                     std::span<const uint32_t> indices);
     void updateTexture(TextureHandle handle, uint32_t width, uint32_t height,
-                       std::span<const uint8_t> rgba, TextureKind kind = TextureKind::Color);
+                       std::span<const uint8_t> rgba, TextureKind kind = TextureKind::Color,
+                       float alphaCutoff = 0.5f);
 
     // Per-room lighting (VAULT week 5). color is the key light rgb * HDR
     // intensity; direction is surface -> light (need not be normalized, the
@@ -257,7 +279,8 @@ public:
     // (normal up) and the ground bounce below (normal down), linear HDR,
     // multiplied by albedo. The DEFAULT is derived from the key light (a
     // small floor plus ~3 % of setLighting's colour) — right for the
-    // facility's rooms, near-black outdoors. `weight` blends from that
+    // facility's rooms, near-black outdoors. Metals and smooth surfaces mirror
+    // the same two colours instead (ADR-038). `weight` blends from that
     // default (0) to exactly these colours (1), for location cross-fades.
     // Persists until changed; resetAmbient() restores the default.
     void setAmbient(glm::vec3 sky, glm::vec3 ground, float weight = 1.0f);
@@ -269,10 +292,11 @@ public:
     static constexpr uint32_t kMaxJoints = 2048;
 
     // Renders and presents one frame: shadow pass (3 cascades, each drawing
-    // the items whose bounds reach it, ADR-033), then the lit scene (then
-    // the UI hook, if set). Safe to call when minimized
-    // (no-op) or with an empty span. `joints` is this frame's skinning
-    // palette (model-space matrices) that DrawItem::jointOffset indexes.
+    // the items whose bounds reach it, ADR-033), the scene's depth, ambient
+    // occlusion from it, then the lit scene (then the UI hook, if set). Safe
+    // to call when minimized (no-op) or with an empty span. `joints` is this
+    // frame's skinning palette (model-space matrices) that
+    // DrawItem::jointOffset indexes.
     void drawFrame(const Camera& camera, std::span<const DrawItem> items,
                    std::span<const glm::mat4> joints = {});
 
@@ -286,7 +310,7 @@ public:
         float gpuMs = -1.0f;
         // Per-pass GPU time, indexed by GpuZone, from the same frame as gpuMs;
         // -1 = not measured.
-        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f};
+        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
         uint32_t items = 0;         // DrawItems handed in
         uint32_t drawn = 0;         // ...that survived the camera frustum
         uint32_t sceneBatches = 0;  // instanced draw calls those took (ADR-038)
@@ -329,10 +353,23 @@ struct MaterialDesc {
     float normalScale = 1.0f;
     float occlusionStrength = 0.0f; // 0 ignores the map's R; dims ambient light only
     // Uv: the mesh's own UVs. Box: projected along the object's axes, so a
-    // stretched box keeps its texel density. Not for skinned meshes.
-    enum class Mapping : uint8_t { Uv, Box };
+    // stretched box keeps its texel density. Triplanar: the same, but where a
+    // smooth surface turns from one axis to the next the projections blend
+    // (up to three times Box's texture reads there). Neither is for skinned
+    // meshes.
+    enum class Mapping : uint8_t { Uv, Box, Triplanar };
     Mapping mapping = Mapping::Uv;
-    glm::vec2 uvScale{1.0f}; // Uv: multiplier; Box: tiles per metre
+    glm::vec2 uvScale{1.0f}; // Uv: multiplier; Box and Triplanar: tiles per metre
+    // Above 0: holes where the base colour map's alpha is below this, in the
+    // scene and in shadows. Upload that map as TextureKind::Cutout.
+    float alphaCutoff = 0.0f;
+    bool doubleSided = false; // drawn from behind too (else culled)
+    // Which way the back of a double-sided surface faces. Flip: toward the
+    // viewer, as on a sheet of metal. Keep: as authored, for foliage, whose
+    // normals are bent outward so a crown shades as one round shape.
+    // Auto: Keep with an alphaCutoff, else Flip.
+    enum class BackNormal : uint8_t { Auto, Keep, Flip };
+    BackNormal backNormal = BackNormal::Auto;
 };
 
 } // namespace forge

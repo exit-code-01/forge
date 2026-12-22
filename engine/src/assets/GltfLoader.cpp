@@ -250,7 +250,7 @@ private:
     }
 
     // Everything beyond base colour (ADR-038): normal, occlusion, roughness,
-    // metallic, emissive.
+    // metallic, emissive, alpha test, sidedness.
     void readSurface(const cgltf_material& source, MaterialData& material) {
         material.normalImage = mapImage(source.normal_texture, material, "normal");
         if (material.normalImage >= 0) {
@@ -279,7 +279,14 @@ private:
                                    ? source.emissive_strength.emissive_strength
                                    : kDefaultEmissiveStrength;
         material.emissive = strength * glm::make_vec3(source.emissive_factor);
-        material.pbr = m_options.pbr || material.normalImage >= 0 || material.ormImage >= 0;
+        if (source.alpha_mode == cgltf_alpha_mode_mask) {
+            material.alphaCutoff = source.alpha_cutoff;
+        }
+        material.doubleSided = source.double_sided != 0;
+        // (A cut-out is a leaf or a grille: the engine's default sheen, made
+        // for painted boxes, would look wrong on it.)
+        material.pbr = m_options.pbr || material.normalImage >= 0 || material.ormImage >= 0 ||
+                       material.alphaCutoff > 0.0f;
     }
 
     // glTF lets occlusion be a separate image; the engine reads it from the R

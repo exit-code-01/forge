@@ -72,9 +72,9 @@ filled from the ADR log so the ledger is complete.
 
 ## Open (filed, not scheduled)
 
-- **Alpha modes** (week 14) — glTF `alphaMode` MASK/BLEND is ignored, so
-  foliage cards and decals draw opaque. Alpha test is cheap; blending needs
-  a sorted transparent pass. Not yet costed.
+- **Alpha modes** (week 14) — PARTLY CLOSED by ADR-038: MASK (alpha test) and
+  `doubleSided` are imported, and `alpha_cutoff` / `double_sided` work in
+  materials.ini. BLEND still draws opaque: it needs a sorted transparent pass.
 - **Vertex colours** (week 14) — COLOR_0 (glTF) is ignored; colour-only kits
   would need it multiplied into the tint. Not yet costed.
 - **Animation fidelity and events** (week 14) — CUBICSPLINE keys are
@@ -92,8 +92,8 @@ filled from the ADR log so the ledger is complete.
   feed ambient lighting (no IBL). Not yet costed.
 - **Shadow texel snapping** — CLOSED by ADR-033: each cascade is snapped
   to whole texels in a light space that only rotates with the light.
-- **Renderer items still missing from the graphics bar** — SSAO and decals.
-  Neither is in the engine yet, and neither is scheduled. Not yet costed.
+- **Renderer items still missing from the graphics bar** — ambient occlusion:
+  CLOSED by ADR-038 (R5). Decals are not in the engine yet. Not yet costed.
 - **Slopes, rotated colliders, terrain** (found week 15, the Surface) —
   colliders are axis-aligned boxes; `setRotation` is visual only, so every
   rise on the Surface is 0.25-0.3 m stairs or 1 m jump ledges, and cliffs are
@@ -122,10 +122,11 @@ filled from the ADR log so the ledger is complete.
 - **Outdoor shadows and ambient** (week 15) — CLOSED by ADR-033: three
   cascades reach 72 m (fade from 60 m); ambient is script-settable. Still
   open: thin casters (cables, wires) alias into dashed shadows in the far
-  cascade (~8 cm texels); no contact-hardening or sky occlusion (a face under
-  an overhang gets the full sky ambient).
-- **Alpha-tested foliage** — see "Alpha modes" above; the Surface kits were
-  chosen solid for that reason (no cards).
+  cascade (~8 cm texels); no contact-hardening. Sky occlusion reaches 0.8 m
+  (ADR-038, R5): deep under a wide overhang a face still gets the full sky ambient.
+- **Alpha-tested foliage** — CLOSED by ADR-038 (see "Alpha modes" above); the
+  Surface kits were chosen solid for that reason (no cards). Light does not pass
+  through leaves yet: a crown is dark on the side away from the sun.
 - **Interact occlusion** (week 15) — the E prompt uses distance + facing, not
   line of sight; fine for an NPC and a console in the open, wrong through
   walls. A raycast in `Interact.update` (Lua) closes it if a case appears.

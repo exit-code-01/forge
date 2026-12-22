@@ -14,14 +14,22 @@ namespace forge {
 
 namespace {
 
-// Every level of a normal map, largest first, tightly packed.
-std::vector<uint8_t> normalMipChain(uint32_t width, uint32_t height,
-                                    std::span<const uint8_t> rgba) {
+// Every level of a normal map or cut-out, largest first, tightly packed.
+std::vector<uint8_t> mipChain(uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
+                              TextureKind kind, float alphaCutoff) {
     std::vector<uint8_t> out(rgba.begin(), rgba.end());
     assets::ImageData level{width, height, out};
+    const bool cutout = kind == TextureKind::Cutout;
+    const float coverage = cutout ? assets::alphaCoverage(level, alphaCutoff) : 0.0f;
     while (level.width > 1 || level.height > 1) {
-        level = assets::halveImage(level, TextureKind::Normal);
-        out.insert(out.end(), level.rgba.begin(), level.rgba.end());
+        level = assets::halveImage(level, kind);
+        if (cutout) { // on a copy: the next level averages the true alpha
+            assets::ImageData scaled = level;
+            assets::restoreAlphaCoverage(scaled, alphaCutoff, coverage);
+            out.insert(out.end(), scaled.rgba.begin(), scaled.rgba.end());
+        } else {
+            out.insert(out.end(), level.rgba.begin(), level.rgba.end());
+        }
     }
     return out;
 }
@@ -29,7 +37,8 @@ std::vector<uint8_t> normalMipChain(uint32_t width, uint32_t height,
 } // namespace
 
 VulkanTexture::VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uint32_t width,
-                             uint32_t height, std::span<const uint8_t> rgba, TextureKind kind)
+                             uint32_t height, std::span<const uint8_t> rgba, TextureKind kind,
+                             float alphaCutoff)
     : m_device(device.device()) {
     if (rgba.size() != static_cast<size_t>(width) * height * 4) {
         throw std::runtime_error("texture data size does not match dimensions");
@@ -37,8 +46,9 @@ VulkanTexture::VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uin
     // floor(log2(maxDim)) + 1: every level halves until 1x1.
     m_mipLevels = std::bit_width(std::max(width, height));
 
+    const bool cutout = kind == TextureKind::Cutout;
     const VkFormat format =
-        kind == TextureKind::Color ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        kind == TextureKind::Color || cutout ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
 
     VkImageCreateInfo imageInfo{};
     imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -68,9 +78,9 @@ VulkanTexture::VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uin
     vkBindImageMemory(m_device, m_image, m_memory, 0);
 
     // ---- Upload mip 0, then blit the chain down; or upload every level.
-    std::vector<uint8_t> chain; // all levels back to back (normal maps only)
-    if (kind == TextureKind::Normal && m_mipLevels > 1) {
-        chain = normalMipChain(width, height, rgba);
+    std::vector<uint8_t> chain; // all levels back to back (made on the CPU only)
+    if ((kind == TextureKind::Normal || cutout) && m_mipLevels > 1) {
+        chain = mipChain(width, height, rgba, kind, alphaCutoff);
     }
     const std::span<const uint8_t> texels = chain.empty() ? rgba : std::span<const uint8_t>(chain);
     GpuBuffer staging(device, texels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,

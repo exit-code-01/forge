@@ -11,11 +11,18 @@ set(FORGE_SHADERS
     kShadowVert shadow.vert
     kMeshSkinnedVert mesh_skinned.vert
     kShadowSkinnedVert shadow_skinned.vert
+    kShadowCutoutVert shadow_cutout.vert
+    kShadowCutoutSkinnedVert shadow_cutout_skinned.vert
+    kCutoutFrag cutout.frag
     kFullscreenVert fullscreen.vert
     kBloomDownFrag bloom_down.frag
     kBloomUpFrag bloom_up.frag
     kCompositeFrag composite.frag
     kSkyFrag sky.frag
+    kDepthMipsComp depth_mips.comp
+    kGtaoComp gtao.comp
+    kGtaoBlurComp gtao_blur.comp
+    kGtaoUpsampleComp gtao_upsample.comp
 )
 set(FORGE_SHADER_SOURCES ${FORGE_SHADERS})
 list(FILTER FORGE_SHADER_SOURCES INCLUDE REGEX "\\.")
@@ -42,6 +49,7 @@ add_library(forge_engine STATIC
     src/renderer/VulkanSwapchain.cpp
     src/renderer/VulkanBuffer.cpp
     src/renderer/VulkanTexture.cpp
+    src/renderer/AmbientOcclusion.cpp
     src/renderer/Renderer.cpp
     src/renderer/Model.cpp
     src/anim/Animator.cpp

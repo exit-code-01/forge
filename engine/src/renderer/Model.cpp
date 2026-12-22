@@ -16,17 +16,22 @@ namespace {
 // colour; nullopt for the plain ones, which keep drawing as they always did.
 std::optional<MaterialDesc>
 fileMaterial(const assets::MaterialData& material,
-             const std::function<TextureHandle(int32_t, TextureKind)>& texture) {
-    if (!material.pbr && material.emissive == glm::vec3(0.0f)) {
+             const std::function<TextureHandle(int32_t, TextureKind, float)>& texture) {
+    if (!material.pbr && !material.doubleSided && material.emissive == glm::vec3(0.0f)) {
         return std::nullopt;
     }
     MaterialDesc desc;
+    if (material.alphaCutoff > 0.0f) { // the factor's alpha moves into the cutoff
+        desc.alphaCutoff = material.alphaCutoff / std::max(material.baseColor.a, 0.01f);
+    }
+    desc.doubleSided = material.doubleSided;
     const auto map = [&](TextureHandle& slot, int32_t image, TextureKind kind) {
         if (image >= 0) {
-            slot = texture(image, kind);
+            slot = texture(image, kind, desc.alphaCutoff);
         }
     };
-    map(desc.baseColor, material.image, TextureKind::Color);
+    map(desc.baseColor, material.image,
+        desc.alphaCutoff > 0.0f ? TextureKind::Cutout : TextureKind::Color);
     map(desc.normal, material.normalImage, TextureKind::Normal);
     map(desc.orm, material.ormImage, TextureKind::Data);
     map(desc.emissive, material.emissiveImage, TextureKind::Color);
@@ -55,13 +60,15 @@ Model uploadModel(Renderer& renderer, const assets::ModelData& data, std::string
     }
 
     // Images upload on first use, once per kind: one used both as colour and
-    // as data needs two GPU formats.
+    // as data needs two GPU formats, and a cut-out's mips depend on its cutoff.
     std::unordered_map<std::string, TextureHandle> uploaded;
-    const auto textureFor = [&](int32_t image, TextureKind kind) {
+    const auto textureFor = [&](int32_t image, TextureKind kind, float alphaCutoff) {
         const auto index = static_cast<size_t>(image);
-        const char* const suffix = kind == TextureKind::Color  ? ""
+        const std::string suffix = kind == TextureKind::Color  ? ""
                                    : kind == TextureKind::Data ? "|data"
-                                                               : "|normal";
+                                   : kind == TextureKind::Normal
+                                       ? "|normal"
+                                       : "|cut" + std::to_string(alphaCutoff);
         const std::string local = std::to_string(image) + suffix;
         if (const auto it = uploaded.find(local); it != uploaded.end()) {
             return it->second;
@@ -74,7 +81,7 @@ Model uploadModel(Renderer& renderer, const assets::ModelData& data, std::string
         }
         const assets::ImageData& pixels = data.images.at(index);
         const TextureHandle texture =
-            renderer.addTexture(pixels.width, pixels.height, pixels.rgba, kind);
+            renderer.addTexture(pixels.width, pixels.height, pixels.rgba, kind, alphaCutoff);
         // Never cache the white fallback: a later, emptier table may fit it.
         if (cache != nullptr && !source.empty() &&
             texture.value != Renderer::whiteTexture().value) {
@@ -102,8 +109,8 @@ Model uploadModel(Renderer& renderer, const assets::ModelData& data, std::string
         if (resolver && material.authored) {
             desc = resolver(material);
         }
-        if (desc && skinnedModel && desc->mapping == MaterialDesc::Mapping::Box) {
-            FORGE_WARN("model '{}': material '{}' is box-projected, which slides on an animated "
+        if (desc && skinnedModel && desc->mapping != MaterialDesc::Mapping::Uv) {
+            FORGE_WARN("model '{}': material '{}' is projected, which slides on an animated "
                        "mesh; using its UVs",
                        model.name, material.name);
             desc->mapping = MaterialDesc::Mapping::Uv;
@@ -118,7 +125,7 @@ Model uploadModel(Renderer& renderer, const assets::ModelData& data, std::string
         if (!surface.material.valid()) { // plain, or the material table is full
             surface.tint = glm::vec3(material.baseColor);
             if (material.image >= 0) {
-                surface.texture = textureFor(material.image, TextureKind::Color);
+                surface.texture = textureFor(material.image, TextureKind::Color, 0.0f);
             }
         }
     }
@@ -171,6 +178,7 @@ void appendModelDraws(std::vector<DrawItem>& out, const Model& model, const glm:
         item.roughness = look.roughness;
         item.metallic = look.metallic;
         item.anchor = look.anchor;
+        item.viewModel = look.viewModel;
         item.jointOffset = part.skinned ? jointOffset : DrawItem::kNoJoints;
         if (part.authored && !(look.textureOverride && takesLook)) {
             item.texture = part.texture;

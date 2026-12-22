@@ -8,14 +8,24 @@
 //   like = other section   start from a section ABOVE this one, then override
 //   base / normal / orm / emissive_map = file in assets/textures/pbr
 //                          (normal: green up; orm: R occlusion, G roughness, B metallic)
-//   mapping = box|uv       box: projected in metres; uv: the mesh's own UVs
-//   tile = 2.0             metres per repeat (box only)
+//   mapping = box|triplanar|uv
+//                          box: projected in metres along the object's axes, for
+//                          boxy things; triplanar: the same, blended where a
+//                          smooth surface turns (rock, terrain; up to 3x the
+//                          texture reads); uv: the mesh's own UVs
+//   tile = 2.0             metres per repeat (box and triplanar)
 //   tint = r g b           multiplies the base colour, linear
 //   gain = 2.0             multiplies tint (undoes a dark albedo map)
 //   keep_color = 1         [model:] only: also multiply by the model's own colour
 //   roughness, metallic, normal_scale, occlusion = factors on the maps
 //   emissive = r g b       linear HDR light; above 1 it blooms. Left out, a
 //                          [model:] section keeps the glow the file gives it
+//   alpha_cutoff = 0.5     holes where base's alpha (a PNG) is below this
+//   double_sided = 1       drawn from behind too. Left out, a [model:] section
+//                          keeps the file's cutoff and sides
+//   back_normals = keep|flip  double-sided only: light the back as the front, or
+//                          turn it to the viewer. Default: keep with an
+//                          alpha_cutoff (foliage), else flip
 //
 // Maps load when the first surface that is really used needs them: every
 // plain section (a script may name it at any time), and those [model:]
@@ -40,7 +50,7 @@ namespace sandbox {
 struct Surface {
     forge::TextureHandle texture = forge::Renderer::defaultTexture();
     forge::MaterialHandle material;
-    forge::MaterialHandle materialOnUvs; // the same without box projection
+    forge::MaterialHandle materialOnUvs; // the same without projection
     bool named = false;                  // false: the name meant nothing
 };
 
@@ -63,20 +73,24 @@ public:
 private:
     struct Section {
         std::string base, normal, orm, emissiveMap;
-        bool box = false;
+        forge::MaterialDesc::Mapping mapping = forge::MaterialDesc::Mapping::Uv;
+        forge::MaterialDesc::BackNormal backNormal = forge::MaterialDesc::BackNormal::Auto;
         bool keepColor = false;
         float tile = 1.0f;
         float gain = 1.0f;
         float normalScale = 1.0f;
         glm::vec3 tint{1.0f};
         std::optional<glm::vec3> emissive;
-        std::optional<float> roughness, metallic, occlusion;
+        std::optional<float> roughness, metallic, occlusion, alphaCutoff;
+        std::optional<bool> doubleSided;
     };
     void set(Section& section, const std::string& where, const std::string& key,
              const std::string& value);
     [[nodiscard]] forge::TextureHandle map(const std::string& file, forge::TextureKind kind,
-                                           forge::TextureHandle fallback);
-    [[nodiscard]] forge::MaterialDesc describe(const Section& section);
+                                           forge::TextureHandle fallback, float alphaCutoff = 0.0f);
+    // file: the model's own material, for what the section leaves out.
+    [[nodiscard]] forge::MaterialDesc describe(const Section& section,
+                                               const forge::assets::MaterialData* file = nullptr);
 
     forge::Renderer& m_renderer;
     std::string m_folder;

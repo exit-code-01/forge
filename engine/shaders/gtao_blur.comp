@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Ambient occlusion, step 3 (R5): the noise out, the edges kept; one axis per
+// run. The weights 1 2 3 4 3 2 1 hold each of the noise pattern's four texels
+// equally often, so on a surface the pattern cancels instead of being smeared.
+#include "common/ao.glsl"
+
+layout(set = 0, binding = 1) uniform sampler2D uSource; // r: occlusion, g: view depth
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D uAo;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.size.x || p.y >= pc.size.y) {
+        return;
+    }
+    vec2 texel[7];
+    for (int i = 0; i < 7; ++i) {
+        ivec2 q = p + (i - 3) * pc.direction;
+        texel[i] = texelFetch(uSource, clamp(q, ivec2(0), pc.size - 1), 0).rg;
+    }
+    // The surface's slope along the axis comes from the smoother side of p;
+    // whoever is off that line belongs to another surface.
+    float z = texel[3].g;
+    float ahead = texel[4].g - z;
+    float behind = z - texel[2].g;
+    float slope = abs(ahead) < abs(behind) ? ahead : behind;
+    float perMetre = 1.0 / (0.06 + 0.01 * z); // 1 / how far off still counts
+    float sum = 4.0 * texel[3].r;
+    float total = 4.0;
+    for (int i = 0; i < 7; ++i) {
+        float away = float(i - 3);
+        float off = abs(texel[i].g - (z + slope * away)) * perMetre;
+        float w = i == 3 ? 0.0 : clamp(2.0 - off, 0.0, 1.0) * (4.0 - abs(away));
+        sum += w * texel[i].r;
+        total += w;
+    }
+    float ao = sum / total;
+    imageStore(uAo, p, vec4(pc.finish != 0 ? finishAo(ao, z) : ao, z, 0.0, 0.0));
+}

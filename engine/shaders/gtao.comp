@@ -1,0 +1,124 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Ambient occlusion, step 2 (R5): ground-truth ambient occlusion (Jimenez et
+// al. 2016), with the depth levels, thin-object and falloff ideas of Intel's
+// XeGTAO (MIT). Around each point it finds how far the horizon rises on both
+// sides of a few slices through the view direction, and integrates the sky
+// that is left over the surface's own hemisphere.
+//
+// The slices turn and the samples shift from texel to texel in a fixed 4x4
+// pattern; gtao_blur.comp averages exactly one pattern away.
+#include "common/ao.glsl"
+
+layout(set = 0, binding = 1) uniform sampler2D uLevels; // of depth_mips.comp
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D uAo; // r: occlusion, g: view depth
+
+const float kPi = 3.14159265359;
+
+vec3 viewPosition(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0) * pc.tanHalf * z, z); }
+
+// The surface's normal from the depths around it. Each corner of the cross
+// counts by how smoothly its two arms continue the surface, so an edge takes
+// the normal of the side it belongs to. known: 0 where the surface goes on to
+// neither side, a sliver one texel wide whose normal is anyone's guess.
+vec3 viewNormal(ivec2 p, vec3 center, out float known) {
+    float left = gridDepth(p + ivec2(-1, 0));
+    float right = gridDepth(p + ivec2(1, 0));
+    float top = gridDepth(p + ivec2(0, -1));
+    float bottom = gridDepth(p + ivec2(0, 1));
+    vec4 rise = vec4(left, right, top, bottom) - center.z;
+    vec2 slope = 0.5 * (rise.yw - rise.xz);
+    rise = min(abs(rise), abs(rise + vec4(slope.x, -slope.x, slope.y, -slope.y)));
+    vec4 smooth4 = clamp(1.25 - rise / (center.z * 0.011), 0.0, 1.0);
+    known = max(smooth4.x, smooth4.y) * max(smooth4.z, smooth4.w);
+
+    vec3 l = normalize(viewPosition(screenUv(p + ivec2(-1, 0)), left) - center);
+    vec3 r = normalize(viewPosition(screenUv(p + ivec2(1, 0)), right) - center);
+    vec3 t = normalize(viewPosition(screenUv(p + ivec2(0, -1)), top) - center);
+    vec3 b = normalize(viewPosition(screenUv(p + ivec2(0, 1)), bottom) - center);
+    vec4 w = clamp(smooth4.xyyx * smooth4.zzww + 0.01, 0.0, 1.0); // lt, rt, rb, lb
+    vec3 n = w.x * cross(l, t) + w.y * cross(t, r) + w.z * cross(r, b) + w.w * cross(b, l);
+    n = normalize(n);
+    return dot(n, center) > 0.0 ? -n : n; // toward the eye
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.size.x || p.y >= pc.size.y) {
+        return;
+    }
+    float z = gridDepth(p);
+    if (strengthAt(z) <= 0.0) {
+        imageStore(uAo, p, vec4(1.0, z, 0.0, 0.0));
+        return;
+    }
+    // The radius in AO texels. Very close surfaces: stop at a quarter of the
+    // screen, or the few samples would be too far apart.
+    float reach = min(reachAt(z) / float(pc.stride), 0.25 * float(pc.size.y));
+
+    vec3 center = viewPosition(screenUv(p), z);
+    float known;
+    vec3 n = viewNormal(p, center, known);
+    center *= 0.9999; // off its own surface
+    vec3 v = normalize(-center);
+
+    float turn = float((((p.x + p.y) & 3) << 2) + (p.x & 3)) / 16.0;
+    float shift = float((p.y - p.x) & 3) / 4.0 + 0.125;
+    // Occluders count fully up to 40 % of the radius, then fade to nothing.
+    float falloffScale = -1.0 / (0.6 * pc.radius);
+    float falloffStart = 1.0 / 0.6;
+
+    vec2 texelLevels = 0.5 / vec2(textureSize(uLevels, 0)); // the first is half the grid
+
+    float visibility = 0.0;
+    for (int slice = 0; slice < pc.slices; ++slice) {
+        float phi = (float(slice) + turn) * (kPi / float(pc.slices));
+        vec2 dir = vec2(cos(phi), sin(phi));
+        // The slice's plane holds v and dir; the normal is measured within it.
+        vec3 along = vec3(dir, 0.0) - v * dot(vec3(dir, 0.0), v);
+        vec3 axis = normalize(cross(along, v));
+        vec3 projected = n - axis * dot(n, axis);
+        float projectedLength = max(length(projected), 1e-4);
+        // Its angle n from v, positive toward dir (only sine and cosine matter).
+        float cosN = clamp(dot(projected, v) / projectedLength, 0.0, 1.0);
+        float sinN = (dot(along, projected) < 0.0 ? -1.0 : 1.0) * sqrt(1.0 - cosN * cosN);
+
+        // Horizons as cosines from v, on the side of dir and the other one; they
+        // start at the surface's own plane, n + 90 and n - 90 degrees.
+        vec2 low = vec2(-sinN, sinN);
+        vec2 horizon = low;
+        for (int i = 0; i < pc.steps; ++i) {
+            // Steps crowd toward the point, where contact shows.
+            float s = (float(i) + fract(shift + 0.618034 * float(slice))) / float(pc.steps);
+            s = s * s * reach + 1.3;
+            float level = clamp(log2(s) - 3.3, 0.0, 4.0);
+            vec2 offset = round(s * dir);
+            for (int side = 0; side < 2; ++side) {
+                // (kept on the screen, where the depth read belongs)
+                vec2 at = clamp(vec2(p) + (side == 0 ? offset : -offset), vec2(0.0),
+                                vec2(pc.size - 1));
+                float sampleZ = level < 0.5
+                                    ? gridDepth(ivec2(at))
+                                    : textureLod(uLevels, (at + 0.5) * texelLevels, level - 1.0).r;
+                vec2 uv = (at * float(pc.stride) + 0.5) * pc.texelFull;
+                vec3 delta = viewPosition(uv, sampleZ) - center;
+                float dist = length(delta);
+                float weight = clamp(dist * falloffScale + falloffStart, 0.0, 1.0);
+                float c = mix(low[side], dot(delta, v) / dist, weight);
+                horizon[side] = max(horizon[side], c);
+            }
+        }
+
+        // The visible arc of the slice, weighted by the cosine to the normal:
+        // (cos n + 2 h sin n - cos(2 h - n)) / 4 for the horizon angle h of
+        // each side, with the last cosine written out.
+        vec2 cosH = clamp(horizon, -1.0, 1.0);
+        vec2 sinH = vec2(1.0, -1.0) * sqrt(1.0 - cosH * cosH);
+        vec2 h = vec2(1.0, -1.0) * acos(cosH);
+        vec2 last = (2.0 * cosH * cosH - 1.0) * cosN + 2.0 * sinH * cosH * sinN;
+        vec2 arc = 0.25 * (cosN + 2.0 * h * sinN - last);
+        visibility += projectedLength * (arc.x + arc.y);
+    }
+    visibility = mix(1.0, visibility / float(pc.slices), known);
+    imageStore(uAo, p, vec4(visibility, z, 0.0, 0.0));
+}

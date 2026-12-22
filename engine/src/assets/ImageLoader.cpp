@@ -103,7 +103,8 @@ ImageData halveImage(const ImageData& image, TextureKind kind) {
     const size_t stepY = image.height > 1 ? size_t{4} * image.width : 0;
     const uint8_t* const source = image.rgba.data(); // raw pointers: fast in debug builds too
     const float* const linear = kLinear.data();
-    const bool color = kind == TextureKind::Color;
+    const bool cutout = kind == TextureKind::Cutout;
+    const bool color = kind == TextureKind::Color || cutout;
     uint8_t* dst = out.rgba.data();
     for (uint32_t y = 0; y < out.height; ++y) {
         const uint8_t* src = source + size_t{y} * 2 * stepY;
@@ -116,6 +117,18 @@ ImageData halveImage(const ImageData& image, TextureKind kind) {
                 const uint8_t e = src[stepX + stepY + static_cast<size_t>(c)];
                 mean[c] = color && c < 3 ? 0.25f * (linear[a] + linear[b] + linear[d] + linear[e])
                                          : static_cast<float>(a + b + d + e) / (4.0f * 255.0f);
+            }
+            if (cutout && mean[3] > 0.0f) { // each colour counts by its alpha
+                const float wa = src[3];
+                const float wb = src[stepX + 3];
+                const float wd = src[stepY + 3];
+                const float we = src[stepX + stepY + 3];
+                const float k = 1.0f / (wa + wb + wd + we);
+                for (size_t c = 0; c < 3; ++c) {
+                    mean[c] =
+                        k * (wa * linear[src[c]] + wb * linear[src[stepX + c]] +
+                             wd * linear[src[stepY + c]] + we * linear[src[stepX + stepY + c]]);
+                }
             }
             if (kind == TextureKind::Normal) {
                 const float nx = mean[0] * 2.0f - 1.0f;
@@ -133,6 +146,49 @@ ImageData halveImage(const ImageData& image, TextureKind kind) {
         }
     }
     return out;
+}
+
+namespace {
+
+// The smallest alpha byte that passes `alpha >= cutoff`.
+size_t passingByte(float cutoff) {
+    return static_cast<size_t>(std::clamp(std::ceil(cutoff * 255.0f), 1.0f, 255.0f));
+}
+
+} // namespace
+
+float alphaCoverage(const ImageData& image, float cutoff) {
+    const size_t least = passingByte(cutoff);
+    size_t passed = 0;
+    for (size_t i = 3; i < image.rgba.size(); i += 4) {
+        passed += image.rgba[i] >= least ? 1u : 0u;
+    }
+    return static_cast<float>(passed) /
+           static_cast<float>(std::max<size_t>(image.rgba.size() / 4, 1));
+}
+
+void restoreAlphaCoverage(ImageData& image, float cutoff, float coverage) {
+    std::array<size_t, 256> count{};
+    for (size_t i = 3; i < image.rgba.size(); i += 4) {
+        ++count[image.rgba[i]];
+    }
+    // Walk down from full alpha to the value that `coverage` of the texels
+    // reach; scaling makes that value the one that just passes.
+    const float wanted = coverage * static_cast<float>(image.rgba.size() / 4);
+    size_t value = 256;
+    size_t reached = 0;
+    while (value > 1 && static_cast<float>(reached) < wanted) {
+        --value;
+        reached += count[value];
+    }
+    if (value > 255) {
+        return; // nothing is meant to pass
+    }
+    const float scale = static_cast<float>(passingByte(cutoff)) / static_cast<float>(value);
+    for (size_t i = 3; i < image.rgba.size(); i += 4) {
+        const float scaled = std::ceil(static_cast<float>(image.rgba[i]) * scale - 0.01f);
+        image.rgba[i] = static_cast<uint8_t>(std::min(scaled, 255.0f));
+    }
 }
 
 } // namespace forge::assets

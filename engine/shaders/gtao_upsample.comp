@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Ambient occlusion, step 4 (R5), half-size grids only: back to one value per
+// screen pixel. A pixel between AO texels takes the ones around it, each by
+// how close its depth is, so nothing leaks over an object's outline.
+#include "common/ao.glsl"
+
+layout(set = 0, binding = 1) uniform sampler2D uSource; // r: occlusion, g: view depth
+layout(set = 0, binding = 3, r8) uniform writeonly image2D uAo;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.sizeFull.x || p.y >= pc.sizeFull.y) {
+        return;
+    }
+    float z = screenDepth(p);
+    ivec2 base = p >> 1; // sits exactly on pixel base * 2
+    ivec2 odd = p & 1;
+    float sum = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 q = min(base + ivec2(i & 1, i >> 1) * odd, pc.size - 1);
+        vec2 texel = texelFetch(uSource, q, 0).rg;
+        float w = 1.0 / (abs(texel.g - z) / z + 0.002);
+        sum += w * texel.r;
+        total += w;
+    }
+    imageStore(uAo, p, vec4(finishAo(sum / total, z)));
+}
