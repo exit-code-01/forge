@@ -355,7 +355,65 @@ def plate():
     return p.build((1.4, 1.4, 0.1))
 
 
-PIECES = dict(wall_a=wall_a, wall_narrow=wall_narrow, wall_b=wall_b, wall_light=wall_light, ceiling=ceiling, ceiling_light=ceiling_light,
+# ---- moving platforms, pedestals, rail and floor markers: unit bounds, the ".state" parts take the colour
+def platform():  # real size 2.6 x 2.4 x 0.3
+    p = Piece("kit_platform")
+    for s in (-1, 1):
+        p.box((s * 1.25, 0, 0), (0.10, 2.4, 0.30), "pbr_painted_metal.state", 0.012, 3)
+        p.box((0, s * 1.15, 0), (2.4, 0.10, 0.30), "pbr_painted_metal.state", 0.012, 3)
+        p.box((s * 0.62, 0, -0.04), (0.10, 2.2, 0.16), "pbr_metal.dark", 0.008)
+    p.box((0, 0, 0.110), (2.42, 2.22, 0.05), "pbr_diamond_plate", 0.004, 1)
+    p.box((0, 0, 0.138), (2.44, 0.14, 0.006), "pbr_hazard", 0.0)
+    for x in (-1, 1):
+        for y in (-1, 1):
+            p.box((x * 1.21, y * 1.11, 0.0), (0.18, 0.18, 0.302), "pbr_metal.dark", 0.012, 2)
+            p.cyl((x * 1.21, y * 1.11, 0.148), (x * 1.21, y * 1.11, 0.150), 0.03, "pbr_metal", n=6)
+    return p.build((2.6, 2.4, 0.30))
+
+
+def pedestal():  # 1 x 1 x 1
+    p = Piece("kit_pedestal")
+    p.box((0, 0, -0.44), (1.0, 1.0, 0.12), "pbr_metal.dark", 0.014, 3)
+    p.box((0, 0, 0.0), (0.86, 0.86, 0.80), "pbr_painted_metal", 0.016, 3)
+    p.box((0, 0, 0.45), (1.0, 1.0, 0.10), "pbr_metal.dark", 0.014, 3)
+    p.box((0, 0, 0.497), (0.84, 0.84, 0.006), "pbr_diamond_plate", 0.0)
+    for s in (-1, 1):
+        for a in (0, 1):
+            c = (s * 0.436, 0, 0.0) if a else (0, s * 0.436, 0.0)
+            d = (0.014, 0.60, 0.52) if a else (0.60, 0.014, 0.52)
+            p.box(c, d, "pbr_painted_metal.dark", 0.006)
+        for t in (-1, 1):
+            p.box((s * 0.44, t * 0.44, 0), (0.09, 0.09, 0.80), "pbr_metal.dark", 0.010)
+    return p.build()
+
+
+def rail():  # firing rail, real size 7.0 x 0.3 x 1.1
+    p = Piece("kit_rail")
+    p.box((0, 0, -0.51), (7.0, 0.28, 0.08), "pbr_metal.dark", 0.012)
+    p.box((0, 0, 0.50), (7.0, 0.30, 0.10), "pbr_painted_metal.orange", 0.020, 3)
+    for i in range(6):
+        x = -3.4 + i * 1.36
+        p.box((x, 0, 0), (0.10, 0.18, 0.96), "pbr_metal.dark", 0.012)
+        if i < 5:
+            p.box((x + 0.68, 0, -0.02), (1.18, 0.05, 0.80), "pbr_painted_metal", 0.012, 3)
+            p.box((x + 0.68, 0, -0.02), (0.98, 0.075, 0.60), "pbr_painted_metal.dark", 0.008)
+    return p.build((7.0, 0.3, 1.1))
+
+
+def pad():  # floor marker, real size 1.2 x 1.2 x 0.06
+    p = Piece("kit_pad")
+    p.box((0, 0, -0.008), (1.2, 1.2, 0.044), "pbr_metal.dark", 0.010)
+    p.box((0, 0, 0.018), (1.06, 1.06, 0.012), "pbr_painted_metal.dark", 0.004)
+    p.ring((0, 0, 0.020), (0, 0, 1), 0.40, 0.018, "pbr_painted_metal.state", 48, 8)
+    for k in range(4):
+        a = math.radians(45 + 90 * k)
+        p.box((math.cos(a) * 0.62, math.sin(a) * 0.62, 0.022), (0.20, 0.06, 0.014), "pbr_painted_metal.state", 0.003, 1,
+              Matrix.Rotation(a, 3, "Z"))
+    p.cyl((0, 0, 0.018), (0, 0, 0.028), 0.10, "pbr_painted_metal.state", n=32, bevel=0.003)
+    return p.build((1.2, 1.2, 0.06))
+
+
+PIECES = dict(platform=platform, pedestal=pedestal, rail=rail, pad=pad, wall_a=wall_a, wall_narrow=wall_narrow, wall_b=wall_b, wall_light=wall_light, ceiling=ceiling, ceiling_light=ceiling_light,
               skylight=skylight, door_frame=door_frame, door=door, crate=crate, glove=glove,
               floor_tile=floor_tile, floor_hazard=floor_hazard, floor_grate=floor_grate, plate=plate)
 

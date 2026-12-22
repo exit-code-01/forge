@@ -240,9 +240,66 @@ def console():  # 1.4 x 0.8 x 1.2 real size; the sloped panel faces +Y (engine -
     return p.build((1.4, 0.8, 1.2))
 
 
+def srf_tent():  # 3.2 x 3.2 x 1.9 m canvas ridge tent, open flap toward -Y (engine +Z), to unit bounds
+    p = Fixture("srf_tent")
+    c = "pbr_wall_plaster.canvas"
+    w, h, d, eave = 1.55, 1.86, 1.52, 0.55
+    n = 14  # the roof sags between ridge and eave, and between the poles
+    for s in (-1, 1):
+        verts, faces = [], []
+        for j in range(n + 1):
+            y = -d + 2 * d * j / n
+            for i in range(9):
+                t = i / 8
+                sag = 0.07 * math.sin(math.pi * t) * (0.6 + 0.4 * math.sin(math.pi * j / n * 2) ** 2)
+                verts.append((s * (0.02 + t * w), y, h + (eave - h) * t - sag))
+            verts.append((s * (w - 0.05), y, 0.0))
+        k = 10
+        for j in range(n):
+            for i in range(k - 1):
+                a = j * k + i
+                faces.append((a, a + 1, a + k + 1, a + k) if s > 0 else (a, a + k, a + k + 1, a + 1))
+        me = bpy.data.meshes.new("roof")
+        me.from_pydata(verts, [], faces)
+        ob = bpy.data.objects.new("roof", me)
+        bpy.context.collection.objects.link(ob)
+        so = ob.modifiers.new("s", "SOLIDIFY")
+        so.thickness = 0.02
+        p._finish(ob, c, 0, 1)
+    def gable(y, open_half):
+        for s in (-1, 1):
+            x0 = open_half
+            top = h - (h - eave) * (x0 / w) - 0.03
+            v = [(s * x0, y, 0.0), (s * (w - 0.06), y, 0.0), (s * (w - 0.02), y, eave - 0.05), (s * x0, y, top)]
+            f = [(0, 1, 2, 3)] if s > 0 else [(3, 2, 1, 0)]
+            me = bpy.data.meshes.new("gable")
+            me.from_pydata(v, [], f)
+            ob = bpy.data.objects.new("gable", me)
+            bpy.context.collection.objects.link(ob)
+            so = ob.modifiers.new("s", "SOLIDIFY")
+            so.thickness = 0.02
+            p._finish(ob, c, 0, 1)
+    gable(d - 0.05, 0.001)
+    gable(-d + 0.05, 0.42)
+    for y in (-d, d):
+        p.cyl((0, y, 0), (0, y, h + 0.02), 0.022, METAL)
+        p.cyl((0, y, h - 0.02), (0, y * 1.04, 0.02), 0.006, RUBBER, n=6)
+        for s in (-1, 1):
+            p.cyl((s * w, y, 0), (s * w, y, eave + 0.03), 0.018, METAL)
+    p.cyl((0, -d, h), (0, d, h), 0.022, METAL)
+    p.box((0, 0, 0.012), (2.9, 2.9, 0.024), RUBBER, 0.004)
+    p.cyl((-0.45, -d + 0.03, 0.05), (-0.43, -d + 0.03, 1.15), 0.05, c, n=12)  # rolled flaps
+    p.cyl((0.45, -d + 0.03, 0.05), (0.43, -d + 0.03, 1.15), 0.05, c, n=12)
+    ob = p.build()
+    ob.data.transform(Matrix.Translation((0, 0, -0.95)))
+    ob.data.transform(Matrix.Diagonal((1 / 3.2, 1 / 3.2, 1 / 1.9, 1)))
+    return ob
+
+
+kit.MATS["pbr_wall_plaster.canvas"] = ((0.30, 0.31, 0.22), 0.95, 0.0, 0.8, None)
 kit.MATS["pbr_metal.mirror"] = ((0.92, 0.94, 0.97), 0.08, 1.0, 1.0, None)
 PIECES = dict(emitter=emitter, receiver=receiver, bell=bell, socket=socket, prism=prism, battery=battery, core=core,
-              drone_body=drone_body, drone_eye=drone_eye, tesla=tesla, lamp=lamp, console=console)
+              drone_body=drone_body, drone_eye=drone_eye, tesla=tesla, lamp=lamp, console=console, srf_tent=srf_tent)
 
 
 def main(out, names):

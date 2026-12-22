@@ -430,7 +430,7 @@ local function buildRange()
     framedWall("R11 FarWall", -157.4, 12)
     box("Door 11", vec3(0, 1.25, -157.4), vec3(2.2, 2.5, 0.32), "metal_red", true, false, "door")
     -- waist-high firing rail (walk around it on the east side)
-    box("R11 Rail", vec3(-2.5, 0.55, -146.0), vec3(7.0, 1.1, 0.3), "metal", true)
+    box("R11 Rail", vec3(-2.5, 0.55, -146.0), vec3(7.0, 1.1, 0.3), "", true, false, "kit_rail")
     box("Bell A Stand", vec3(-3, 0.5, -149.35), vec3(0.18, 1.0, 0.18), "metal", true)
     box("Bell A", vec3(-3, 1.2, -149.0), vec3(1.0, 1.0, 0.7), "metal_orange", true, false,
         "bell")
@@ -461,7 +461,7 @@ local function buildErrand()
     box("R12 Rim S", vec3(0, 0.03, -164.55), vec3(9.2, 0.06, 0.3), "metal_red", true)
     box("R12 Rim N", vec3(0, 0.03, -169.25), vec3(9.2, 0.06, 0.3), "metal_red", true)
     -- the bridge starts stowed under the north deck and slides out
-    box("Bridge 12", vec3(0, -0.65, -171.7), vec3(3.0, 0.4, 5.4), "metal_blue", true)
+    box("Bridge 12", vec3(0, -0.65, -171.7), vec3(3.0, 0.4, 5.4), "metal_blue", true, false, "kit_platform")
     framedWall("R12 FarWall", -173.4, 10)
     box("Door 12", vec3(0, 1.25, -173.4), vec3(2.2, 2.5, 0.32), "metal_red", true, false,
         "door")
@@ -486,7 +486,7 @@ local function buildAlleyOop()
     box("R13 Step 3", vec3(5.0, 0.45, -184.9), vec3(1.6, 0.9, 3.0), "concrete", true)
     -- the ledge kit: SPARK's station marker (blue), the snap-socket, and the
     -- heavy plate (its slab spawns from plates2 with visY on the ledge)
-    box("Marker 13", vec3(-3, 1.26, -187.3), vec3(1.2, 0.08, 1.2), "metal_blue", true)
+    box("Marker 13", vec3(-3, 1.26, -187.3), vec3(1.2, 0.08, 1.2), "metal_blue", true, false, "kit_pad")
     box("Socket 13", vec3(-3, 1.65, -188.5), vec3(1.0, 0.9, 1.0), "metal_orange", false,
         false, "socket")
     -- raised doorway: taller far-wall pieces, Door 13 sits on the ledge
@@ -540,7 +540,7 @@ local function buildDuet()
             vec3(1.6, 2.5, 0.32), "metal_red", true, false, "door")
     end
     -- stage 3: pedestal + socket in the east lane, visible through the glass
-    box("R14 Pedestal", vec3(3.5, 0.4, -207.4), vec3(1.2, 0.8, 1.2), "concrete", true)
+    box("R14 Pedestal", vec3(3.5, 0.4, -207.4), vec3(1.2, 0.8, 1.2), "", true, false, "kit_pedestal")
     box("Socket 14", vec3(3.5, 1.25, -207.4), vec3(1.0, 0.9, 1.0), "metal_orange", false,
         false, "socket")
     -- far wall: the exit door sits in the WEST lane
@@ -636,7 +636,7 @@ local function buildCarousel()
     end
     -- Lift 16: KINEMATIC, top flush with the floor; setPosition sweeps it
     forge.scene.spawn("Lift 16", vec3(X, -0.15, -237.25), vec3(2.6, 0.3, 2.4),
-                      vec3(1.3, 0.15, 1.2), "metal_yellow", false, nil, { kinematic = true })
+                      vec3(1.3, 0.15, 1.2), "metal_yellow", false, "kit_platform", { kinematic = true })
     forge.scene.setEmissive("Lift 16", GLOW_TABLE.metal_yellow)
     xCorridor("Cor16", -249.4)
 end
@@ -657,14 +657,14 @@ local function buildReactor()
     forge.scene.setRotation("Receiver 17", vec3(0, 90, 0))
     box("Beam 17a", vec3(-1.0, 0.35, -258.0), vec3(8.0, 0.05, 0.05), "laser", false)
     box("Beam 17b", vec3(-6.0, 0.35, -262.0), vec3(0.001, 0.001, 0.001), "laser", false)
-    box("Marker 17", vec3(-6.0, 0.03, -258.0), vec3(1.0, 0.06, 1.0), "metal_violet", false)
+    box("Marker 17", vec3(-6.0, 0.03, -258.0), vec3(1.0, 0.06, 1.0), "metal_violet", false, false, "kit_pad")
     -- the power socket (a cradle; the battery seats inside it)
     -- raised on a pillar the player cannot reach: SPARK carries the battery up
     -- (blue marker on the floor = SPARK's station, like R13's alley-oop)
-    box("Pillar 17", vec3(1.0, 1.1, -264.0), vec3(1.0, 2.2, 1.0), "concrete", true)
+    box("Pillar 17", vec3(1.0, 1.1, -264.0), vec3(1.0, 2.2, 1.0), "", true, false, "kit_pedestal")
     box("Socket 17", vec3(1.0, 2.65, -264.0), vec3(1.0, 0.9, 1.0), "metal_yellow", false,
         false, "socket")
-    box("Marker 17s", vec3(1.0, 0.03, -262.5), vec3(1.2, 0.06, 1.2), "metal_blue", false)
+    box("Marker 17s", vec3(1.0, 0.03, -262.5), vec3(1.2, 0.06, 1.2), "metal_blue", false, false, "kit_pad")
     -- battery alcove, SW corner: x -9.8..-7.8, z -251.6..-254.6. North wall
     -- closes it; the east face is a framed, breakable pane.
     box("Alcove 17 N", vec3(-8.8, 1.6, -254.8), vec3(2.4, 3.6, 0.4), "concrete", true)
@@ -689,7 +689,7 @@ local function buildReactor()
     box("End 17 Wall E", vec3(X + 1.3, 1.6, -269.6), vec3(0.4, 3.6, 4.4), "concrete", true)
     box("End 17 Cap", vec3(X, 1.6, -272.0), vec3(3.0, 3.6, 0.4), "concrete", true)
     forge.scene.spawn("Freight Lift", vec3(X, 0.1, -269.65), vec3(2.1, 0.2, 4.1),
-                      vec3(1.05, 0.1, 2.05), "metal_yellow", false, nil, { kinematic = true })
+                      vec3(1.05, 0.1, 2.05), "metal_yellow", false, "kit_platform", { kinematic = true })
     forge.scene.setEmissive("Freight Lift", GLOW_TABLE.metal_yellow)
     -- the shaft above the landing (rooms have open tops; this one does not)
     box("Shaft 17 W", vec3(X - 1.3, 7.7, -269.6), vec3(0.4, 8.6, 4.4), "concrete", true)
@@ -761,7 +761,7 @@ local function buildRooms()
     end
     -- room contents (fixtures here; crates spawn from roomCrates below)
     laserRig(2, -26.0)
-    box("Pedestal 2", vec3(0, 0.5, -26.0), vec3(1.0, 1.0, 1.0), "metal", true)
+    box("Pedestal 2", vec3(0, 0.5, -26.0), vec3(1.0, 1.0, 1.0), "", true, false, "kit_pedestal")
     box("Glass 3", vec3(0, 1.05, -44.1), vec3(2.2, 2.1, 0.12), "glass", true)
     laserRig(6, -74.0)
     -- R7: glass wall mid-room (framed, pane fills the gap)

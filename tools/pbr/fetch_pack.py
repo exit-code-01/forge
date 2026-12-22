@@ -2,7 +2,7 @@
 
 Run:  python tools/pbr/fetch_pack.py <work_dir> <out_dir> [name ...]
       (out_dir is assets/textures/pbr; work_dir is any empty scratch folder; needs numpy and Pillow)
-Writes <name>_albedo.jpg, <name>_normal.jpg (GL, green up) and <name>_orm.jpg (R AO, G roughness, B metallic).
+pbr_water has a normal map only. Writes <name>_albedo.jpg, <name>_normal.jpg (GL, green up) and <name>_orm.jpg (R AO, G roughness, B metallic).
 Sources and licences: docs/ASSET_SOURCES.md.
 """
 import concurrent.futures as cf
@@ -22,6 +22,7 @@ UA = {"User-Agent": "cc0-asset-fetch/1.0"}
 MATS = [
     ("pbr_floor_concrete", "ph_concrete_floor_worn_001", 2048, False), ("pbr_wall_concrete", "ph_concrete_wall_007", 2048, False),
     ("pbr_wall_plaster", "Concrete034", 1024, False), ("pbr_corrugated", "ph_factory_wall", 1024, True),
+    ("pbr_panel_metal", "ph_blue_metal_plate", 2048, True),
     ("pbr_metal", "Metal032", 1024, False), ("pbr_diamond_plate", "DiamondPlate008C", 1024, False),
     ("pbr_painted_metal", "PaintedMetal004", 1024, True), ("pbr_rubber", "Rubber004", 1024, False),
     ("pbr_rock", "Rock058", 1024, False), ("pbr_rock_warm", "ph_rock_face_03", 2048, False), ("pbr_grass", "ph_leafy_grass", 2048, False),
@@ -89,6 +90,25 @@ def hazard(n=1024):  # tileable 45-degree stripes over the painted-metal wear (p
     return "pbr_hazard generated"
 
 
+def water(n=1024):  # tileable ripples: random waves with whole frequencies (project-authored pattern)
+    rng = np.random.default_rng(7)
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n
+    h = np.zeros((n, n), np.float32)
+    for _ in range(90):
+        f = rng.uniform(3, 40)
+        a = rng.uniform(0, 2 * np.pi)
+        fx, fy = round(f * np.cos(a)), round(f * np.sin(a))
+        k = max(np.hypot(fx, fy), 1)
+        h += np.sin(2 * np.pi * (fx * x + fy * y) + rng.uniform(0, 6.28)) / k ** 1.15
+    gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * n / 2
+    gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * n / 2
+    s = 0.16 / max(float(np.std(gx)), 1e-6)
+    nrm = np.stack([-gx * s, gy * s, np.ones_like(h)], -1)
+    nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
+    Image.fromarray(((nrm * .5 + .5) * 255 + .5).astype(np.uint8)).save(f"{out}/pbr_water_normal.jpg", quality=94, subsampling=0)
+    return "pbr_water generated"
+
+
 if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     todo = [m for m in MATS if not only or m[0] in only]
@@ -97,6 +117,8 @@ if __name__ == "__main__":
         list(ex.map(fetch, sorted({m[1] for m in todo} | ({"PaintedMetal004"} if want_hazard else set()))))
     if want_hazard:
         print(hazard())
+    if not only or "pbr_water" in only:
+        print(water())
     with cf.ThreadPoolExecutor(4) as ex:
         for line in ex.map(one, todo):
             print(line)

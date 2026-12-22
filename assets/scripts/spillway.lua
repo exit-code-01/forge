@@ -80,9 +80,9 @@ Z.mem = M
 local DUSK = {
     zenith = vec3(0.14, 0.13, 0.36), horizon = vec3(0.95, 0.50, 0.30), ground = vec3(0.22, 0.15, 0.14),
     sunSize = 3.2, sunInt = 3.6, halo = 0.55,
-    fog = vec3(0.60, 0.40, 0.40), fogD = 0.0042, exposure = 0.88, bloom = 0.36,
+    fog = vec3(0.60, 0.40, 0.40), fogD = 0.0042, exposure = 1.0, bloom = 0.36,
     key = vec3(6.0, 3.5, 2.0), dir = vec3(-0.80, 0.20, 0.56),
-    ambSky = vec3(0.34, 0.28, 0.46), ambGround = vec3(0.30, 0.20, 0.16),
+    ambSky = vec3(0.50, 0.42, 0.60), ambGround = vec3(0.42, 0.30, 0.25),
     amb = 0.04, music = 0.14,
 }
 local HALL = { -- inside the turbine hall: almost nothing; SPARK's light and the beam are the hall
@@ -192,18 +192,21 @@ end
 
 -- ---- Build (once per process; geometry never re-spawns on reload) ---------------------
 local count = 0
-local MATTE = 0.9
-local STRUCT_FILL = 0.08
+local STRUCT_FILL = 0.03
+-- Terrain and masonry (no texture, or "concrete") take the outdoor materials (ADR-038): dam
+-- concrete for the grey tints, cliff rock for the brown ones. The tint only sets brightness.
 local function blk(name, x0, x1, y0, y1, z0, z1, tex, tint, solid, mesh)
     local pos = vec3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
-    K.box(name, pos, vec3(x1 - x0, y1 - y0, z1 - z0), tex or "concrete", solid ~= false, false, mesh)
-    if tint then
+    tex = tex or "concrete"
+    local ground = tint and tex == "concrete"
+    if ground then tex = (tint.x - tint.z) / tint.x > 0.2 and "cliff_rock" or "dam_concrete" end
+    K.box(name, pos, vec3(x1 - x0, y1 - y0, z1 - z0), tex, solid ~= false, false, mesh)
+    if ground then
+        local b = (tint.x + tint.y + tint.z) / (tex == "cliff_rock" and 1.7 or 2.0)
+        forge.scene.setTint(name, vec3(b, b, b))
+    elseif tint then
         forge.scene.setTint(name, tint)
-        if (tex or "concrete") == "concrete" then
-            forge.scene.setRoughness(name, MATTE)
-        else
-            forge.scene.setEmissive(name, tint * STRUCT_FILL)
-        end
+        forge.scene.setEmissive(name, tint * STRUCT_FILL)
     end
     count = count + 1
 end
@@ -216,26 +219,20 @@ local ROCK2 = vec3(0.58, 0.48, 0.44)
 local ROCK3 = vec3(0.48, 0.40, 0.38)
 local CONC = vec3(0.74, 0.68, 0.64)
 local CONC2 = vec3(0.60, 0.55, 0.54)
-local WATER_TINT = vec3(0.05, 0.27, 0.30)
-local WATER_GLOW = vec3(0.010, 0.085, 0.100)
+local WATER_GLOW = vec3(0.004, 0.024, 0.028)
 
 local function waterSlab(name, x0, x1, z0, z1, y)
     local c = vec3((x0 + x1) * 0.5, y - 0.05, (z0 + z1) * 0.5)
-    forge.scene.spawn(name, c, vec3(x1 - x0, 0.1, z1 - z0), vec3(0, 0, 0), "concrete", false)
-    forge.scene.setTint(name, WATER_TINT)
+    forge.scene.spawn(name, c, vec3(x1 - x0, 0.1, z1 - z0), vec3(0, 0, 0), "water", false)
     forge.scene.setEmissive(name, WATER_GLOW)
-    forge.scene.setRoughness(name, 0.06)
-    forge.scene.setMetallic(name, 0.25)
     count = count + 1
 end
 
 local function buildGround()
     -- plaza, canyon walls, the dam and its crest, the far terrace and the reservoir
-    blk("Spl Plaza", 740, 860, -1.5, GY, -6, 60, "concrete", CONC)
+    blk("Spl Plaza", 740, 860, -1.5, GY, -6, 60, "metal_dark") -- only seen in the paving joints
     -- dry paving: warm light stone with its own fill, so it never reads as the (teal) water
     forge.scene.setTint("Spl Plaza", vec3(0.86, 0.80, 0.68))
-    forge.scene.setEmissive("Spl Plaza", vec3(0.30, 0.26, 0.18))
-    forge.scene.setMetallic("Spl Plaza", 0.0)
     blk("Spl Cliff S", 736, 864, -4, 16, 36, 62, "concrete", ROCK2)
     blk("Spl Cliff W", 730, 760, -4, 14, -200, 62, "concrete", ROCK)
     blk("Spl Cliff E", 864, 890, -4, 14, -200, 62, "concrete", ROCK)
@@ -289,7 +286,7 @@ local function buildWest()
     for i = 1, 3 do
         prop("Spl Gauge " .. i, vec3(775.0, 1.7 + i * 0.4, -3.4), vec3(0.3, 0.3, 0.3), "metal_orange", false)
     end
-    blk("Spl Key Ped W", PED_W.x - 0.8, PED_W.x + 0.8, 1.0, 1.7, PED_W.z - 0.8, PED_W.z + 0.8, "metal_dark")
+    blk("Spl Key Ped W", PED_W.x - 0.8, PED_W.x + 0.8, 1.0, 1.7, PED_W.z - 0.8, PED_W.z + 0.8, "", nil, true, "kit_pedestal")
 end
 
 local function buildCentre()
@@ -305,15 +302,15 @@ local function buildCentre()
     end
     prop("Spl Culvert", vec3(800, 0.5, -15.14), vec3(5.0, 1.0, 0.12), "metal_dark", false)
     prop("Spl Outflow", vec3(800, 0.03, -14.7), vec3(5.0, 0.04, 1.2), "metal_white", false)
-    forge.scene.setEmissive("Spl Outflow", vec3(0.7, 1.1, 1.5))
+    forge.scene.setEmissive("Spl Outflow", vec3(0.18, 0.28, 0.33))
     -- flow marks: slide with the current, so the lane reads without a word
     for i = 1, 6 do
         local x = 795.8 + ((i - 1) % 3) * 4.2
-        prop("Spl Flow " .. i, vec3(x, 0.03, -14), vec3(0.35, 0.03, 1.5), "metal_white", false)
-        forge.scene.setEmissive("Spl Flow " .. i, vec3(0.55, 0.9, 1.2))
+        prop("Spl Flow " .. i, vec3(x, 0.03, -14), vec3(0.16, 0.03, 1.3), "metal_white", false)
+        forge.scene.setEmissive("Spl Flow " .. i, vec3(0.10, 0.17, 0.20))
     end
     blk("Spl Lip Mark", 794, 806, GY - 0.01, GY + 0.01, -6.4, -6.0, "hazard", nil, false)
-    blk("Spl Key Ped C", PED_C.x - 0.8, PED_C.x + 0.8, 1.0, 1.7, PED_C.z - 0.8, PED_C.z + 0.8, "metal_dark")
+    blk("Spl Key Ped C", PED_C.x - 0.8, PED_C.x + 0.8, 1.0, 1.7, PED_C.z - 0.8, PED_C.z + 0.8, "", nil, true, "kit_pedestal")
 end
 
 local function buildEast()
@@ -335,7 +332,7 @@ local function buildEast()
     blk("Spl Cage S", 835.15, 838, GY, 3.4, -15.15, -15, "grate")
     blk("Spl Cage Roof", 835.15, 838, 3.4, 3.55, -19, -15, "metal_dark")
     prop("Spl Cage Door", vec3(835.0, 2.3, -17.0), vec3(0.15, 2.6, 3.7), "metal_red", true, nil, { kinematic = true })
-    blk("Spl Key Ped E", PED_E.x - 0.5, PED_E.x + 0.5, 1.0, 1.7, PED_E.z - 0.5, PED_E.z + 0.5, "metal_dark")
+    blk("Spl Key Ped E", PED_E.x - 0.5, PED_E.x + 0.5, 1.0, 1.7, PED_E.z - 0.5, PED_E.z + 0.5, "", nil, true, "kit_pedestal")
     -- the beam: emitter on the west wall, a marker for the prism, the receiver on a post
     prop("Spl Emitter", EMIT, vec3(0.3, 0.3, 0.3), "laser", true, "emitter")
     prop("Spl Beam A", vec3(826.0, EMIT.y, EMIT.z), vec3(0.001, 0.001, 0.001), "laser", false)

@@ -189,22 +189,23 @@ end
 
 -- ---- Build (once per process; geometry never re-spawns on reload) -------
 local count = 0
-local MATTE = 0.9 -- terrain roughness (ADR-033): rock and soil, no sun glare
-local STRUCT_FILL = 0.08
+local STRUCT_FILL = 0.03
+-- Terrain slabs (no texture given, or "concrete" with a tint) take the outdoor materials
+-- (ADR-038): turf for the green tints, cliff rock for the others. The tint only sets brightness.
 local function blk(name, x0, x1, y0, y1, z0, z1, tex, tint, solid, mesh)
     local pos = vec3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
-    K.box(name, pos, vec3(x1 - x0, y1 - y0, z1 - z0), tex or "concrete", solid ~= false, false, mesh)
-    if tint then
+    tex = tex or "concrete"
+    local ground = tint and tex == "concrete"
+    if ground then tex = tint.y > tint.x and "turf" or "cliff_rock" end
+    K.box(name, pos, vec3(x1 - x0, y1 - y0, z1 - z0), tex, solid ~= false, false, mesh)
+    if ground then
+        local b = (tint.x + tint.y + tint.z) / 1.7
+        forge.scene.setTint(name, vec3(b, b, b))
+    elseif tint then
         forge.scene.setTint(name, tint)
-        if (tex or "concrete") == "concrete" then
-            -- terrain: matte, and its shade comes from the Surface's sky
-            -- ambient (applyMood) - the old emissive "shade fill" is gone
-            forge.scene.setRoughness(name, MATTE)
-        else
-            -- built shells on dark metal/panel textures keep half the old
-            -- fill: without it the tower reads black against the sky
-            forge.scene.setEmissive(name, tint * STRUCT_FILL)
-        end
+        -- built shells on dark metal/panel textures keep a little fill:
+        -- without it the tower reads black against the sky
+        forge.scene.setEmissive(name, tint * STRUCT_FILL)
     end
     count = count + 1
 end
@@ -267,18 +268,18 @@ local function buildHeadHouse()
     blk("Srf Pit S", 398.9, 401.1, -3.8, 0, 38.6, 39.0, "metal_dark")
     blk("Srf Pit Floor", 398.5, 401.5, -4.0, -3.8, 34.0, 39.0, "metal_dark")
     forge.scene.spawn("Srf Lift", vec3(400, M().ride.sy, 36.5), vec3(2.1, 0.2, 4.1),
-                      vec3(1.05, 0.1, 2.05), "metal_yellow", false, nil, { kinematic = true })
+                      vec3(1.05, 0.1, 2.05), "metal_yellow", false, "kit_platform", { kinematic = true })
     forge.scene.setEmissive("Srf Lift", K.glow.metal_yellow)
     count = count + 1
 end
 
 local function buildRelay()
     local F = vec3(0.85, 0.83, 0.78)
-    blk("Srf Fence N", 391, 409, 0, 2.6, -9.15, -8.85, "metal_white", F)
-    blk("Srf Fence W", 390.85, 391.15, 0, 2.6, -9, 9, "metal_white", F)
-    blk("Srf Fence E", 408.85, 409.15, 0, 2.6, -9, 9, "metal_white", F)
-    blk("Srf Fence SW", 391, 398.2, 0, 2.6, 8.85, 9.15, "metal_white", F)
-    blk("Srf Fence SE", 401.8, 409, 0, 2.6, 8.85, 9.15, "metal_white", F)
+    blk("Srf Fence N", 391, 409, 0, 2.6, -9.15, -8.85, "sheet_fence", nil)
+    blk("Srf Fence W", 390.85, 391.15, 0, 2.6, -9, 9, "sheet_fence", nil)
+    blk("Srf Fence E", 408.85, 409.15, 0, 2.6, -9, 9, "sheet_fence", nil)
+    blk("Srf Fence SW", 391, 398.2, 0, 2.6, 8.85, 9.15, "sheet_fence", nil)
+    blk("Srf Fence SE", 401.8, 409, 0, 2.6, 8.85, 9.15, "sheet_fence", nil)
     blk("Srf Gate Post W", 398.0, 398.4, 0, 5.4, 8.8, 9.2, "metal_dark")
     blk("Srf Gate Post E", 401.6, 402.0, 0, 5.4, 8.8, 9.2, "metal_dark")
     blk("Srf Gate Lintel", 398.0, 402.0, 5.4, 5.8, 8.8, 9.2, "metal_dark")
@@ -308,7 +309,8 @@ local function buildRelay()
     blk("Srf Cable In", 405.92, 406.08, 0.0, 0.06, -1.2, 8.8, "metal_dark", nil, false)
     blk("Srf Cable Cross", 401.8, 406.08, 0.0, 0.06, -1.28, -1.12, "metal_dark", nil, false)
     -- Wren's camp, west of the gate
-    blk("Srf Tent", 388.6, 391.8, 0, 1.9, 14.2, 17.4, "concrete", vec3(0.85, 0.62, 0.38))
+    prop("Srf Tent", vec3(390.2, 0.95, 15.8), vec3(3.2, 1.9, 3.2), forge.scene.has_model("srf_tent") and "" or "metal", true,
+         forge.scene.has_model("srf_tent") and "srf_tent" or nil)
     prop("Srf Camp Crate 1", vec3(392.6, 0.35, 15.6), vec3(0.7, 0.7, 0.7), "crate", true, "crate")
     prop("Srf Camp Crate 2", vec3(393.2, 0.25, 16.5), vec3(0.5, 0.5, 0.5), "crate", true, "crate")
     prop("Srf Camp Lamp", vec3(392.6, 0.95, 15.6), vec3(0.3, 0.5, 0.3), "metal_yellow", false, "lamp")
@@ -381,7 +383,7 @@ local function buildBelt()
         prop("Srf Pip " .. i, vec3(426.0, 8.515, 30.0), vec3(0.8, 0.02, 0.1), "metal_white", false)
     end
     -- where the cell lands if nothing catches it: SPARK's blue drop mark
-    blk("Srf Drop Mark", 425.4, 426.6, 0.05, 0.08, 15.4, 16.6, "metal_blue", nil, false)
+    blk("Srf Drop Mark", 425.4, 426.6, 0.05, 0.08, 15.4, 16.6, "metal_blue", nil, false, "kit_pad")
     -- the cradle on the terrace edge (SPARK's deposit point)
     prop("Srf Cradle", vec3(423.5, 2.95, 16.0), vec3(1.0, 0.9, 1.0), "metal_orange", false, "socket")
     for i, c in ipairs({ { 424.8, 7.2 }, { 432.0, 7.2 }, { 432.0, 31.6 }, { 424.8, 27.0 } }) do

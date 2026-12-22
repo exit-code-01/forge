@@ -54,6 +54,18 @@ function SPILLWAY_DRESS(K)
     -- the turbine runner: sunk in the bay so the hub and blades break the water
     put("spl_turbine", 828.0, -0.7, -17.0, 0, 1)
 
+    -- ---- the plaza's paving: 4 m slabs with open joints, laid over the flat ground (ADR-038)
+    for i = 0, 25 do
+        for j = 0, 10 do
+            local x, z = 762 + i * 4, -4 + j * 4
+            if x < 840 or z > -26 then
+                n = n + 1
+                forge.scene.spawn("Dress spl " .. n, vec3(x, GY, z), vec3(2, 1.5, 2), vec3(0, 0, 0), "", false,
+                                  "kit_floor_tile", { draw_distance = 90 })
+            end
+        end
+    end
+
     -- ---- trees on the canyon rims (above the walls: seen from the plaza as a skyline)
     for _, t in ipairs({
         { "srf_tree_pine_a", 744, 14, 22, 1.3 }, { "srf_tree_pine_b", 750, 14, 38, 1.2 },
