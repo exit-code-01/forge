@@ -1333,3 +1333,43 @@ ADR-036 says about them.
   queue. Dev/autoplay harness runs are never capped and keep simulating
   unfocused. A settings.ini written by the ADR-036 build already holds
   `vsync=0`; that file keeps MAILBOX until changed in Options.
+
+## ADR-038 — Graphics upgrade groundwork: tiers, per-pass timers, and (R2, R3) draw data and materials
+
+This record covers the first three steps of the renderer upgrade. R1 is
+written below; R2 and R3 add their parts under their own headings.
+
+### R1: instrumentation, tiers, anisotropy
+
+**Context.** One timestamp pair per frame could not say which pass a new effect
+costs; the GPUs in use differ widely (integrated and discrete), with no quality
+choice; anisotropic filtering was off, which smears floors.
+
+**Decision.**
+- `RenderSettings` (tier, anisotropy, shadow map size) with presets: Low 4x /
+  1024, Medium 8x / 2048, High 16x / 2048. `recommendedTier()` is High on a
+  discrete GPU, else Low. `setRenderSettings` waits for the GPU and rebuilds only
+  what changed. Host: `gfx=auto|low|medium|high` in settings.ini and an Options
+  row; `FORGE_GFX` overrides for one run. Later steps hang render scale, AO and
+  anti-aliasing off the same tiers.
+- One material sampler owned by the renderer; textures no longer own samplers.
+- `DeviceCaps`: anisotropy, BC compression and sampled-image-array dynamic
+  indexing are enabled where offered. None is required by R1.
+- `RendererConfig`: `preferGpu` (host: `FORGE_GPU`, a case-insensitive part of
+  the device name; no match falls back to the best score) and a disk pipeline
+  cache (header checked against the device; temp file then rename on shutdown).
+- GPU zones (shadow, scene, bloom, composite) in `FrameStats::zoneMs`, on F3 and
+  the `perf:` line. All stamps are BOTTOM_OF_PIPE, so zones partition the frame;
+  `gpuMs` now starts when earlier work has finished, not at top of pipe.
+- Dev mode logs a `hitch:` line for every frame over 25 ms. `FORGE_SIZE=WxH`
+  opens an undecorated window of exactly that size.
+
+**Consequences.** On High, textured surfaces seen at an angle are sharper; with
+anisotropy forced to 1 the ten `shot_gfx` views match the old build (mean
+difference at most 0.09 of 255 outside masks). The composite zone can include the
+wait for the swapchain image under FIFO, as the old whole-frame figure did. A
+killed process saves no pipeline cache (only startup time is lost).
+
+**Tools.** `tools/dev/gate.sh` runs the four sequencers in parallel, each in its
+own folder under `build/_run/`; `shot_gfx.sh` + `shot_gfx.lua` capture ten fixed
+views; `imgdiff.py` compares two sets.

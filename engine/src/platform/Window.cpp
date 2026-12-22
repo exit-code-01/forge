@@ -72,6 +72,7 @@ Window::Window(const WindowDesc& desc) {
     // Vulkan manages the surface itself; tell GLFW not to create a GL context.
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_DECORATED, desc.decorated ? GLFW_TRUE : GLFW_FALSE);
 
     // Fullscreen at launch goes straight onto the primary monitor at its
     // native mode (no windowed flash first); the windowed rect to restore
@@ -91,6 +92,9 @@ Window::Window(const WindowDesc& desc) {
                                     startMonitor, nullptr);
     } else {
         m_handle = glfwCreateWindow(m_windowedW, m_windowedH, desc.title.c_str(), nullptr, nullptr);
+        if (m_handle != nullptr && !desc.decorated) {
+            glfwSetWindowPos(m_handle, 0, 0);
+        }
     }
     if (m_handle == nullptr) {
         if (--s_glfwRefCount == 0) {

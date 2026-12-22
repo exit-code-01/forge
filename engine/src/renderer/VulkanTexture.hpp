@@ -1,6 +1,7 @@
 // engine/src/renderer/VulkanTexture.hpp  (PRIVATE — never leaves src/)
 //
-// A sampled 2D texture: VkImage + memory + view + sampler, RAII. RGBA8 texels
+// A sampled 2D texture: VkImage + memory + view, RAII (samplers are shared and
+// belong to the Renderer, ADR-038). RGBA8 texels
 // go in through a staging buffer, then the FULL mip chain is generated on the
 // GPU with a vkCmdBlitImage cascade (each level filtered down from the one
 // above). Trilinear sampling across those levels is what kills the shimmer
@@ -33,14 +34,12 @@ public:
     VulkanTexture& operator=(VulkanTexture&&) = delete;
 
     [[nodiscard]] VkImageView view() const { return m_view; }
-    [[nodiscard]] VkSampler sampler() const { return m_sampler; }
 
 private:
     VkDevice m_device = VK_NULL_HANDLE; // borrowed
     VkImage m_image = VK_NULL_HANDLE;
     VkDeviceMemory m_memory = VK_NULL_HANDLE;
     VkImageView m_view = VK_NULL_HANDLE;
-    VkSampler m_sampler = VK_NULL_HANDLE;
     uint32_t m_mipLevels = 1;
 };
 

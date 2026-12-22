@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, upgrade-pass]
+    branches: [main, upgrade-pass, graphics-upgrade]
   pull_request:
 
 concurrency:

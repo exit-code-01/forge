@@ -2,6 +2,8 @@
 #include "VulkanDevice.hpp"
 #include "forge/core/Log.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <limits>
 #include <set>
@@ -95,20 +97,33 @@ int scoreGpu(VkPhysicalDevice gpu, VkSurfaceKHR surface, const VkPhysicalDeviceP
     return score;
 }
 
+bool containsNoCase(const std::string& text, const std::string& part) {
+    const auto same = [](char a, char b) {
+        return std::tolower(static_cast<unsigned char>(a)) ==
+               std::tolower(static_cast<unsigned char>(b));
+    };
+    return std::search(text.begin(), text.end(), part.begin(), part.end(), same) != text.end();
+}
+
 } // namespace
 
-VulkanDevice::VulkanDevice(VkInstance instance, VkSurfaceKHR surface) {
+VulkanDevice::VulkanDevice(VkInstance instance, VkSurfaceKHR surface,
+                           const std::string& preferGpu) {
     uint32_t gpuCount = 0;
     vkEnumeratePhysicalDevices(instance, &gpuCount, nullptr);
     std::vector<VkPhysicalDevice> gpus(gpuCount);
     vkEnumeratePhysicalDevices(instance, &gpuCount, gpus.data());
 
+    constexpr int kPreferred = 10000; // beats any score
     int bestScore = -1;
     VkPhysicalDeviceProperties bestProps{};
     for (const VkPhysicalDevice gpu : gpus) {
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(gpu, &props);
-        const int score = scoreGpu(gpu, surface, props);
+        int score = scoreGpu(gpu, surface, props);
+        if (score >= 0 && !preferGpu.empty() && containsNoCase(props.deviceName, preferGpu)) {
+            score += kPreferred;
+        }
         if (score > bestScore) {
             bestScore = score;
             m_physical = gpu;
@@ -117,6 +132,11 @@ VulkanDevice::VulkanDevice(VkInstance instance, VkSurfaceKHR surface) {
     }
     if (bestScore < 0 || m_physical == VK_NULL_HANDLE) {
         throw std::runtime_error("no Vulkan 1.3 GPU with graphics+present+swapchain support");
+    }
+    if (bestScore >= kPreferred) {
+        bestScore -= kPreferred;
+    } else if (!preferGpu.empty()) {
+        FORGE_WARN("no eligible GPU matches '{}'; using the best one", preferGpu);
     }
 
     const QueueFamilies families = findQueueFamilies(m_physical, surface);
@@ -144,6 +164,20 @@ VulkanDevice::VulkanDevice(VkInstance instance, VkSurfaceKHR surface) {
     VkPhysicalDeviceFeatures2 features2{};
     features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     features2.pNext = &features13;
+    // Optional features (ADR-038): enabled where the GPU has them, recorded in
+    // caps so callers never assume one.
+    VkPhysicalDeviceFeatures supported{};
+    vkGetPhysicalDeviceFeatures(m_physical, &supported);
+    features2.features.samplerAnisotropy = supported.samplerAnisotropy;
+    features2.features.textureCompressionBC = supported.textureCompressionBC;
+    features2.features.shaderSampledImageArrayDynamicIndexing =
+        supported.shaderSampledImageArrayDynamicIndexing;
+    m_caps.discrete = bestProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    m_caps.samplerAnisotropy = supported.samplerAnisotropy == VK_TRUE;
+    m_caps.textureCompressionBC = supported.textureCompressionBC == VK_TRUE;
+    m_caps.sampledImageArrayDynamicIndexing =
+        supported.shaderSampledImageArrayDynamicIndexing == VK_TRUE;
+    m_caps.limits = bestProps.limits;
 
     const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo createInfo{};

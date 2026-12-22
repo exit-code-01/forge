@@ -34,3 +34,6 @@ __pycache__/
 
 # Packaging output
 dist/
+
+# Vulkan pipeline cache written beside settings.ini (ADR-038)
+/pipeline_cache.bin

@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -355,15 +356,49 @@ struct GameSettings {
     float mouseSensitivity = 0.14f;
     bool invertY = false;
     float masterVolume = 1.0f;
-    bool fullscreen = true;  // ADR-035: a normal launch starts fullscreen
-    bool vsync = true;       // ADR-037: on (FIFO) by default; off = MAILBOX where the GPU has it
-    bool showFps = false;    // ADR-036: the F3 frame-time overlay
-    int savedCheckpoint = 1; // legacy Continue (pre save slots): >1 and no save file
+    bool fullscreen = true;   // ADR-035: a normal launch starts fullscreen
+    bool vsync = true;        // ADR-037: on (FIFO) by default; off = MAILBOX where the GPU has it
+    bool showFps = false;     // ADR-036: the F3 frame-time overlay
+    std::string gfx = "auto"; // ADR-038: auto | low | medium | high
+    int savedCheckpoint = 1;  // legacy Continue (pre save slots): >1 and no save file
     // Script-owned numbers (best time, data cores...) via forge.game.save.
     std::map<std::string, double> values;
 };
 
 constexpr const char* kSettingsPath = "settings.ini";
+
+// ---- Graphics tiers (ADR-038): the setting's values, in menu order.
+constexpr std::array<const char*, 4> kGfxNames{"auto", "low", "medium", "high"};
+
+bool validGfx(const std::string& name) {
+    return std::find(kGfxNames.begin(), kGfxNames.end(), name) != kGfxNames.end();
+}
+
+forge::GraphicsTier gfxTier(const std::string& name, forge::GraphicsTier recommended) {
+    return name == "low"      ? forge::GraphicsTier::Low
+           : name == "medium" ? forge::GraphicsTier::Medium
+           : name == "high"   ? forge::GraphicsTier::High
+                              : recommended;
+}
+
+// FORGE_SIZE=1920x1080. False (and untouched outputs) if not of that form.
+bool parseSize(const std::string& text, uint32_t& width, uint32_t& height) {
+    const char* end = text.data() + text.size();
+    uint32_t w = 0;
+    uint32_t h = 0;
+    const auto first = std::from_chars(text.data(), end, w);
+    if (first.ec != std::errc{} || first.ptr == end || *first.ptr != 'x') {
+        return false;
+    }
+    const auto second = std::from_chars(first.ptr + 1, end, h);
+    if (second.ec != std::errc{} || second.ptr != end || w < 320 || h < 200 || w > 7680 ||
+        h > 4320) {
+        return false;
+    }
+    width = w;
+    height = h;
+    return true;
+}
 
 GameSettings loadSettings(const char* path) {
     GameSettings s;
@@ -389,6 +424,10 @@ GameSettings loadSettings(const char* path) {
                 s.vsync = value == "1";
             } else if (key == "show_fps") {
                 s.showFps = value == "1";
+            } else if (key == "gfx") {
+                if (validGfx(value)) {
+                    s.gfx = value;
+                }
             } else if (key == "checkpoint") {
                 s.savedCheckpoint = std::max(1, std::stoi(value));
             } else if (!key.empty()) {
@@ -409,6 +448,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
         << "vsync=" << (s.vsync ? 1 : 0) << "\n"
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
+        << "gfx=" << s.gfx << "\n"
         << "checkpoint=" << s.savedCheckpoint << "\n";
     for (const auto& [key, value] : s.values) {
         out << key << "=" << value << "\n";
@@ -662,10 +702,30 @@ int main() {
         // scripts (they find the window by title). Fullscreen per settings
         // (ADR-035), but dev/autoplay runs are ALWAYS windowed 1280x720: the
         // screenshot + test harness depends on it.
+        // FORGE_SIZE=WxH: a window of that size for this run (ADR-038).
+        uint32_t windowW = 1280;
+        uint32_t windowH = 720;
+        const std::string sizeEnv = envOr("FORGE_SIZE", "");
+        const bool sized = parseSize(sizeEnv, windowW, windowH);
+        if (!sizeEnv.empty() && !sized) {
+            FORGE_WARN("FORGE_SIZE '{}' is not WIDTHxHEIGHT; ignored", sizeEnv);
+        }
         forge::Window window({.title = envOr("FORGE_TITLE", "Forge Sandbox"),
-                              .width = 1280,
-                              .height = 720,
-                              .fullscreen = settings.fullscreen && !devMode && !autoPlay});
+                              .width = windowW,
+                              .height = windowH,
+                              .fullscreen = settings.fullscreen && !devMode && !autoPlay && !sized,
+                              .decorated = !sized});
+
+        // FORGE_GFX overrides the graphics setting for this run only, like
+        // FORGE_VSYNC; FORGE_GPU picks a GPU by part of its name (ADR-038).
+        std::string sessionGfx = settings.gfx;
+        if (const std::string gfxEnv = envOr("FORGE_GFX", ""); !gfxEnv.empty()) {
+            if (validGfx(gfxEnv)) {
+                sessionGfx = gfxEnv;
+            } else {
+                FORGE_WARN("FORGE_GFX '{}' is not auto|low|medium|high; ignored", gfxEnv);
+            }
+        }
 
         // Declaration order == destruction order: renderer dies before the
         // context, context before the window. Do not reorder.
@@ -674,7 +734,18 @@ int main() {
         std::unique_ptr<forge::EditorUi> ui; // declared AFTER renderer: dies first
         try {
             vulkan = std::make_unique<forge::VulkanContext>(window.requiredVulkanExtensions());
-            renderer = std::make_unique<forge::Renderer>(window, *vulkan);
+            const forge::RendererConfig rendererConfig{
+                .preferGpu = envOr("FORGE_GPU", ""),
+                .pipelineCachePath = devMode ? "build/_pipeline.cache" : "pipeline_cache.bin"};
+            renderer = std::make_unique<forge::Renderer>(window, *vulkan, rendererConfig);
+            if (renderer->recommendedTier() == forge::GraphicsTier::Low) {
+                FORGE_WARN("running on an integrated GPU. If this machine also has a discrete "
+                           "one that is not listed above, its Vulkan driver is not registered "
+                           "(reinstalling the GPU driver is the usual fix); FORGE_GPU=<name> "
+                           "picks among the listed GPUs");
+            }
+            renderer->setRenderSettings(
+                forge::RenderSettings::preset(gfxTier(sessionGfx, renderer->recommendedTier())));
             // ADR-036 (rebuilt at the first frame). FORGE_VSYNC=0|1 overrides the
             // setting for this run only (never written back to settings.ini).
             const std::string vsyncEnv = envOr("FORGE_VSYNC", "");
@@ -1342,7 +1413,7 @@ int main() {
             // Reserved keys belong to the host's own settings.
             if (key == "sensitivity" || key == "invert_y" || key == "volume" ||
                 key == "fullscreen" || key == "checkpoint" || key == "vsync" || key == "show_fps" ||
-                key.find('=') != std::string::npos) {
+                key == "gfx" || key.find('=') != std::string::npos) {
                 return;
             }
             const auto it = settings.values.find(key);
@@ -1567,6 +1638,7 @@ int main() {
             int frames = 0;
             float frameMs = 0, maxMs = 0, scriptMs = 0, physicsMs = 0, buildMs = 0, renderMs = 0,
                   waitMs = 0, gpuMs = 0;
+            std::array<float, forge::kZoneCount> zoneMs{}; // ADR-038
         };
         PerfWindow perfAcc;
         PerfWindow perfShown;
@@ -1586,6 +1658,7 @@ int main() {
         auto& input = window.input();
         auto capDeadline = lastTime; // ADR-037 menu/unfocused pacing (end of loop)
         while (!window.shouldClose()) {
+            const auto frameStart = PerfClock::now();
             window.pollEvents();
             // ---- Focus (ADR-035). Losing focus mid-play (alt-tab, the Win
             // key, a click on another monitor) pauses: the cursor is free
@@ -2107,7 +2180,7 @@ int main() {
                     const float avg = w.frameMs / n;
                     const forge::Renderer::FrameStats* rs =
                         renderer ? &renderer->frameStats() : nullptr;
-                    char lines[3][160];
+                    char lines[4][160];
                     std::snprintf(lines[0], sizeof(lines[0]), "%.0f fps   %.1f ms  (max %.1f)   %s",
                                   1000.0f / std::max(avg, 0.01f), avg, w.maxMs,
                                   renderer ? renderer->presentModeName() : "-");
@@ -2118,14 +2191,18 @@ int main() {
                                   "gpu %.1f  wait %.1f   draws %u/%u  shadow %u", w.gpuMs / n,
                                   w.waitMs / n, rs ? rs->drawn : 0u, rs ? rs->items : 0u,
                                   rs ? rs->shadowDraws : 0u);
+                    std::snprintf(
+                        lines[3], sizeof(lines[3]), "gpu  sh %.2f  sc %.2f  bl %.2f  co %.2f",
+                        w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZoneScene] / n,
+                        w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n);
                     float width = 0.0f;
                     for (const char* l : lines) {
                         width = std::max(width, ImGui::CalcTextSize(l).x);
                     }
                     const float lineH = ImGui::GetTextLineHeight() + 3.0f;
-                    const ImVec2 a{12.0f, io.DisplaySize.y - 40.0f - 3.0f * lineH - 12.0f};
+                    const ImVec2 a{12.0f, io.DisplaySize.y - 40.0f - 4.0f * lineH - 12.0f};
                     draw->AddRectFilled({a.x - 6.0f, a.y - 6.0f},
-                                        {a.x + width + 6.0f, a.y + 3.0f * lineH + 3.0f},
+                                        {a.x + width + 6.0f, a.y + 4.0f * lineH + 3.0f},
                                         IM_COL32(0, 0, 0, 115), 5.0f);
                     const ImU32 fpsCol = avg <= 17.5f   ? IM_COL32(120, 220, 140, 235)
                                          : avg <= 34.0f ? IM_COL32(255, 200, 110, 235)
@@ -2134,6 +2211,8 @@ int main() {
                     draw->AddText({a.x, a.y + lineH}, IM_COL32(255, 255, 255, 200), lines[1]);
                     draw->AddText({a.x, a.y + 2.0f * lineH}, IM_COL32(255, 255, 255, 200),
                                   lines[2]);
+                    draw->AddText({a.x, a.y + 3.0f * lineH}, IM_COL32(255, 255, 255, 200),
+                                  lines[3]);
                 }
 
                 // ---- Menu overlays (week 6; save/load + options, ADR-035).
@@ -2291,6 +2370,32 @@ int main() {
                         row(std::string("Show FPS    ") + (settings.showFps ? "On" : "Off"),
                             toggleFps)
                             .adjust = [toggleFps](int) { toggleFps(); };
+                        // ADR-038: cycles auto -> low -> medium -> high.
+                        const auto stepGfx = [&](int dir) {
+                            const auto it =
+                                std::find(kGfxNames.begin(), kGfxNames.end(), sessionGfx);
+                            const int size = static_cast<int>(kGfxNames.size());
+                            const int at = static_cast<int>(it - kGfxNames.begin());
+                            sessionGfx = kGfxNames[static_cast<size_t>(
+                                ((at + (dir < 0 ? -1 : 1)) % size + size) % size)];
+                            settings.gfx = sessionGfx; // the player's choice is what persists
+                            if (renderer) {
+                                renderer->setRenderSettings(forge::RenderSettings::preset(
+                                    gfxTier(sessionGfx, renderer->recommendedTier())));
+                            }
+                            saveSettings(kSettingsPath, settings);
+                        };
+                        std::string gfxLabel = "Graphics    ";
+                        if (sessionGfx == "auto") {
+                            const bool high = renderer && renderer->recommendedTier() ==
+                                                              forge::GraphicsTier::High;
+                            gfxLabel += high ? "Auto (High)" : "Auto (Low)";
+                        } else {
+                            gfxLabel += sessionGfx == "low"      ? "Low"
+                                        : sessionGfx == "medium" ? "Medium"
+                                                                 : "High";
+                        }
+                        row(gfxLabel, [stepGfx]() { stepGfx(1); }).adjust = stepGfx;
                         row("Back", back);
                     } else if (gameState == GameState::Title) {
                         if (newest >= 0) {
@@ -2857,6 +2962,17 @@ int main() {
                     w->renderMs += renderMsFrame;
                     w->waitMs += rs ? rs->waitMs + rs->presentMs : 0.0f;
                     w->gpuMs += rs ? std::max(rs->gpuMs, 0.0f) : 0.0f;
+                    for (size_t z = 0; rs != nullptr && z < w->zoneMs.size(); ++z) {
+                        w->zoneMs[z] += std::max(rs->zoneMs[z], 0.0f);
+                    }
+                }
+                // ADR-038 hitch log: where a long dev-mode frame went.
+                if (const float total = msSince(frameStart); devMode && total > 25.0f) {
+                    FORGE_INFO("hitch: {:.1f} ms | script {:.1f} physics {:.1f} build {:.1f} "
+                               "render {:.1f} wait {:.1f} present {:.1f}",
+                               total, scriptMsFrame, physicsMsFrame, buildMsFrame,
+                               rs ? rs->recordMs : 0.0f, rs ? rs->waitMs : 0.0f,
+                               rs ? rs->presentMs : 0.0f);
                 }
                 physicsMsFrame = 0.0f;
                 perfClock += dtRaw;
@@ -2870,15 +2986,19 @@ int main() {
                     const PerfWindow& w = perfLogAcc;
                     const float n = static_cast<float>(std::max(w.frames, 1));
                     const glm::vec3 eye = camera.position;
-                    FORGE_INFO("perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
-                               "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
-                               "{:.2f} | items {} drawn {} shadow {} texbinds {} {} | at "
-                               "({:.0f} {:.0f} {:.0f})",
-                               w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
-                               w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
-                               rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->shadowDraws : 0u,
-                               rs ? rs->textureBinds : 0u,
-                               renderer ? renderer->presentModeName() : "-", eye.x, eye.y, eye.z);
+                    FORGE_INFO(
+                        "perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
+                        "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
+                        "{:.2f} (sh {:.2f} sc {:.2f} bl {:.2f} co {:.2f}) | items {} drawn {} "
+                        "shadow {} texbinds {} {} | at "
+                        "({:.0f} {:.0f} {:.0f})",
+                        w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
+                        w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
+                        w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZoneScene] / n,
+                        w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
+                        rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->shadowDraws : 0u,
+                        rs ? rs->textureBinds : 0u, renderer ? renderer->presentModeName() : "-",
+                        eye.x, eye.y, eye.z);
                     perfLogAcc = PerfWindow{};
                     perfLogClock = 0.0f;
                 }

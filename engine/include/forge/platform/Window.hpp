@@ -30,6 +30,9 @@ struct WindowDesc {
     uint32_t width = 1280; // the WINDOWED size (also what leaving fullscreen restores)
     uint32_t height = 720;
     bool fullscreen = false; // start fullscreen on the primary monitor (ADR-035)
+    // false: no title bar or border, placed at the monitor's origin, so a
+    // windowed size as large as the screen is not shrunk to fit (ADR-038).
+    bool decorated = true;
 };
 
 class Window {

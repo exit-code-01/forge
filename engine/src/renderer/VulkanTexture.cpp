@@ -122,7 +122,7 @@ VulkanTexture::VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uin
 
     endOneShot(device, pool, cmd);
 
-    // ---- View + sampler.
+    // ---- View.
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = m_image;
@@ -132,25 +132,9 @@ VulkanTexture::VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uin
     if (vkCreateImageView(m_device, &viewInfo, nullptr, &m_view) != VK_SUCCESS) {
         throw std::runtime_error("vkCreateImageView (texture) failed");
     }
-
-    VkSamplerCreateInfo samplerInfo{};
-    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    samplerInfo.magFilter = VK_FILTER_LINEAR;
-    samplerInfo.minFilter = VK_FILTER_LINEAR;
-    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; // trilinear
-    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
-    // Anisotropy is a device FEATURE we haven't enabled; revisit with P5's
-    // real assets where oblique floors make it visibly worth the request.
-    if (vkCreateSampler(m_device, &samplerInfo, nullptr, &m_sampler) != VK_SUCCESS) {
-        throw std::runtime_error("vkCreateSampler failed");
-    }
 }
 
 VulkanTexture::~VulkanTexture() {
-    vkDestroySampler(m_device, m_sampler, nullptr);
     vkDestroyImageView(m_device, m_view, nullptr);
     vkDestroyImage(m_device, m_image, nullptr);
     vkFreeMemory(m_device, m_memory, nullptr);

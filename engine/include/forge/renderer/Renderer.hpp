@@ -16,9 +16,11 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 
 namespace forge {
 
@@ -125,16 +127,43 @@ struct Sky {
     float panoramaYaw = 0.0f;            // degrees, turns the panorama about +Y
 };
 
+// Graphics quality (ADR-038). A tier is a preset; the fields can be changed
+// after taking it.
+enum class GraphicsTier : uint8_t { Low, Medium, High };
+
+struct RenderSettings {
+    GraphicsTier tier = GraphicsTier::High;
+    float anisotropy = 16.0f;      // clamped to the device limit; 1 = off
+    uint32_t shadowMapSize = 2048; // per cascade
+    [[nodiscard]] static RenderSettings preset(GraphicsTier tier);
+};
+
+// Fixed for the renderer's lifetime.
+struct RendererConfig {
+    std::string preferGpu;         // case-insensitive substring of the device name; "" = best score
+    std::string pipelineCachePath; // "" = no disk cache
+};
+
+// The timed GPU passes (FrameStats::zoneMs).
+enum GpuZone : uint32_t { kZoneShadow, kZoneScene, kZoneBloom, kZoneComposite, kZoneCount };
+
 class Renderer {
 public:
     // Throws std::runtime_error if no eligible GPU / surface creation fails.
-    Renderer(Window& window, VulkanContext& context);
+    // Starts with RenderSettings::preset(recommendedTier()).
+    Renderer(Window& window, VulkanContext& context, const RendererConfig& config = {});
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
     Renderer(Renderer&&) = delete;
     Renderer& operator=(Renderer&&) = delete;
+
+    // High on a discrete GPU, Low otherwise (ADR-038).
+    [[nodiscard]] GraphicsTier recommendedTier() const;
+    // Applies quality settings now: waits for the GPU and rebuilds only what
+    // changed. Not to be called while drawFrame records (e.g. from a UI hook).
+    void setRenderSettings(const RenderSettings& settings);
 
     // Blocking uploads to GPU-local memory (staging copy). Load-time API.
     [[nodiscard]] MeshHandle addMesh(std::span<const Vertex> vertices,
@@ -216,6 +245,9 @@ public:
         float recordMs = 0.0f;  // culling, sorting, recording, submit
         float presentMs = 0.0f; // vkQueuePresentKHR (a FIFO driver may block here)
         float gpuMs = -1.0f;
+        // Per-pass GPU time, indexed by GpuZone, from the same frame as gpuMs;
+        // -1 = not measured.
+        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f};
         uint32_t items = 0;        // DrawItems handed in
         uint32_t drawn = 0;        // ...that survived the camera frustum
         uint32_t shadowDraws = 0;  // caster draws, all cascades together

@@ -27,8 +27,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -41,12 +44,12 @@ namespace {
 constexpr uint32_t kFramesInFlight = 2;
 
 // Directional shadows (ADR-014, cascaded since ADR-033): one key light, three
-// cascades in the layers of one D32 array image, each kShadowMapSize square.
+// cascades in the layers of one D32 array image, each a square of
+// RenderSettings::shadowMapSize texels (ADR-038).
 // Each cascade is a sphere around its slice of the view frustum (radius
 // depends only on fov/aspect/splits, so the map size in world units never
 // changes as the camera turns) snapped to whole texels in light space (so
 // it never swims as the camera moves).
-constexpr uint32_t kShadowMapSize = 2048;
 constexpr uint32_t kShadowCascades = 3; // must match kCascades in mesh.frag
 // Shadows reach kShadowFar metres (fading out from kShadowFadeStart), or
 // the camera's far plane if that is nearer. The Surface wants >= 60 m.
@@ -56,6 +59,8 @@ constexpr float kShadowFadeStart = 60.0f;
 // splits. 0.6 gives ~10 / 24 / 72 m: cascade 0 texels ~1.2 cm, finer than
 // the old single 32 m map's 1.6 cm, so rooms keep their crisp shadows.
 constexpr float kCascadeSplitLambda = 0.6f;
+// GPU timestamps per frame slot (ADR-038): the whole frame, then each zone.
+constexpr uint32_t kQueriesPerFrame = 2 + 2 * kZoneCount;
 // Casters up to this far TOWARD the light beyond a cascade's sphere still
 // land in its map (a 30 m tower under a 35-degree sun is ~55 m up-ray).
 constexpr float kCasterReach = 120.0f;
@@ -326,14 +331,14 @@ std::pair<float, float> sliceSphere(float n, float f, float k) {
 
 // Fits cascade `c` around the slice [n, f] of the camera's frustum.
 Cascade fitCascade(const glm::mat4& lightRot, glm::vec3 camPos, glm::vec3 camForward, float n,
-                   float f, float k) {
+                   float f, float k, uint32_t mapSize) {
     const auto [depth, sphereRadius] = sliceSphere(n, f, k);
     // Quantize the radius UP to 1/8 of its power of two: the sprint FOV
     // change then re-grids a cascade once or twice instead of every frame.
     const float step = std::exp2(std::floor(std::log2(std::max(sphereRadius, 1e-3f))) - 3.0f);
     Cascade out;
     out.radius = std::ceil(sphereRadius / step) * step;
-    out.texel = 2.0f * out.radius / static_cast<float>(kShadowMapSize);
+    out.texel = 2.0f * out.radius / static_cast<float>(mapSize);
     out.center = glm::vec3(lightRot * glm::vec4(camPos + camForward * depth, 1.0f));
     out.center.x = std::floor(out.center.x / out.texel) * out.texel;
     out.center.y = std::floor(out.center.y / out.texel) * out.texel;
@@ -355,6 +360,10 @@ struct Renderer::Impl {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     std::unique_ptr<VulkanDevice> device;
     std::unique_ptr<VulkanSwapchain> swapchain;
+    RenderSettings settings;
+    VkSampler materialSampler = VK_NULL_HANDLE; // shared by every material set
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    std::string pipelineCachePath;
 
     // Depth buffer: ONE image shared by all frames in flight — the per-frame
     // barrier in record() serializes access, so N copies buy nothing.
@@ -460,12 +469,15 @@ struct Renderer::Impl {
     bool needRecreate = false;
     bool vsync = true; // ADR-036: false asks for MAILBOX (see setVsync)
 
-    // ADR-036: GPU frame timing (2 timestamps per frame slot; none when the
-    // graphics queue has no timestamp bits) and the overlay's counters.
+    // ADR-036/038: GPU timing (kQueriesPerFrame timestamps per frame slot; none
+    // when the graphics queue has no timestamp bits) and the overlay's counters.
     VkQueryPool timestampPool = VK_NULL_HANDLE;
     float timestampPeriodNs = 0.0f;
     uint64_t timestampMask = 0;
     std::array<bool, kFramesInFlight> timestampsPending{};
+    // Which zones each slot's last recording wrote: only those are read back
+    // (one unwritten query would fail the whole read).
+    std::array<uint32_t, kFramesInFlight> zonesWritten{};
     Renderer::FrameStats stats;
     // Camera frustum planes (xyz inward normal, w offset; world space),
     // fitted in drawFrame, read by record()'s scene-pass culling.
@@ -515,7 +527,14 @@ struct Renderer::Impl {
 
     void createDepthResources();
     void destroyDepthResources();
-    void createShadowResources();
+    void createShadowImage();
+    void destroyShadowImage();
+    void createShadowSampler();
+    void createMaterialSampler();
+    void writeShadowDescriptors() const;
+    void clampSettings();
+    void loadPipelineCache();
+    void savePipelineCache() const;
     void createDescriptors();
     void createPipelineLayout();
     [[nodiscard]] VkPipeline makeScenePipeline(bool skinned) const;
@@ -534,6 +553,7 @@ struct Renderer::Impl {
     void buildMeshEntry(std::span<const Vertex> vertices, std::span<const uint32_t> indices,
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
     void recordBloom(VkCommandBuffer cmd) const;
+    class ZoneScope; // per-pass GPU timer (ADR-038)
     void record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
                 std::span<const DrawItem> items);
 };
@@ -559,11 +579,11 @@ void Renderer::Impl::createDepthResources() {
     }
 }
 
-void Renderer::Impl::createShadowResources() {
+void Renderer::Impl::createShadowImage() {
     const VkDevice dev = device->device();
     // D32 unconditionally: findDepthFormat proved depth support exists, and
     // every desktop GPU we admit (1.3+) samples D32.
-    allocateImage(*device, kShadowMapSize, kShadowMapSize, VK_FORMAT_D32_SFLOAT,
+    allocateImage(*device, settings.shadowMapSize, settings.shadowMapSize, VK_FORMAT_D32_SFLOAT,
                   VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                   shadowImage, shadowMemory, 1, kShadowCascades);
 
@@ -584,6 +604,55 @@ void Renderer::Impl::createShadowResources() {
             throw std::runtime_error("vkCreateImageView (shadow cascade) failed");
         }
     }
+}
+
+void Renderer::Impl::destroyShadowImage() {
+    const VkDevice dev = device->device();
+    vkDestroyImageView(dev, shadowView, nullptr);
+    for (const VkImageView view : shadowLayerViews) {
+        vkDestroyImageView(dev, view, nullptr);
+    }
+    vkDestroyImage(dev, shadowImage, nullptr);
+    vkFreeMemory(dev, shadowMemory, nullptr);
+}
+
+// Points set 0 binding 1 of every frame at the live shadow map.
+void Renderer::Impl::writeShadowDescriptors() const {
+    const VkDescriptorImageInfo shadowInfo{shadowSampler, shadowView,
+                                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    for (const VkDescriptorSet set : frameSets) {
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = 1;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &shadowInfo;
+        vkUpdateDescriptorSets(device->device(), 1, &write, 0, nullptr);
+    }
+}
+
+// The one sampler every material texture is read through: trilinear, repeat,
+// anisotropic where the settings and the device allow.
+void Renderer::Impl::createMaterialSampler() {
+    VkSamplerCreateInfo samplerInfo{};
+    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    samplerInfo.magFilter = VK_FILTER_LINEAR;
+    samplerInfo.minFilter = VK_FILTER_LINEAR;
+    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; // trilinear
+    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+    samplerInfo.anisotropyEnable = settings.anisotropy > 1.0f ? VK_TRUE : VK_FALSE;
+    samplerInfo.maxAnisotropy = settings.anisotropy;
+    if (vkCreateSampler(device->device(), &samplerInfo, nullptr, &materialSampler) != VK_SUCCESS) {
+        throw std::runtime_error("vkCreateSampler (material) failed");
+    }
+}
+
+void Renderer::Impl::createShadowSampler() {
+    const VkDevice dev = device->device();
 
     // Comparison sampler: LINEAR + compare = hardware 2x2 PCF per tap.
     // CLAMP_TO_BORDER with a WHITE border reads "beyond the map = lit".
@@ -686,14 +755,12 @@ void Renderer::Impl::createDescriptors() {
             GpuBuffer(*device, sizeof(FrameUbo), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         VkDescriptorBufferInfo bufferInfo{frameUbos[i].handle(), 0, sizeof(FrameUbo)};
-        VkDescriptorImageInfo shadowInfo{shadowSampler, shadowView,
-                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         constexpr VkDeviceSize kJointBytes = sizeof(glm::mat4) * Renderer::kMaxJoints;
         jointBuffers[i] =
             GpuBuffer(*device, kJointBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         VkDescriptorBufferInfo jointInfo{jointBuffers[i].handle(), 0, kJointBytes};
-        VkWriteDescriptorSet writes[3]{};
+        VkWriteDescriptorSet writes[2]{};
         writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[0].dstSet = frameSets[i];
         writes[0].dstBinding = 0;
@@ -702,18 +769,13 @@ void Renderer::Impl::createDescriptors() {
         writes[0].pBufferInfo = &bufferInfo;
         writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[1].dstSet = frameSets[i];
-        writes[1].dstBinding = 1;
+        writes[1].dstBinding = 2;
         writes[1].descriptorCount = 1;
-        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        writes[1].pImageInfo = &shadowInfo;
-        writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[2].dstSet = frameSets[i];
-        writes[2].dstBinding = 2;
-        writes[2].descriptorCount = 1;
-        writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[2].pBufferInfo = &jointInfo;
-        vkUpdateDescriptorSets(dev, 3, writes, 0, nullptr);
+        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[1].pBufferInfo = &jointInfo;
+        vkUpdateDescriptorSets(dev, 2, writes, 0, nullptr);
     }
+    writeShadowDescriptors();
 }
 
 // Allocates (once) and writes the per-material set for a texture entry.
@@ -729,7 +791,7 @@ void Renderer::Impl::writeMaterialSet(TextureEntry& entry) const {
             throw std::runtime_error("out of texture descriptor sets (kMaxTextures)");
         }
     }
-    VkDescriptorImageInfo albedoInfo{entry.texture->sampler(), entry.texture->view(),
+    VkDescriptorImageInfo albedoInfo{materialSampler, entry.texture->view(),
                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -894,7 +956,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
 
     VkPipeline result = VK_NULL_HANDLE;
     const VkResult created =
-        vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &result);
+        vkCreateGraphicsPipelines(dev, pipelineCache, 1, &pipelineInfo, nullptr, &result);
     vkDestroyShaderModule(dev, vert, nullptr); // safe: pipeline keeps its own copy
     vkDestroyShaderModule(dev, frag, nullptr);
     if (created != VK_SUCCESS) {
@@ -981,7 +1043,7 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
 
     VkPipeline result = VK_NULL_HANDLE;
     const VkResult created =
-        vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &result);
+        vkCreateGraphicsPipelines(dev, pipelineCache, 1, &pipelineInfo, nullptr, &result);
     vkDestroyShaderModule(dev, vert, nullptr);
     if (created != VK_SUCCESS) {
         throw std::runtime_error("vkCreateGraphicsPipelines (shadow) failed");
@@ -1070,7 +1132,7 @@ VkPipeline Renderer::Impl::makeSkyPipeline() const {
 
     VkPipeline result = VK_NULL_HANDLE;
     const VkResult created =
-        vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &result);
+        vkCreateGraphicsPipelines(dev, pipelineCache, 1, &pipelineInfo, nullptr, &result);
     vkDestroyShaderModule(dev, vert, nullptr);
     vkDestroyShaderModule(dev, frag, nullptr);
     if (created != VK_SUCCESS) {
@@ -1166,7 +1228,7 @@ VkPipeline Renderer::Impl::makePostPipeline(const uint32_t* fragWords, size_t fr
 
     VkPipeline result = VK_NULL_HANDLE;
     const VkResult created =
-        vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &result);
+        vkCreateGraphicsPipelines(dev, pipelineCache, 1, &pipelineInfo, nullptr, &result);
     vkDestroyShaderModule(dev, vert, nullptr);
     vkDestroyShaderModule(dev, frag, nullptr);
     if (created != VK_SUCCESS) {
@@ -1571,14 +1633,48 @@ void Renderer::Impl::recordBloom(VkCommandBuffer cmd) const {
     }
 }
 
+// Times one pass: a stamp on construction, one at end() (or destruction).
+class Renderer::Impl::ZoneScope {
+public:
+    ZoneScope(Impl& impl, VkCommandBuffer cmd, uint32_t frame, GpuZone zone)
+        : m_cmd(cmd), m_pool(impl.timestampPool), m_query(frame * kQueriesPerFrame + 2 + 2 * zone) {
+        if (m_pool != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(m_cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, m_query);
+            impl.zonesWritten[frame] |= 1u << zone;
+        }
+    }
+    ~ZoneScope() { end(); }
+    ZoneScope(const ZoneScope&) = delete;
+    ZoneScope& operator=(const ZoneScope&) = delete;
+    ZoneScope(ZoneScope&&) = delete;
+    ZoneScope& operator=(ZoneScope&&) = delete;
+
+    void end() {
+        if (m_pool != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(m_cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, m_query + 1);
+            m_pool = VK_NULL_HANDLE;
+        }
+    }
+
+private:
+    VkCommandBuffer m_cmd;
+    VkQueryPool m_pool;
+    uint32_t m_query;
+};
+
 void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
                             std::span<const DrawItem> items) {
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     vkBeginCommandBuffer(cmd, &beginInfo);
-    if (timestampPool != VK_NULL_HANDLE) { // ADR-036: GPU frame time
-        vkCmdResetQueryPool(cmd, timestampPool, frame * 2, 2);
-        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestampPool, frame * 2);
+    // ADR-036/038: GPU frame and pass times. Every stamp is BOTTOM_OF_PIPE
+    // ("all earlier work is done"), so the zones divide up the frame's time
+    // instead of overlapping each other or the previous frame.
+    const uint32_t firstQuery = frame * kQueriesPerFrame;
+    zonesWritten[frame] = 0;
+    if (timestampPool != VK_NULL_HANDLE) {
+        vkCmdResetQueryPool(cmd, timestampPool, firstQuery, kQueriesPerFrame);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool, firstQuery);
     }
 
     // Skinned draw = a skinned mesh whose palette slice fits in this frame's
@@ -1697,6 +1793,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     casters.insert(casters.end(), skinnedCasters.begin(), skinnedCasters.end());
     stats.shadowDraws = 0;
 
+    ZoneScope shadowZone(*this, cmd, frame, kZoneShadow);
     // UNDEFINED discard is fine (cleared every frame) and doubles as the
     // frame-N/N+1 execution barrier on the shared map (all layers).
     transitionImage(
@@ -1709,10 +1806,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 
+    const uint32_t shadowSize = settings.shadowMapSize;
     const VkViewport shadowViewport{
-        0.0f, 0.0f, static_cast<float>(kShadowMapSize), static_cast<float>(kShadowMapSize),
-        0.0f, 1.0f};
-    const VkRect2D shadowScissor{{0, 0}, {kShadowMapSize, kShadowMapSize}};
+        0.0f, 0.0f, static_cast<float>(shadowSize), static_cast<float>(shadowSize), 0.0f, 1.0f};
+    const VkRect2D shadowScissor{{0, 0}, {shadowSize, shadowSize}};
     if (!casters.empty()) { // set 0: the skinned shadow stage reads the joint palette
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
                                 &frameSets[frame], 0, nullptr);
@@ -1729,7 +1826,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
 
         VkRenderingInfo shadowRendering{};
         shadowRendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        shadowRendering.renderArea = {{0, 0}, {kShadowMapSize, kShadowMapSize}};
+        shadowRendering.renderArea = {{0, 0}, {shadowSize, shadowSize}};
         shadowRendering.layerCount = 1;
         shadowRendering.pDepthAttachment = &shadowDepth;
 
@@ -1761,6 +1858,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    shadowZone.end();
+    ZoneScope sceneZone(*this, cmd, frame, kZoneScene);
 
     // ---- Pass 2: the scene, from the camera, into the HDR target.
     // Cleared every frame, so UNDEFINED is honest; the source scope covers
@@ -1893,8 +1992,14 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
+    sceneZone.end();
+
     // ---- Pass 3: bloom chain (leaves bloom mip 0 sampleable either way).
-    recordBloom(cmd);
+    {
+        const ZoneScope bloomZone(*this, cmd, frame, kZoneBloom);
+        recordBloom(cmd);
+    }
+    ZoneScope compositeZone(*this, cmd, frame, kZoneComposite);
 
     // ---- Pass 4: composite into the swapchain image — bloom add, exposure,
     // ACES tone map — then the UI on top, un-tonemapped, in the same pass.
@@ -1938,6 +2043,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         uiHook->record(cmd); // editor UI draws last, crisp, over the tone-mapped scene
     }
     vkCmdEndRendering(cmd);
+    compositeZone.end();
 
     // Hand the image to the presentation engine.
     transitionImage(cmd, swapchain->image(imageIndex), VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1948,12 +2054,136 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
 
     if (timestampPool != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool,
-                            frame * 2 + 1);
+                            firstQuery + 1);
     }
     vkEndCommandBuffer(cmd);
 }
 
-Renderer::Renderer(Window& window, VulkanContext& context)
+RenderSettings RenderSettings::preset(GraphicsTier tier) {
+    switch (tier) {
+    case GraphicsTier::Low:
+        return {.tier = tier, .anisotropy = 4.0f, .shadowMapSize = 1024};
+    case GraphicsTier::Medium:
+        return {.tier = tier, .anisotropy = 8.0f, .shadowMapSize = 2048};
+    case GraphicsTier::High:
+        break;
+    }
+    return {.tier = GraphicsTier::High, .anisotropy = 16.0f, .shadowMapSize = 2048};
+}
+
+void Renderer::Impl::clampSettings() {
+    const DeviceCaps& caps = device->caps();
+    const float maxAniso = caps.samplerAnisotropy ? caps.limits.maxSamplerAnisotropy : 1.0f;
+    settings.anisotropy = std::clamp(settings.anisotropy, 1.0f, std::max(maxAniso, 1.0f));
+    settings.shadowMapSize =
+        std::clamp(settings.shadowMapSize, 256u, std::min(caps.limits.maxImageDimension2D, 8192u));
+}
+
+GraphicsTier Renderer::recommendedTier() const {
+    return m_impl->device->caps().discrete ? GraphicsTier::High : GraphicsTier::Low;
+}
+
+void Renderer::setRenderSettings(const RenderSettings& wanted) {
+    Impl& impl = *m_impl;
+    const RenderSettings old = impl.settings;
+    impl.settings = wanted;
+    impl.clampSettings();
+    const bool sampler = impl.settings.anisotropy != old.anisotropy;
+    const bool shadow = impl.settings.shadowMapSize != old.shadowMapSize;
+    if (sampler || shadow) {
+        impl.device->waitIdle(); // in-flight frames read both
+    }
+    if (sampler) {
+        vkDestroySampler(impl.device->device(), impl.materialSampler, nullptr);
+        impl.createMaterialSampler();
+        for (Impl::TextureEntry& entry : impl.textures) {
+            impl.writeMaterialSet(entry);
+        }
+    }
+    if (shadow) {
+        impl.destroyShadowImage();
+        impl.createShadowImage();
+        impl.writeShadowDescriptors();
+    }
+    FORGE_INFO("render settings: tier {}, anisotropy {}x, shadow maps {}",
+               impl.settings.tier == GraphicsTier::High     ? "high"
+               : impl.settings.tier == GraphicsTier::Medium ? "medium"
+                                                            : "low",
+               impl.settings.anisotropy, impl.settings.shadowMapSize);
+}
+
+// The driver validates cache data itself; checking the header first keeps a
+// cache from another GPU or driver from being handed over at all.
+void Renderer::Impl::loadPipelineCache() {
+    std::vector<char> data;
+    if (!pipelineCachePath.empty()) {
+        std::ifstream in(pipelineCachePath, std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (!data.empty()) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(device->physical(), &props);
+        VkPipelineCacheHeaderVersionOne header{};
+        bool usable = data.size() >= sizeof(header);
+        if (usable) {
+            std::memcpy(&header, data.data(), sizeof(header));
+            usable =
+                header.headerSize >= sizeof(header) &&
+                header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                header.vendorID == props.vendorID && header.deviceID == props.deviceID &&
+                std::memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+        }
+        if (!usable) {
+            FORGE_INFO("pipeline cache {}: from another GPU or driver, ignored", pipelineCachePath);
+            data.clear();
+        }
+    }
+    VkPipelineCacheCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    info.initialDataSize = data.size();
+    info.pInitialData = data.empty() ? nullptr : data.data();
+    if (vkCreatePipelineCache(device->device(), &info, nullptr, &pipelineCache) != VK_SUCCESS) {
+        pipelineCache = VK_NULL_HANDLE; // only costs startup time
+    } else if (!data.empty()) {
+        FORGE_INFO("pipeline cache: loaded {} bytes from {}", data.size(), pipelineCachePath);
+    }
+}
+
+// Temp file then rename: a killed process never leaves half a cache.
+void Renderer::Impl::savePipelineCache() const {
+    if (pipelineCache == VK_NULL_HANDLE || pipelineCachePath.empty()) {
+        return;
+    }
+    size_t size = 0;
+    if (vkGetPipelineCacheData(device->device(), pipelineCache, &size, nullptr) != VK_SUCCESS ||
+        size == 0) {
+        return;
+    }
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(device->device(), pipelineCache, &size, data.data()) != VK_SUCCESS) {
+        return;
+    }
+    const std::string tmp = pipelineCachePath + ".tmp";
+    bool written = false;
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), static_cast<std::streamsize>(size));
+        out.close();
+        written = !out.fail();
+    }
+    std::error_code ec;
+    if (written) {
+        std::filesystem::rename(tmp, pipelineCachePath, ec);
+    }
+    if (!written || ec) {
+        std::filesystem::remove(tmp, ec);
+        FORGE_WARN("pipeline cache: could not write {}", pipelineCachePath);
+        return;
+    }
+    FORGE_INFO("pipeline cache: saved {} bytes to {}", size, pipelineCachePath);
+}
+
+Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig& config)
     : m_impl(std::make_unique<Impl>(window, context)) {
     // GLFW picks the right platform surface extension (win32/xlib/wayland/…)
     // so we don't ifdef per OS.
@@ -1961,7 +2191,12 @@ Renderer::Renderer(Window& window, VulkanContext& context)
                                 &m_impl->surface) != VK_SUCCESS) {
         throw std::runtime_error("glfwCreateWindowSurface failed");
     }
-    m_impl->device = std::make_unique<VulkanDevice>(context.instance(), m_impl->surface);
+    m_impl->device =
+        std::make_unique<VulkanDevice>(context.instance(), m_impl->surface, config.preferGpu);
+    m_impl->settings = RenderSettings::preset(recommendedTier());
+    m_impl->clampSettings();
+    m_impl->pipelineCachePath = config.pipelineCachePath;
+    m_impl->loadPipelineCache();
 
     const VkExtent2D extent = framebufferExtent(window);
     m_impl->swapchain = std::make_unique<VulkanSwapchain>(*m_impl->device, m_impl->surface,
@@ -1984,7 +2219,7 @@ Renderer::Renderer(Window& window, VulkanContext& context)
             VkQueryPoolCreateInfo queryInfo{};
             queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
             queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            queryInfo.queryCount = kFramesInFlight * 2;
+            queryInfo.queryCount = kFramesInFlight * kQueriesPerFrame;
             if (vkCreateQueryPool(m_impl->device->device(), &queryInfo, nullptr,
                                   &m_impl->timestampPool) != VK_SUCCESS) {
                 m_impl->timestampPool = VK_NULL_HANDLE; // overlay shows no GPU time
@@ -1993,7 +2228,9 @@ Renderer::Renderer(Window& window, VulkanContext& context)
             m_impl->timestampMask = bits >= 64 ? ~0ull : ((1ull << bits) - 1ull);
         }
     }
-    m_impl->createShadowResources();
+    m_impl->createShadowImage();
+    m_impl->createShadowSampler();
+    m_impl->createMaterialSampler(); // before any texture's set is written
     m_impl->createDescriptors();
     m_impl->createPipelineLayout();
     m_impl->pipeline = m_impl->makeScenePipeline(false);
@@ -2016,8 +2253,8 @@ Renderer::Renderer(Window& window, VulkanContext& context)
                "{} x {}x{} shadow cascades to {} m, RGBA16F HDR scene + {}-mip bloom + "
                "ACES composite, checker placeholder as texture 0",
                m_impl->depthFormat == VK_FORMAT_D32_SFLOAT ? "D32_SFLOAT" : "D+S fallback",
-               kFramesInFlight, kShadowCascades, kShadowMapSize, kShadowMapSize, kShadowFar,
-               m_impl->bloomViews.size());
+               kFramesInFlight, kShadowCascades, m_impl->settings.shadowMapSize,
+               m_impl->settings.shadowMapSize, kShadowFar, m_impl->bloomViews.size());
 }
 
 Renderer::~Renderer() {
@@ -2047,12 +2284,10 @@ Renderer::~Renderer() {
         vkDestroyDescriptorSetLayout(dev, m_impl->frameSetLayout, nullptr);
         vkDestroyDescriptorSetLayout(dev, m_impl->materialSetLayout, nullptr);
         vkDestroySampler(dev, m_impl->shadowSampler, nullptr);
-        vkDestroyImageView(dev, m_impl->shadowView, nullptr);
-        for (const VkImageView view : m_impl->shadowLayerViews) {
-            vkDestroyImageView(dev, view, nullptr);
-        }
-        vkDestroyImage(dev, m_impl->shadowImage, nullptr);
-        vkFreeMemory(dev, m_impl->shadowMemory, nullptr);
+        vkDestroySampler(dev, m_impl->materialSampler, nullptr);
+        m_impl->destroyShadowImage();
+        m_impl->savePipelineCache();
+        vkDestroyPipelineCache(dev, m_impl->pipelineCache, nullptr);
         m_impl->textures.clear(); // VulkanTextures need the device alive
         m_impl->meshes.clear();   // ditto for their GpuBuffers
         for (auto& ubo : m_impl->frameUbos) {
@@ -2215,11 +2450,23 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     vkWaitForFences(dev, 1, &impl.inFlight[frame], VK_TRUE, UINT64_MAX);
     // This slot's previous submit is done: its timestamps are final.
     if (impl.timestampsPending[frame]) {
-        uint64_t stamps[2] = {0, 0};
-        if (vkGetQueryPoolResults(dev, impl.timestampPool, frame * 2, 2, sizeof(stamps), stamps,
-                                  sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            impl.stats.gpuMs = static_cast<float>((stamps[1] - stamps[0]) & impl.timestampMask) *
-                               impl.timestampPeriodNs * 1e-6f;
+        const uint32_t firstQuery = frame * kQueriesPerFrame;
+        // Milliseconds between the query pair at `query`, or -1.
+        const auto pairMs = [&](uint32_t query) {
+            uint64_t stamps[2] = {0, 0};
+            if (vkGetQueryPoolResults(dev, impl.timestampPool, query, 2, sizeof(stamps), stamps,
+                                      sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+                return -1.0f;
+            }
+            return static_cast<float>((stamps[1] - stamps[0]) & impl.timestampMask) *
+                   impl.timestampPeriodNs * 1e-6f;
+        };
+        if (const float total = pairMs(firstQuery); total >= 0.0f) {
+            impl.stats.gpuMs = total;
+        }
+        for (uint32_t z = 0; z < kZoneCount; ++z) {
+            const bool written = (impl.zonesWritten[frame] & (1u << z)) != 0;
+            impl.stats.zoneMs[z] = written ? pairMs(firstQuery + 2 + 2 * z) : -1.0f;
         }
     }
 
@@ -2289,8 +2536,8 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
             const float uniformSplit = nearZ + (farZ - nearZ) * p;
             const float sliceFar =
                 kCascadeSplitLambda * logSplit + (1.0f - kCascadeSplitLambda) * uniformSplit;
-            impl.cascades[c] =
-                fitCascade(impl.lightRot, camera.position, forward, sliceNear, sliceFar, k);
+            impl.cascades[c] = fitCascade(impl.lightRot, camera.position, forward, sliceNear,
+                                          sliceFar, k, impl.settings.shadowMapSize);
             sliceNear = sliceFar;
         }
         // The frustum [nearZ, farZ] in light space, as an AABB (caster culling).

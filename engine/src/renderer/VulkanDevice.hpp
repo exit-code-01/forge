@@ -11,12 +11,24 @@
 #include "VulkanCommon.hpp"
 
 #include <cstdint>
+#include <string>
 
 namespace forge {
 
+// What the chosen GPU offers, and which optional features were enabled.
+struct DeviceCaps {
+    bool discrete = false;
+    bool samplerAnisotropy = false;
+    bool textureCompressionBC = false;
+    bool sampledImageArrayDynamicIndexing = false;
+    VkPhysicalDeviceLimits limits{};
+};
+
 class VulkanDevice {
 public:
-    VulkanDevice(VkInstance instance, VkSurfaceKHR surface); // throws if no eligible GPU
+    // Throws if no eligible GPU. preferGpu: case-insensitive substring of the
+    // device name that wins over the score when an eligible GPU matches.
+    VulkanDevice(VkInstance instance, VkSurfaceKHR surface, const std::string& preferGpu = {});
     ~VulkanDevice();
 
     VulkanDevice(const VulkanDevice&) = delete;
@@ -31,6 +43,8 @@ public:
     [[nodiscard]] uint32_t graphicsFamily() const { return m_graphicsFamily; }
     [[nodiscard]] uint32_t presentFamily() const { return m_presentFamily; }
 
+    [[nodiscard]] const DeviceCaps& caps() const { return m_caps; }
+
     void waitIdle() const;
 
 private:
@@ -40,6 +54,7 @@ private:
     VkQueue m_presentQueue = VK_NULL_HANDLE;
     uint32_t m_graphicsFamily = 0;
     uint32_t m_presentFamily = 0;
+    DeviceCaps m_caps;
 };
 
 } // namespace forge
