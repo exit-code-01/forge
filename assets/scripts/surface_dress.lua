@@ -144,6 +144,19 @@ function SURFACE_DRESS(K)
     put("srf_mast", 438, 6.0, 30, 0, 1.0, nil)
     put("srf_generator", 439.5, 6.0, 22, 0, 0.8, nil)
 
+    -- ---- grass (tools/gen_grass.py): a torn turf edge over the paths, and blade patches near the player
+    put("srf_terr_fringe", 400, 0, 0, 0, 1)
+    if forge.include("assets/scripts/surface_grass.lua") and SURFACE_GRASS then
+        for model, g in pairs(SURFACE_GRASS) do
+            for i = 1, forge.scene.has_model(model) and #g or 0, 5 do
+                n = n + 1
+                forge.scene.spawn("Grass " .. n, vec3(g[i], g[i + 1], g[i + 2]), vec3(g[i + 4], g[i + 4], g[i + 4]),
+                                  vec3(0, 0, 0), "", false, model, { yaw = g[i + 3], draw_distance = 26, shadow = false })
+            end
+        end
+        SURFACE_GRASS = nil
+    end
+
     -- ---- ground cover: clustered bushes, tufts and plants (no colliders)
     local R = lcg(31)
     local COVER = { "srf_bush_a", "srf_bush_large", "srf_bush_detailed", "srf_grass_tuft",

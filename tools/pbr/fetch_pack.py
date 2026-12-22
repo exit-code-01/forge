@@ -68,6 +68,8 @@ def one(m):
         orm = np.stack([load(ao, "L", n) if ao else np.ones((n, n), np.float32), load(find(d, "Roughness"), "L", n), load(me, "L", n) if me else np.zeros((n, n), np.float32)], -1)
     if name == 'pbr_wall_concrete':  # the scan is sandy; pull it to a cool grey
         g = (a @ np.array([.2126, .7152, .0722], np.float32))[..., None]; a = np.clip((g + (a - g) * .25) * np.array([.96, 1., 1.05], np.float32), 0, 1)
+    if name == 'pbr_rock':  # rust-red veins read as embers in the shade: keep the shapes, drop most of the hue
+        g = (a @ np.array([.2126, .7152, .0722], np.float32))[..., None]; a = np.clip(g + (a - g) * .30, 0, 1)
     if neutral:  # keep the wear, drop the hue: tint supplies the colour per draw
         lum = (a @ np.array([.2126, .7152, .0722], np.float32)); paint = 1 - np.clip(orm[..., 2], 0, 1)
         lum = lum * (0.72 / max(float((lum * paint).sum() / max(paint.sum(), 1)), 1e-3))
