@@ -10,6 +10,7 @@
 
 #include "VulkanCommon.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -20,6 +21,7 @@ struct DeviceCaps {
     bool discrete = false;
     bool samplerAnisotropy = false;
     bool textureCompressionBC = false;
+    bool storageFormats = false; // shaders can write R8 and RG16F images, among others (for AO)
     VkPhysicalDeviceLimits limits{};
 };
 
@@ -63,5 +65,20 @@ private:
     DeviceCaps m_caps;
     VkPhysicalDeviceMemoryProperties m_memory{};
 };
+
+namespace vkutil {
+
+// Throws on failure. Destroy it once the pipelines that use it exist.
+[[nodiscard]] VkShaderModule makeShaderModule(VkDevice device, const uint32_t* words,
+                                              size_t byteSize);
+
+// 2D image + memory (depth buffer, shadow map, HDR and AO targets):
+// device-local, or any other memory the image can live in when that is full.
+// Throws on failure.
+void allocateImage(const VulkanDevice& device, uint32_t width, uint32_t height, VkFormat format,
+                   VkImageUsageFlags usage, VkImage& outImage, VkDeviceMemory& outMemory,
+                   uint32_t mipLevels = 1, uint32_t arrayLayers = 1);
+
+} // namespace vkutil
 
 } // namespace forge

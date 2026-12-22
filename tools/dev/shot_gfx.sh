@@ -1,8 +1,8 @@
 #!/bin/bash
 # Screenshots the ten views of shot_gfx.lua into <outdir>. Runs in its own folder
 # build/_run/shot (assets junction, throwaway settings), so the player's
-# settings.ini and saves are untouched. Needs the NVIDIA GPU: gui.py captures
-# are blank on the AMD one. gui.py finds the window by its title, so this run
+# settings.ini and saves are untouched. Meant for the NVIDIA GPU: gui.py captures
+# of the AMD one have come out blank at times. gui.py finds the window by its title, so this run
 # gets its own (FORGE_TITLE, default "Forge shots").
 # usage (Git Bash): tools/dev/shot_gfx.sh <outdir>   env: FORGE_EXE, FORGE_GFX...
 #   FORGE_SHOT_LUA     other views than shot_gfx.lua ("T> SHOT <n>_<name>" lines, then "T> DONE")

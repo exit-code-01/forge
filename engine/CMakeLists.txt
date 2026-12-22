@@ -19,6 +19,10 @@ set(FORGE_SHADERS
     kBloomUpFrag bloom_up.frag
     kCompositeFrag composite.frag
     kSkyFrag sky.frag
+    kDepthMipsComp depth_mips.comp
+    kGtaoComp gtao.comp
+    kGtaoBlurComp gtao_blur.comp
+    kGtaoUpsampleComp gtao_upsample.comp
 )
 set(FORGE_SHADER_SOURCES ${FORGE_SHADERS})
 list(FILTER FORGE_SHADER_SOURCES INCLUDE REGEX "\\.")
@@ -45,6 +49,7 @@ add_library(forge_engine STATIC
     src/renderer/VulkanSwapchain.cpp
     src/renderer/VulkanBuffer.cpp
     src/renderer/VulkanTexture.cpp
+    src/renderer/AmbientOcclusion.cpp
     src/renderer/Renderer.cpp
     src/renderer/Model.cpp
     src/anim/Animator.cpp

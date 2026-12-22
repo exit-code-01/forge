@@ -429,6 +429,7 @@ struct GameSettings {
     bool vsync = true;        // ADR-037: on (FIFO) by default; off = MAILBOX where the GPU has it
     bool showFps = false;     // ADR-036: the F3 frame-time overlay
     std::string gfx = "auto"; // ADR-038: auto | low | medium | high
+    bool ao = true;           // ADR-038: ambient occlusion; off only by hand in the file
     int savedCheckpoint = 1;  // legacy Continue (pre save slots): >1 and no save file
     // Script-owned numbers (best time, data cores...) via forge.game.save.
     std::map<std::string, double> values;
@@ -497,6 +498,8 @@ GameSettings loadSettings(const char* path) {
                 if (validGfx(value)) {
                     s.gfx = value;
                 }
+            } else if (key == "ao") {
+                s.ao = value == "1";
             } else if (key == "checkpoint") {
                 s.savedCheckpoint = std::max(1, std::stoi(value));
             } else if (!key.empty()) {
@@ -518,6 +521,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "vsync=" << (s.vsync ? 1 : 0) << "\n"
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
         << "gfx=" << s.gfx << "\n"
+        << "ao=" << (s.ao ? 1 : 0) << "\n"
         << "checkpoint=" << s.savedCheckpoint << "\n";
     for (const auto& [key, value] : s.values) {
         out << key << "=" << value << "\n";
@@ -796,11 +800,26 @@ int main() {
             }
         }
 
+        // FORGE_AO=0|1 overrides ambient occlusion for this run; FORGE_AO=only
+        // shows nothing else (a debug view).
+        const std::string aoEnv = envOr("FORGE_AO", "");
+        const bool sessionAo = aoEnv.empty() ? settings.ao : aoEnv != "0";
+
         // Declaration order == destruction order: renderer dies before the
         // context, context before the window. Do not reorder.
         std::unique_ptr<forge::VulkanContext> vulkan;
         std::unique_ptr<forge::Renderer> renderer;
         std::unique_ptr<forge::EditorUi> ui; // declared AFTER renderer: dies first
+        // This run's quality settings, from the graphics tier it is set to.
+        const auto renderSettings = [&]() {
+            auto wanted =
+                forge::RenderSettings::preset(gfxTier(sessionGfx, renderer->recommendedTier()));
+            if (!sessionAo) {
+                wanted.aoSlices = 0;
+            }
+            wanted.showAo = aoEnv == "only";
+            return wanted;
+        };
         try {
             vulkan = std::make_unique<forge::VulkanContext>(window.requiredVulkanExtensions());
             const forge::RendererConfig rendererConfig{
@@ -813,8 +832,7 @@ int main() {
                            "(reinstalling the GPU driver is the usual fix); FORGE_GPU=<name> "
                            "picks among the listed GPUs");
             }
-            renderer->setRenderSettings(
-                forge::RenderSettings::preset(gfxTier(sessionGfx, renderer->recommendedTier())));
+            renderer->setRenderSettings(renderSettings());
             // ADR-036 (rebuilt at the first frame). FORGE_VSYNC=0|1 overrides the
             // setting for this run only (never written back to settings.ini).
             const std::string vsyncEnv = envOr("FORGE_VSYNC", "");
@@ -1500,7 +1518,7 @@ int main() {
             // Reserved keys belong to the host's own settings.
             if (key == "sensitivity" || key == "invert_y" || key == "volume" ||
                 key == "fullscreen" || key == "checkpoint" || key == "vsync" || key == "show_fps" ||
-                key == "gfx" || key.find('=') != std::string::npos) {
+                key == "gfx" || key == "ao" || key.find('=') != std::string::npos) {
                 return;
             }
             const auto it = settings.values.find(key);
@@ -2278,10 +2296,14 @@ int main() {
                                   w.gpuMs / n, w.waitMs / n, rs ? rs->drawn : 0u,
                                   rs ? rs->items : 0u, rs ? rs->sceneBatches : 0u,
                                   rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u);
-                    std::snprintf(
-                        lines[3], sizeof(lines[3]), "gpu  sh %.2f  sc %.2f  bl %.2f  co %.2f",
-                        w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZoneScene] / n,
-                        w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n);
+                    const auto zone = [&](forge::GpuZone z) {
+                        return static_cast<double>(w.zoneMs[z] / n);
+                    };
+                    std::snprintf(lines[3], sizeof(lines[3]),
+                                  "gpu  sh %.2f  pre %.2f  ao %.2f  sc %.2f  bl %.2f  co %.2f",
+                                  zone(forge::kZoneShadow), zone(forge::kZonePrepass),
+                                  zone(forge::kZoneAo), zone(forge::kZoneScene),
+                                  zone(forge::kZoneBloom), zone(forge::kZoneComposite));
                     float width = 0.0f;
                     for (const char* l : lines) {
                         width = std::max(width, ImGui::CalcTextSize(l).x);
@@ -2467,8 +2489,7 @@ int main() {
                                 ((at + (dir < 0 ? -1 : 1)) % size + size) % size)];
                             settings.gfx = sessionGfx; // the player's choice is what persists
                             if (renderer) {
-                                renderer->setRenderSettings(forge::RenderSettings::preset(
-                                    gfxTier(sessionGfx, renderer->recommendedTier())));
+                                renderer->setRenderSettings(renderSettings());
                             }
                             saveSettings(kSettingsPath, settings);
                         };
@@ -3016,6 +3037,7 @@ int main() {
                     look.material = mr.material;
                     look.stateMaterial = mr.stateMaterial;
                     look.anchor = mr.anchor;
+                    look.viewModel = e == gloveEntity;
                     if (e == aimEntity) {
                         look.highlight = {0.30f, 0.19f, 0.05f}; // "the glove will grab"
                     }
@@ -3088,12 +3110,14 @@ int main() {
                     const glm::vec3 eye = camera.position;
                     FORGE_INFO("perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
                                "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
-                               "{:.2f} (sh {:.2f} sc {:.2f} bl {:.2f} co {:.2f}) | items {} "
+                               "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} bl {:.2f} co "
+                               "{:.2f}) | items {} "
                                "drawn {} in {} shadow {} in {} {} | at "
                                "({:.0f} {:.0f} {:.0f})",
                                w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
                                w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
-                               w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZoneScene] / n,
+                               w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZonePrepass] / n,
+                               w.zoneMs[forge::kZoneAo] / n, w.zoneMs[forge::kZoneScene] / n,
                                w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
                                rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u,
                                rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u,

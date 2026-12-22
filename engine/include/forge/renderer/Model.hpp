@@ -91,6 +91,7 @@ struct ModelLook {
     MaterialHandle stateMaterial{};
     glm::vec3 anchor{0.0f};    // DrawItem::anchor
     glm::vec3 highlight{0.0f}; // glow added to every part, state parts or not
+    bool viewModel = false;    // DrawItem::viewModel
 };
 
 // File-backed images already on the GPU, by normalized path and kind: pass the

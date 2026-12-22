@@ -5,7 +5,9 @@
 layout(location = 2) in vec2 vUv;
 layout(location = 4) in vec3 vProjPos;    // projected maps: metres, object axes
 layout(location = 5) in vec3 vProjNormal; // ...and the normal in those axes
-layout(location = 9) flat in uint vMaterial; // the same for a whole draw
+layout(location = 9) flat in uint vMaterial; // the same for a whole draw; top bit: no AO
+
+uint materialIndex() { return vMaterial & 0x7FFFFFFFu; }
 
 // Every texture (ADR-038). Indices come from the draw's material, which is the
 // same for all instances of one draw, so no nonuniform indexing is needed.

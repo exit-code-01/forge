@@ -123,6 +123,9 @@ struct DrawItem {
     // keep it: unmoved neighbours then line up, and a moving object carries
     // its texture along.
     glm::vec3 anchor{0.0f};
+    // The first-person tool in front of the camera: it takes no part in
+    // ambient occlusion, or it would drag a dark outline over the world.
+    bool viewModel = false;
 };
 
 // A local omni light: inverse-square-ish falloff windowed to zero at `radius`.
@@ -163,6 +166,12 @@ struct RenderSettings {
     GraphicsTier tier = GraphicsTier::High;
     float anisotropy = 16.0f;      // clamped to the device limit; 1 = off
     uint32_t shadowMapSize = 2048; // per cascade
+    // Ambient occlusion: directions per pixel (0 = off) and depth samples along
+    // each side of one, at the full or half the resolution.
+    uint32_t aoSlices = 2;
+    uint32_t aoSteps = 4;
+    bool aoHalfSize = false;
+    bool showAo = false; // debug view: the occlusion alone, white = open
     [[nodiscard]] static RenderSettings preset(GraphicsTier tier);
 };
 
@@ -173,7 +182,15 @@ struct RendererConfig {
 };
 
 // The timed GPU passes (FrameStats::zoneMs).
-enum GpuZone : uint32_t { kZoneShadow, kZoneScene, kZoneBloom, kZoneComposite, kZoneCount };
+enum GpuZone : uint32_t {
+    kZoneShadow,
+    kZonePrepass, // depth of the scene, before it is shaded
+    kZoneAo,      // ambient occlusion from that depth
+    kZoneScene,
+    kZoneBloom,
+    kZoneComposite,
+    kZoneCount
+};
 
 class Renderer {
 public:
@@ -262,7 +279,8 @@ public:
     // (normal up) and the ground bounce below (normal down), linear HDR,
     // multiplied by albedo. The DEFAULT is derived from the key light (a
     // small floor plus ~3 % of setLighting's colour) — right for the
-    // facility's rooms, near-black outdoors. `weight` blends from that
+    // facility's rooms, near-black outdoors. Metals and smooth surfaces mirror
+    // the same two colours instead (ADR-038). `weight` blends from that
     // default (0) to exactly these colours (1), for location cross-fades.
     // Persists until changed; resetAmbient() restores the default.
     void setAmbient(glm::vec3 sky, glm::vec3 ground, float weight = 1.0f);
@@ -274,10 +292,11 @@ public:
     static constexpr uint32_t kMaxJoints = 2048;
 
     // Renders and presents one frame: shadow pass (3 cascades, each drawing
-    // the items whose bounds reach it, ADR-033), then the lit scene (then
-    // the UI hook, if set). Safe to call when minimized
-    // (no-op) or with an empty span. `joints` is this frame's skinning
-    // palette (model-space matrices) that DrawItem::jointOffset indexes.
+    // the items whose bounds reach it, ADR-033), the scene's depth, ambient
+    // occlusion from it, then the lit scene (then the UI hook, if set). Safe
+    // to call when minimized (no-op) or with an empty span. `joints` is this
+    // frame's skinning palette (model-space matrices) that
+    // DrawItem::jointOffset indexes.
     void drawFrame(const Camera& camera, std::span<const DrawItem> items,
                    std::span<const glm::mat4> joints = {});
 
@@ -291,7 +310,7 @@ public:
         float gpuMs = -1.0f;
         // Per-pass GPU time, indexed by GpuZone, from the same frame as gpuMs;
         // -1 = not measured.
-        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f};
+        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
         uint32_t items = 0;         // DrawItems handed in
         uint32_t drawn = 0;         // ...that survived the camera frustum
         uint32_t sceneBatches = 0;  // instanced draw calls those took (ADR-038)

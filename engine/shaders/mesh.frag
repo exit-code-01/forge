@@ -29,6 +29,8 @@ layout(location = 8) flat in vec4 vTint;     // rgb: albedo multiplier, a: metal
 // One layer per cascade. Comparison sampler: each tap returns 1 (lit) or 0
 // (occluded), and LINEAR filtering gives hardware 2x2 PCF per tap for free.
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadowMap;
+// Ambient occlusion of the pixel (R5): 1 = open. Plain white while it is off.
+layout(set = 0, binding = 6) uniform sampler2D uAo;
 
 layout(location = 0) out vec4 outColor;
 
@@ -187,6 +189,57 @@ vec3 mappedNormal(GpuMaterial mat, MapCoord c, vec3 n) {
     return normalize(t * xy.x + b * xy.y + n * z);
 }
 
+// The share of light from all around that a surface mirrors: x scales f0, y is
+// added to it (Karis 2014, an analytic fit of the split-sum BRDF table).
+vec2 environmentBrdf(float ndotv, float roughness) {
+    vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
+    return vec2(-1.04, 1.04) * a + r.zw;
+}
+
+// How much light is left where `open` of it arrives directly: inside a corner it
+// bounces on, the more the paler the walls (Jimenez et al. 2016).
+vec3 withBounces(float open, vec3 color) {
+    vec3 a = 2.0404 * color - 0.3324;
+    vec3 b = -4.7951 * color + 0.6417;
+    vec3 c = 2.7552 * color + 0.6903;
+    return max(vec3(open), ((open * a + b) * open + c) * open);
+}
+
+// Light from all around: the hemisphere's two colours, received by matte
+// surfaces and mirrored by metals and smooth ones. occlusion: how much of it
+// arrives (1 = all).
+vec3 ambientLight(vec3 n, vec3 geoNormal, vec3 v, vec3 albedo, vec3 f0, float roughness,
+                  float metallic, float occlusion) {
+    vec3 ground = frame.ambientGround.rgb;
+    vec3 sky = frame.ambientSky.rgb;
+    vec3 received = mix(ground, sky, n.y * 0.5 + 0.5);
+
+    // The two colours mean a bright upper and a dim lower half: rough surfaces
+    // mix them like a matte one does, smooth ones show the horizon between them.
+    float ndotv = clamp(dot(n, v), 0.0, 1.0);
+    vec3 r = reflect(-v, n);
+    float up = clamp(r.y * mix(3.0, 1.0, roughness) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 mirrored = mix(ground, sky, up);
+    vec2 env = environmentBrdf(ndotv, roughness);
+    vec3 specular = f0 * env.x + env.y;
+    // Light that leaves a rough metal only after several bounces, which the
+    // table leaves out (Turquin 2019): without it rough metals turn grey.
+    specular *= 1.0 + f0 * (1.0 / max(env.x + env.y, 0.05) - 1.0);
+
+    // Occlusion was measured for the whole hemisphere; a mirror looks at a
+    // small part of it (Lagarde 2014). Nor can a bump mirror what is below the
+    // surface it sits on.
+    float mirroredOpen =
+        clamp(pow(ndotv + occlusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + occlusion, 0.0, 1.0);
+    float above = clamp(1.0 + dot(r, geoNormal), 0.0, 1.0);
+    mirroredOpen *= above * above;
+
+    vec3 matte = albedo * (1.0 - metallic) * (1.0 - specular);
+    return received * matte * withBounces(occlusion, albedo) +
+           mirrored * specular * withBounces(mirroredOpen, f0);
+}
+
 // What the material's maps say here. Maps it does not have stay 0.
 struct Texels {
     vec4 base; // _SRGB format: the sampler hands us LINEAR colour, no manual pow(2.2)
@@ -210,7 +263,7 @@ void readMaps(GpuMaterial mat, MapCoord c, vec3 n, float weight, inout Texels te
 }
 
 void main() {
-    GpuMaterial mat = materials[vMaterial];
+    GpuMaterial mat = materials[materialIndex()];
     vec3 geoNormal = normalize(vWorldNormal); // the surface's own; n adds the normal map
     Texels texels = Texels(vec4(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
     if ((mat.flags.x & kMatTriplanar) != 0u) {
@@ -300,9 +353,17 @@ void main() {
 
     // Hemisphere ambient: sky tint from above, ground bounce from below.
     // Shadows kill direct light only, so this is what gives shadowed
-    // interiors their form.
-    vec3 ambient = mix(frame.ambientGround.rgb, frame.ambientSky.rgb, n.y * 0.5 + 0.5);
-    color += ambient * albedo * occlusion;
+    // interiors their form. Only here does ambient occlusion count: the
+    // material's own (cracks in its map) or the scene's, whichever is darker.
+    float open = 1.0;
+    if ((vMaterial >> 31) == 0u) {
+        open = textureLod(uAo, gl_FragCoord.xy * frame.screen.xy, 0.0).r;
+    }
+    if (frame.screen.z > 0.5) { // debug view
+        outColor = vec4(vec3(open), 1.0);
+        return;
+    }
+    color += ambientLight(n, geoNormal, v, albedo, f0, roughness, metallic, min(occlusion, open));
 
     // Exponential distance fog, in linear HDR (before any tone mapping).
     float density = frame.fogColor.a;

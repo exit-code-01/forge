@@ -8,8 +8,9 @@ struct GpuInstance {
     vec4 emissive;  // 128  rgb: linear HDR radiance, a: roughness override (< 0 = material's)
     vec4 tint;      // 144  rgb: albedo multiplier, a: metallic override (< 0 = material's)
     vec4 anchor;    // 160  xyz: box-projection anchor (spawn position in object axes)
-    uvec4 ids;      // 176  x: material, y: joint offset, z: previous joint offset, w: flags
+    uvec4 ids;      // 176  x: material, y: joint offset, z: previous joint offset, w: kInst*
 };                  // 192
+const uint kInstNoAo = 1u; // stands outside ambient occlusion (the glove, light sources)
 
 struct GpuMaterial {
     vec4 baseColor; //  0  rgb: factor, a: alpha cutoff (0 = no test)

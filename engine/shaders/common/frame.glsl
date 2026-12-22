@@ -27,5 +27,6 @@ layout(set = 0, binding = 0) uniform FrameData {
     mat4 cascadeViewProj[kCascades]; // world -> cascade light clip (xy -1..1, z 0..1)
     vec4 cascadeTexel;   // xyz: world size of one shadow texel per cascade
     vec4 shadowParams;   // x: fade start (m), y: fade end (m), z: blend band (uv), w: normal offset (texels)
+    vec4 screen;         // xy: 1 / the scene's size in pixels, z: 1 = show ambient occlusion
 }
 frame;

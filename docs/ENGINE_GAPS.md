@@ -92,8 +92,8 @@ filled from the ADR log so the ledger is complete.
   feed ambient lighting (no IBL). Not yet costed.
 - **Shadow texel snapping** — CLOSED by ADR-033: each cascade is snapped
   to whole texels in a light space that only rotates with the light.
-- **Renderer items still missing from the graphics bar** — SSAO and decals.
-  Neither is in the engine yet, and neither is scheduled. Not yet costed.
+- **Renderer items still missing from the graphics bar** — ambient occlusion:
+  CLOSED by ADR-038 (R5). Decals are not in the engine yet. Not yet costed.
 - **Slopes, rotated colliders, terrain** (found week 15, the Surface) —
   colliders are axis-aligned boxes; `setRotation` is visual only, so every
   rise on the Surface is 0.25-0.3 m stairs or 1 m jump ledges, and cliffs are
@@ -122,8 +122,8 @@ filled from the ADR log so the ledger is complete.
 - **Outdoor shadows and ambient** (week 15) — CLOSED by ADR-033: three
   cascades reach 72 m (fade from 60 m); ambient is script-settable. Still
   open: thin casters (cables, wires) alias into dashed shadows in the far
-  cascade (~8 cm texels); no contact-hardening or sky occlusion (a face under
-  an overhang gets the full sky ambient).
+  cascade (~8 cm texels); no contact-hardening. Sky occlusion reaches 0.8 m
+  (ADR-038, R5): deep under a wide overhang a face still gets the full sky ambient.
 - **Alpha-tested foliage** — CLOSED by ADR-038 (see "Alpha modes" above); the
   Surface kits were chosen solid for that reason (no cards). Light does not pass
   through leaves yet: a crown is dark on the side away from the sun.

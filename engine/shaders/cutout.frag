@@ -7,7 +7,7 @@
 #include "common/surface.glsl"
 
 void main() {
-    GpuMaterial mat = materials[vMaterial];
+    GpuMaterial mat = materials[materialIndex()];
     if (surfaceAlpha(mat) < mat.baseColor.a) {
         discard;
     }

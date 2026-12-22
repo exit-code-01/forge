@@ -178,6 +178,7 @@ void appendModelDraws(std::vector<DrawItem>& out, const Model& model, const glm:
         item.roughness = look.roughness;
         item.metallic = look.metallic;
         item.anchor = look.anchor;
+        item.viewModel = look.viewModel;
         item.jointOffset = part.skinned ? jointOffset : DrawItem::kNoJoints;
         if (part.authored && !(look.textureOverride && takesLook)) {
             item.texture = part.texture;
