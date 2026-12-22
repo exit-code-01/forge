@@ -1,4 +1,4 @@
-"""GUI drive helper for the renderer work (window titled "Forge Sandbox").
+"""GUI drive helper: the window titled $FORGE_TITLE (default "Forge Sandbox").
 
   python gui.py cap <out.png>          screenshot of the client area
   python gui.py key <name> [hold_ms]   single letter, or space/tab/enter/esc/f11/up/down/left/right
@@ -8,6 +8,7 @@
   python gui.py rect                   print client rect
 """
 import ctypes
+import os
 import sys
 import time
 from ctypes import wintypes
@@ -17,7 +18,7 @@ user32.SetProcessDPIAware()
 user32.FindWindowW.restype = wintypes.HWND
 user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
 
-TITLE = "Forge Sandbox"
+TITLE = os.environ.get("FORGE_TITLE") or "Forge Sandbox"
 
 
 def find():

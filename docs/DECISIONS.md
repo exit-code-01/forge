@@ -1468,3 +1468,37 @@ GPU about 0.1 ms; its record above says unchanged.
 
 The first material set (nine texture sets, new models) takes 259 MiB of texture memory at
 full size, 89 MiB at half size.
+
+### Alpha cutout, double-sided surfaces, triplanar projection
+
+**Context.** glTF `alphaMode` MASK and `doubleSided` were ignored, so foliage cards
+drew as solid sheets that vanished from behind. Box projection switches plane in
+one step, which shows as a cut across smooth rock and terrain.
+
+**Decision.**
+- `MaterialDesc::alphaCutoff` leaves holes where the base colour map's alpha is below
+  it, in the scene and in the shadow maps, static and skinned. Cutouts have their own
+  pipelines (a specialization constant in `mesh.frag`, `cutout.frag` for depth-only
+  passes), so opaque draws never carry a discard and keep the early depth test.
+  They draw last, a run per material.
+- `common/surface.glsl` holds where the maps lie on a fragment, shared by `mesh.frag`
+  and `cutout.frag`: a hole is the same hole in every pass, projected maps included.
+- `TextureKind::Cutout`: mip levels made on the CPU. Each level's alpha is scaled until
+  the share of texels that pass the cutoff is that of the full image, so a tree keeps
+  its leaves at a distance; colours count by their alpha, so holes do not bleed.
+- `MaterialDesc::doubleSided` turns culling off (dynamic state, no extra pipelines).
+  Seen from behind, the normal flips toward the viewer, except on cutouts, where it
+  stays as authored: foliage normals are bent outward so a crown shades as one shape.
+  `backNormal` (`back_normals` in materials.ini) overrides that.
+- The glTF importer reads all of this. A MASK material uses the file's own roughness
+  and metallic (the engine's defaults are for painted boxes). BLEND still draws opaque.
+- `Mapping::Triplanar` (`mapping = triplanar`): box projection's metres and anchor, but
+  up to three planes blended by the 8th power of the normal. A plane under 4 % is not
+  sampled, so a face within 34 degrees of an axis costs what box costs. Each plane's
+  normal map bends the surface's own normal, in that plane's directions.
+
+**Consequences.** Without such materials the ten `shot_gfx` views match the old build
+within 0.07 of 255 on average. GPU time at 1920x1080 is unchanged on the discrete GPU
+(within 0.05 ms) and 0.1 to 0.3 ms higher on the integrated one. Half the props in the
+repo are exported as double-sided although they are closed; their hidden back faces
+are now drawn. Alpha-tested edges shimmer a little until anti-aliasing (R8).

@@ -11,6 +11,9 @@ set(FORGE_SHADERS
     kShadowVert shadow.vert
     kMeshSkinnedVert mesh_skinned.vert
     kShadowSkinnedVert shadow_skinned.vert
+    kShadowCutoutVert shadow_cutout.vert
+    kShadowCutoutSkinnedVert shadow_cutout_skinned.vert
+    kCutoutFrag cutout.frag
     kFullscreenVert fullscreen.vert
     kBloomDownFrag bloom_down.frag
     kBloomUpFrag bloom_up.frag

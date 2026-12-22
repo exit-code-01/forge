@@ -142,7 +142,7 @@ struct GpuInstance {
 };
 static_assert(sizeof(GpuInstance) == 192, "must match GpuInstance in common/draw.glsl");
 struct GpuMaterial {
-    glm::vec4 baseColor{1.0f, 1.0f, 1.0f, 0.0f}; // rgb: factor, a: alpha cutoff (0 = opaque)
+    glm::vec4 baseColor{1.0f, 1.0f, 1.0f, 0.0f}; // rgb: factor, a: alpha cutoff (0 = no test)
     glm::vec4 params{0.0f};               // roughness, metallic, normal scale, occlusion strength
     glm::vec4 emissive{0.0f};             // rgb: factor * strength
     glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f}; // xy: uv multiplier or tiles per metre, zw: offset
@@ -156,6 +156,8 @@ constexpr uint32_t kMatBox = 1;
 constexpr uint32_t kMatNormalMap = 2;
 constexpr uint32_t kMatOrmMap = 4;
 constexpr uint32_t kMatEmissiveMap = 8;
+constexpr uint32_t kMatTriplanar = 16;
+constexpr uint32_t kMatFlipBack = 32;
 
 // The only scene push constant: the cascade the shadow pass is drawing.
 struct ShadowPush {
@@ -381,8 +383,13 @@ struct Renderer::Impl {
     std::array<GpuBuffer, kFramesInFlight> drawRefBuffers;  // uint32_t[kMaxDrawRefs]
     GpuBuffer materialBuffer; // GpuMaterial[kMaxMaterials]; one copy, written at load time
     uint32_t materialCount = 0;
-    uint32_t namedMaterials = 0;     // ...of which made by addMaterial
-    std::vector<bool> materialGlows; // CPU copy of "emissive above 1", per material
+    uint32_t namedMaterials = 0; // ...of which made by addMaterial
+    struct MaterialTraits {      // what recording needs to know of a material
+        bool glows = false;      // emissive above 1: a light source, casts no shadow
+        bool cutout = false;     // has an alpha cutoff: the pipelines that discard
+        bool doubleSided = false;
+    };
+    std::vector<MaterialTraits> materialTraits;
 
     // GPU resource tables; handles are indices. Entry 0 of textures is the
     // built-in checker placeholder (ADR-013).
@@ -450,11 +457,16 @@ struct Renderer::Impl {
     VkPipeline compositePipeline = VK_NULL_HANDLE; // -> swapchain format
 
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    VkPipeline shadowPipeline = VK_NULL_HANDLE;        // depth-only, light's POV
-    VkPipeline skinnedPipeline = VK_NULL_HANDLE;       // ADR-030: + SkinVertex stream
-    VkPipeline skinnedShadowPipeline = VK_NULL_HANDLE; // ...and its shadow twin
-    VkPipeline skyPipeline = VK_NULL_HANDLE;           // ADR-030: fullscreen, behind all
+    // One pass's mesh pipelines, by variant(): skinned (ADR-030: + SkinVertex
+    // stream) and cutout (discards by alpha, ADR-038). Kept apart so opaque
+    // surfaces never carry a discard, which would cost them the early depth test.
+    using MeshPipelines = std::array<VkPipeline, 4>;
+    static constexpr size_t variant(bool skinned, bool cutout) {
+        return (skinned ? 1u : 0u) + (cutout ? 2u : 0u);
+    }
+    MeshPipelines scenePipelines{};
+    MeshPipelines shadowPipelines{};         // depth-only, light's POV
+    VkPipeline skyPipeline = VK_NULL_HANDLE; // ADR-030: fullscreen, behind all
     VkCommandPool commandPool = VK_NULL_HANDLE;
 
     // Per frame-in-flight: recording + acquire sync.
@@ -489,6 +501,8 @@ struct Renderer::Impl {
     struct Caster {
         uint32_t item; // index into the frame's items (= its GPU instance)
         uint32_t mesh;
+        uint32_t material; // cutouts only; 0 for the rest, whose depth it cannot change
+        bool cutout;
         bool skinned;
         bool cullable;
         float x, y, z; // light-view space centre
@@ -540,8 +554,8 @@ struct Renderer::Impl {
     void savePipelineCache() const;
     void createDescriptors();
     void createPipelineLayout();
-    [[nodiscard]] VkPipeline makeScenePipeline(bool skinned) const;
-    [[nodiscard]] VkPipeline makeShadowPipeline(bool skinned) const;
+    [[nodiscard]] VkPipeline makeScenePipeline(bool skinned, bool cutout) const;
+    [[nodiscard]] VkPipeline makeShadowPipeline(bool skinned, bool cutout) const;
     [[nodiscard]] VkPipeline makeSkyPipeline() const;
     void createPostResources();
     void destroyPostResources();
@@ -553,7 +567,7 @@ struct Renderer::Impl {
     void createImageSemaphores();
     [[nodiscard]] bool recreateSwapchain();
     void writeTextureSlots(uint32_t first, uint32_t count) const;
-    void writeMaterial(uint32_t index, const GpuMaterial& material);
+    void writeMaterial(uint32_t index, const GpuMaterial& material, bool doubleSided);
     void buildMeshEntry(std::span<const Vertex> vertices, std::span<const uint32_t> indices,
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
     void recordBloom(VkCommandBuffer cmd) const;
@@ -828,12 +842,13 @@ void Renderer::Impl::writeTextureSlots(uint32_t first, uint32_t count) const {
 
 // Writes material `index`, appending when it is materialCount. Callers check
 // the capacity (addMaterial leaves room for one implicit material per texture).
-void Renderer::Impl::writeMaterial(uint32_t index, const GpuMaterial& material) {
+void Renderer::Impl::writeMaterial(uint32_t index, const GpuMaterial& material, bool doubleSided) {
     materialBuffer.writeBytes(&material, sizeof(material), sizeof(material) * index);
-    // Above 1 in any channel = a light source: it casts no shadow (see record).
     const glm::vec4& e = material.emissive;
-    materialGlows.resize(std::max<size_t>(materialGlows.size(), index + 1u));
-    materialGlows[index] = e.r > 1.0f || e.g > 1.0f || e.b > 1.0f;
+    materialTraits.resize(std::max<size_t>(materialTraits.size(), index + 1u));
+    materialTraits[index] = {.glows = e.r > 1.0f || e.g > 1.0f || e.b > 1.0f,
+                             .cutout = material.baseColor.a > 0.0f,
+                             .doubleSided = doubleSided};
     materialCount = std::max(materialCount, index + 1u);
 }
 
@@ -862,7 +877,7 @@ namespace {
 
 // Vertex input for the mesh pipelines: binding 0 = forge::Vertex; skinned
 // adds binding 1 = forge::SkinVertex (joints u16x4 at location 3, weights
-// at location 4). `positionOnly` = the shadow variant (location 0 only).
+// at location 4). `positionOnly` = the opaque shadow variant (location 0 only).
 struct VertexInputDesc {
     std::array<VkVertexInputBindingDescription, 2> bindings{};
     std::array<VkVertexInputAttributeDescription, 6> attributes{};
@@ -895,7 +910,7 @@ struct VertexInputDesc {
 
 } // namespace
 
-VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
+VkPipeline Renderer::Impl::makeScenePipeline(bool skinned, bool cutout) const {
     const VkDevice dev = device->device();
     const VkShaderModule vert =
         skinned
@@ -903,6 +918,9 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
             : makeShaderModule(dev, shaders::kMeshVert, sizeof(shaders::kMeshVert));
     const VkShaderModule frag =
         makeShaderModule(dev, shaders::kMeshFrag, sizeof(shaders::kMeshFrag));
+    const VkBool32 alphaTest = cutout ? VK_TRUE : VK_FALSE; // mesh.frag's kAlphaTest
+    const VkSpecializationMapEntry alphaTestEntry{0, 0, sizeof(alphaTest)};
+    const VkSpecializationInfo fragConstants{1, &alphaTestEntry, sizeof(alphaTest), &alphaTest};
 
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -913,6 +931,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = frag;
     stages[1].pName = "main";
+    stages[1].pSpecializationInfo = &fragConstants;
 
     // Vertex layout: interleaved position, normal, uv, tangent (forge::Vertex),
     // plus the SkinVertex stream for the skinned variant.
@@ -922,22 +941,22 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-    // Viewport/scissor are DYNAMIC: resizing never rebuilds the pipeline.
+    // Viewport/scissor are DYNAMIC: resizing never rebuilds the pipeline. So
+    // is culling: a double-sided material needs no pipeline of its own.
     VkPipelineViewportStateCreateInfo viewportState{};
     viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
     viewportState.viewportCount = 1;
     viewportState.scissorCount = 1;
-    constexpr VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT,
-                                                VK_DYNAMIC_STATE_SCISSOR};
+    constexpr VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                                VK_DYNAMIC_STATE_CULL_MODE};
     VkPipelineDynamicStateCreateInfo dynamic{};
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic.dynamicStateCount = 2;
+    dynamic.dynamicStateCount = 3;
     dynamic.pDynamicStates = dynamicStates;
 
     VkPipelineRasterizationStateCreateInfo raster{};
     raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = VK_CULL_MODE_BACK_BIT;
     // Empirically verified with normal-visualization (P3.1 debug session):
     // geometry authored CCW-outward + our projection Y-flip (ADR-012) nets
     // out to COUNTER_CLOCKWISE front faces on screen. Sign bookkeeping across
@@ -1000,22 +1019,31 @@ VkPipeline Renderer::Impl::makeScenePipeline(bool skinned) const {
     return result;
 }
 
-VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
+VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned, bool cutout) const {
     const VkDevice dev = device->device();
+    const auto module = [&](const auto& words) {
+        return makeShaderModule(dev, words, sizeof(words));
+    };
     const VkShaderModule vert =
-        skinned ? makeShaderModule(dev, shaders::kShadowSkinnedVert,
-                                   sizeof(shaders::kShadowSkinnedVert))
-                : makeShaderModule(dev, shaders::kShadowVert, sizeof(shaders::kShadowVert));
+        cutout ? (skinned ? module(shaders::kShadowCutoutSkinnedVert)
+                          : module(shaders::kShadowCutoutVert))
+               : (skinned ? module(shaders::kShadowSkinnedVert) : module(shaders::kShadowVert));
+    const VkShaderModule frag = cutout ? module(shaders::kCutoutFrag) : VK_NULL_HANDLE;
 
-    // ONE stage: no fragment shader — the depth write is the whole job.
-    VkPipelineShaderStageCreateInfo stage{};
-    stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stage.module = vert;
-    stage.pName = "main";
+    // Opaque: ONE stage, no fragment shader — the depth write is the whole
+    // job. Cutouts need one to leave their holes out.
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vert;
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = frag;
+    stages[1].pName = "main";
 
-    // Same vertex buffers, but the shader consumes only position (+ skin).
-    const VertexInputDesc vertexInput(skinned, true);
+    // Same vertex buffers; the opaque shader consumes only position (+ skin).
+    const VertexInputDesc vertexInput(skinned, !cutout);
 
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -1065,8 +1093,8 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
     VkGraphicsPipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     pipelineInfo.pNext = &rendering;
-    pipelineInfo.stageCount = 1;
-    pipelineInfo.pStages = &stage;
+    pipelineInfo.stageCount = cutout ? 2u : 1u;
+    pipelineInfo.pStages = stages;
     pipelineInfo.pVertexInputState = &vertexInput.info;
     pipelineInfo.pInputAssemblyState = &inputAssembly;
     pipelineInfo.pViewportState = &viewportState;
@@ -1080,6 +1108,7 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned) const {
     const VkResult created =
         vkCreateGraphicsPipelines(dev, pipelineCache, 1, &pipelineInfo, nullptr, &result);
     vkDestroyShaderModule(dev, vert, nullptr);
+    vkDestroyShaderModule(dev, frag, nullptr);
     if (created != VK_SUCCESS) {
         throw std::runtime_error("vkCreateGraphicsPipelines (shadow) failed");
     }
@@ -1734,6 +1763,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     uint64_t runKey = kNoRun;
     uint64_t boundMesh = kNoRun;
     VkPipeline boundPipeline = VK_NULL_HANDLE;
+    constexpr VkCullModeFlags kCullUnset = VK_CULL_MODE_FLAG_BITS_MAX_ENUM;
+    VkCullModeFlags boundCull = kCullUnset;
     const auto flushRun = [&] {
         if (refCount > runFirst) {
             const uint32_t mesh = static_cast<uint32_t>(runKey & 0xFFFFFFFFu);
@@ -1743,17 +1774,23 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         runFirst = refCount;
         runKey = kNoRun; // the next entry re-checks its bindings
     };
+    // cull: what the run needs of a pipeline whose cull mode is dynamic, or
+    // kCullUnset for one with a fixed mode.
     const auto draw = [&](uint32_t itemIndex, uint32_t mesh, bool skinned, uint32_t material,
-                          VkPipeline staticPipe, VkPipeline skinnedPipe) {
+                          VkPipeline wanted, VkCullModeFlags cull) {
         const uint64_t key =
             (static_cast<uint64_t>(skinned) << 63) | (static_cast<uint64_t>(material) << 32) | mesh;
         if (key != runKey) {
             flushRun();
             runKey = key;
-            const VkPipeline wanted = skinned ? skinnedPipe : staticPipe;
             if (wanted != boundPipeline) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
                 boundPipeline = wanted;
+                boundCull = kCullUnset; // a pipeline with a fixed mode forgets it
+            }
+            if (cull != boundCull) {
+                vkCmdSetCullMode(cmd, cull);
+                boundCull = cull;
             }
             const uint64_t meshKey = (static_cast<uint64_t>(skinned) << 63) | mesh;
             if (meshKey != boundMesh) {
@@ -1848,12 +1885,15 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         const DrawItem& item = items[i];
         const ItemSphere& sphere = itemSpheres[i];
         const glm::vec3& e = item.emissive;
-        if (sphere.r == -2.0f || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f ||
-            materialGlows[materialOf(item)]) {
+        const uint32_t material = materialOf(item);
+        const MaterialTraits& traits = materialTraits[material];
+        if (sphere.r == -2.0f || e.r > 1.0f || e.g > 1.0f || e.b > 1.0f || traits.glows) {
             continue;
         }
         Caster caster{static_cast<uint32_t>(i),
                       item.mesh.value,
+                      traits.cutout ? material : 0u,
+                      traits.cutout,
                       isSkinned(item),
                       false,
                       0.0f,
@@ -1877,9 +1917,11 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         }
         casters.push_back(caster);
     }
-    // Grouped by mesh: each cascade draws one instanced run per mesh.
-    std::sort(casters.begin(), casters.end(),
-              [](const Caster& a, const Caster& b) { return a.mesh < b.mesh; });
+    // Grouped by mesh: each cascade draws one instanced run per mesh. Cutouts
+    // (material not 0) come last, a run per material and mesh.
+    std::sort(casters.begin(), casters.end(), [](const Caster& a, const Caster& b) {
+        return a.material != b.material ? a.material < b.material : a.mesh < b.mesh;
+    });
     casters.insert(casters.end(), skinnedCasters.begin(), skinnedCasters.end());
 
     ZoneScope shadowZone(*this, cmd, frame, kZoneShadow);
@@ -1930,9 +1972,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
                     continue;
                 }
             }
-            // Material 0 for all: depth does not care, so runs only split by mesh.
-            draw(caster.item, caster.mesh, caster.skinned, 0u, shadowPipeline,
-                 skinnedShadowPipeline);
+            draw(caster.item, caster.mesh, caster.skinned, caster.material,
+                 shadowPipelines[variant(caster.skinned, caster.cutout)], kCullUnset);
         }
         flushRun();
         vkCmdEndRendering(cmd);
@@ -2020,8 +2061,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     // Survivors draw sorted by (pipeline, material, mesh): each such group is
     // one instanced run. The scene pass is opaque, depth LESS: order only
     // decides which of two exactly coplanar faces wins, and the index
-    // tie-break keeps that stable frame to frame. Key: skinned 1 |
-    // material 15 | mesh 24 | item index 24 bits.
+    // tie-break keeps that stable frame to frame. Cutouts come last, when the
+    // depth buffer already hides most of what they would shade. Key: cutout 1 |
+    // skinned 1 | material 14 | mesh 24 | item index 24 bits.
+    static_assert(kMaxMaterials <= 1u << 14);
     drawKeys.clear();
     for (size_t i = 0; i < items.size(); ++i) {
         const ItemSphere& s = itemSpheres[i];
@@ -2041,8 +2084,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
             }
         }
         const DrawItem& item = items[i];
-        drawKeys.push_back((static_cast<uint64_t>(isSkinned(item)) << 63) |
-                           ((static_cast<uint64_t>(materialOf(item)) & 0x7FFFu) << 48) |
+        const uint32_t material = materialOf(item);
+        drawKeys.push_back((static_cast<uint64_t>(materialTraits[material].cutout) << 63) |
+                           (static_cast<uint64_t>(isSkinned(item)) << 62) |
+                           (static_cast<uint64_t>(material) << 48) |
                            ((static_cast<uint64_t>(item.mesh.value) & 0xFFFFFFu) << 24) |
                            static_cast<uint64_t>(i));
     }
@@ -2051,8 +2096,12 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     batches = 0;
     for (const uint64_t key : drawKeys) {
         const auto index = static_cast<uint32_t>(key & 0xFFFFFFu);
-        draw(index, items[index].mesh.value, (key >> 63) != 0,
-             static_cast<uint32_t>((key >> 48) & 0x7FFFu), pipeline, skinnedPipeline);
+        const bool skinned = ((key >> 62) & 1u) != 0;
+        const auto material = static_cast<uint32_t>((key >> 48) & 0x3FFFu);
+        const MaterialTraits& traits = materialTraits[material];
+        draw(index, items[index].mesh.value, skinned, material,
+             scenePipelines[variant(skinned, traits.cutout)],
+             traits.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
     }
     flushRun();
     stats.sceneBatches = batches;
@@ -2304,10 +2353,13 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     m_impl->createMaterialSampler(); // before any texture slot is written
     m_impl->createDescriptors();
     m_impl->createPipelineLayout();
-    m_impl->pipeline = m_impl->makeScenePipeline(false);
-    m_impl->skinnedPipeline = m_impl->makeScenePipeline(true);
-    m_impl->shadowPipeline = m_impl->makeShadowPipeline(false);
-    m_impl->skinnedShadowPipeline = m_impl->makeShadowPipeline(true);
+    for (const bool skinned : {false, true}) {
+        for (const bool cutout : {false, true}) {
+            const size_t at = Impl::variant(skinned, cutout);
+            m_impl->scenePipelines[at] = m_impl->makeScenePipeline(skinned, cutout);
+            m_impl->shadowPipelines[at] = m_impl->makeShadowPipeline(skinned, cutout);
+        }
+    }
     m_impl->skyPipeline = m_impl->makeSkyPipeline();
     m_impl->createPostResources();
     m_impl->createPostTargets();
@@ -2347,10 +2399,11 @@ Renderer::~Renderer() {
         if (m_impl->timestampPool != VK_NULL_HANDLE) {
             vkDestroyQueryPool(dev, m_impl->timestampPool, nullptr);
         }
-        vkDestroyPipeline(dev, m_impl->pipeline, nullptr);
-        vkDestroyPipeline(dev, m_impl->shadowPipeline, nullptr);
-        vkDestroyPipeline(dev, m_impl->skinnedPipeline, nullptr);
-        vkDestroyPipeline(dev, m_impl->skinnedShadowPipeline, nullptr);
+        for (const auto* pipelines : {&m_impl->scenePipelines, &m_impl->shadowPipelines}) {
+            for (const VkPipeline pipeline : *pipelines) {
+                vkDestroyPipeline(dev, pipeline, nullptr);
+            }
+        }
         vkDestroyPipeline(dev, m_impl->skyPipeline, nullptr);
         m_impl->destroyPostTargets();
         m_impl->destroyPostResources();
@@ -2473,7 +2526,7 @@ void Renderer::updateMesh(MeshHandle handle, std::span<const Vertex> vertices,
 }
 
 TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
-                                   TextureKind kind) {
+                                   TextureKind kind, float alphaCutoff) {
     Impl& impl = *m_impl;
     // Full table: degrade, never throw (a model pack must not kill a frame).
     // Handles 0 and 1 are created in the constructor, so the fallback exists.
@@ -2486,8 +2539,8 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
         return whiteTexture();
     }
     Impl::TextureEntry entry;
-    entry.texture =
-        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba, kind);
+    entry.texture = std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height,
+                                                    rgba, kind, alphaCutoff);
     const auto handle = static_cast<uint32_t>(impl.textures.size());
     // The implicit material: this texture as authored, with the surface every
     // draw had before materials existed (ADR-033's defaults).
@@ -2497,7 +2550,7 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
     constexpr uint32_t kWhite = whiteTexture().value;
     material.tex = glm::uvec4(handle, kWhite, kWhite, kWhite);
     entry.material = impl.materialCount;
-    impl.writeMaterial(entry.material, material);
+    impl.writeMaterial(entry.material, material, false);
     impl.textures.push_back(std::move(entry));
     // The upload above ended in a queue wait, so no frame is using the set.
     // Texture 0 fills the whole array: see writeTextureSlots.
@@ -2524,6 +2577,9 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
     constexpr uint32_t kWhite = Renderer::whiteTexture().value;
     GpuMaterial out;
     out.baseColor = glm::vec4(desc.baseColorFactor, 0.0f);
+    if (slot(desc.baseColor) != kWhite) { // without a map there is nothing to test
+        out.baseColor.a = std::max(desc.alphaCutoff, 0.0f);
+    }
     out.params = glm::vec4(desc.roughness, desc.metallic, desc.normalScale, desc.occlusionStrength);
     out.emissive = glm::vec4(desc.emissiveFactor, 0.0f);
     out.uv = glm::vec4(desc.uvScale, 0.0f, 0.0f);
@@ -2531,9 +2587,14 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
         glm::uvec4(slot(desc.baseColor), slot(desc.normal), slot(desc.orm), slot(desc.emissive));
     // A normal map that fell back to white is no normal map.
     const bool normalMap = out.tex.y != Renderer::flatNormalTexture().value && out.tex.y != kWhite;
+    using Back = MaterialDesc::BackNormal;
+    const bool flip = desc.backNormal == Back::Flip ||
+                      (desc.backNormal == Back::Auto && desc.alphaCutoff <= 0.0f);
     out.flags.x = (desc.mapping == MaterialDesc::Mapping::Box ? kMatBox : 0u) |
+                  (desc.mapping == MaterialDesc::Mapping::Triplanar ? kMatTriplanar : 0u) |
                   (normalMap ? kMatNormalMap : 0u) | (out.tex.z != kWhite ? kMatOrmMap : 0u) |
-                  (out.tex.w != kWhite ? kMatEmissiveMap : 0u);
+                  (out.tex.w != kWhite ? kMatEmissiveMap : 0u) |
+                  (desc.doubleSided && flip ? kMatFlipBack : 0u);
     return out;
 }
 
@@ -2551,7 +2612,7 @@ MaterialHandle Renderer::addMaterial(const MaterialDesc& desc) {
     }
     ++impl.namedMaterials;
     const MaterialHandle handle{impl.materialCount};
-    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()));
+    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()), desc.doubleSided);
     return handle;
 }
 
@@ -2561,16 +2622,16 @@ void Renderer::updateMaterial(MaterialHandle handle, const MaterialDesc& desc) {
         return;
     }
     impl.device->waitIdle(); // one copy of the table: in-flight frames read it
-    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()));
+    impl.writeMaterial(handle.value, packMaterial(desc, impl.textures.size()), desc.doubleSided);
 }
 
 void Renderer::updateTexture(TextureHandle handle, uint32_t width, uint32_t height,
-                             std::span<const uint8_t> rgba, TextureKind kind) {
+                             std::span<const uint8_t> rgba, TextureKind kind, float alphaCutoff) {
     Impl& impl = *m_impl;
     Impl::TextureEntry& entry = impl.textures.at(handle.value);
     impl.device->waitIdle(); // the old image may be mid-sample on the GPU
-    entry.texture =
-        std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height, rgba, kind);
+    entry.texture = std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height,
+                                                    rgba, kind, alphaCutoff);
     // Slot 0's image also backs every empty slot.
     impl.writeTextureSlots(handle.value, handle.value == 0 ? kMaxTextures : 1u);
     FORGE_INFO("texture[{}] hot-reloaded: {}x{}", handle.value, width, height);

@@ -72,9 +72,9 @@ filled from the ADR log so the ledger is complete.
 
 ## Open (filed, not scheduled)
 
-- **Alpha modes** (week 14) — glTF `alphaMode` MASK/BLEND is ignored, so
-  foliage cards and decals draw opaque. Alpha test is cheap; blending needs
-  a sorted transparent pass. Not yet costed.
+- **Alpha modes** (week 14) — PARTLY CLOSED by ADR-038: MASK (alpha test) and
+  `doubleSided` are imported, and `alpha_cutoff` / `double_sided` work in
+  materials.ini. BLEND still draws opaque: it needs a sorted transparent pass.
 - **Vertex colours** (week 14) — COLOR_0 (glTF) is ignored; colour-only kits
   would need it multiplied into the tint. Not yet costed.
 - **Animation fidelity and events** (week 14) — CUBICSPLINE keys are
@@ -124,8 +124,9 @@ filled from the ADR log so the ledger is complete.
   open: thin casters (cables, wires) alias into dashed shadows in the far
   cascade (~8 cm texels); no contact-hardening or sky occlusion (a face under
   an overhang gets the full sky ambient).
-- **Alpha-tested foliage** — see "Alpha modes" above; the Surface kits were
-  chosen solid for that reason (no cards).
+- **Alpha-tested foliage** — CLOSED by ADR-038 (see "Alpha modes" above); the
+  Surface kits were chosen solid for that reason (no cards). Light does not pass
+  through leaves yet: a crown is dark on the side away from the sun.
 - **Interact occlusion** (week 15) — the E prompt uses distance + facing, not
   line of sight; fine for an NPC and a console in the open, wrong through
   walls. A raycast in `Interact.update` (Lua) closes it if a case appears.

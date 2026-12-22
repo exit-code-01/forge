@@ -4,8 +4,9 @@
 // belong to the Renderer, ADR-038). RGBA8 texels go in through a staging
 // buffer, then the FULL mip chain is generated on the GPU with a
 // vkCmdBlitImage cascade (each level filtered down from the one above; an
-// _SRGB format is averaged in linear light). Normal maps get their chain from
-// the CPU instead, because averaged normals must be made unit length again.
+// _SRGB format is averaged in linear light). Normal maps and cut-outs get their
+// chain from the CPU instead: averaged normals must be made unit length again,
+// and averaged alpha must keep the share of texels that pass the alpha test.
 // Trilinear sampling across those levels is what kills the shimmer on
 // minified detail — the classic checkerboard-in-the-distance artifact.
 //
@@ -26,11 +27,12 @@ class VulkanDevice;
 
 class VulkanTexture {
 public:
-    // rgba: tightly packed 8-bit RGBA. Color textures are sRGB-authored (the
-    // format is _SRGB, so the hardware linearizes on sample); Data and Normal
-    // are _UNORM. Throws on any Vulkan failure.
+    // rgba: tightly packed 8-bit RGBA. Color and Cutout textures are
+    // sRGB-authored (the format is _SRGB, so the hardware linearizes on
+    // sample); Data and Normal are _UNORM. alphaCutoff: Cutout only. Throws on
+    // any Vulkan failure.
     VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uint32_t width, uint32_t height,
-                  std::span<const uint8_t> rgba, TextureKind kind);
+                  std::span<const uint8_t> rgba, TextureKind kind, float alphaCutoff);
     ~VulkanTexture();
 
     VulkanTexture(const VulkanTexture&) = delete;

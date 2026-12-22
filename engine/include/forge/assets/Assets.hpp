@@ -52,8 +52,15 @@ struct ImageData {
                                             const std::string& name);
 // The next mip level down (each side halved, at least 1): every texel is the
 // average of the 2x2 above it, taken in linear light for Color, and made unit
-// length again for Normal. An odd last row or column is dropped.
+// length again for Normal. For Cutout, colours count by their alpha, so the
+// colour behind a leaf's holes does not bleed into it. An odd last row or
+// column is dropped.
 [[nodiscard]] ImageData halveImage(const ImageData& image, TextureKind kind);
+// Averaging alpha thins leaves out: fewer texels of a smaller level pass the
+// alpha test. The first gives the share of texels that do; the second scales
+// an image's alpha until its share is `coverage` again.
+[[nodiscard]] float alphaCoverage(const ImageData& image, float cutoff);
+void restoreAlphaCoverage(ImageData& image, float cutoff, float coverage);
 
 // ---- Whole-file model import (ADR-030) ------------------------------------
 
@@ -87,9 +94,14 @@ struct MaterialData {
     float normalScale = 1.0f;
     float occlusionStrength = 0.0f; // 0 when the file has no occlusion map
     // true = use roughness/metallic above. Set for materials with a normal,
-    // occlusion or metallic-roughness map, or by ImportOptions::pbr. Most
+    // occlusion or metallic-roughness map or an alphaCutoff, or by
+    // ImportOptions::pbr. Most
     // packs export placeholder factors, so others keep the engine's defaults.
     bool pbr = false;
+    // glTF alphaMode MASK: holes where the base colour's alpha (map times
+    // baseColor.a) is below this. 0 = no holes (OPAQUE; BLEND draws opaque).
+    float alphaCutoff = 0.0f;
+    bool doubleSided = false;
 };
 
 struct SubmeshData {

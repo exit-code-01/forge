@@ -85,8 +85,10 @@ struct MaterialDesc; // below, after Renderer
 // What a texture's numbers mean. Color: sRGB-authored, made linear when
 // sampled. Data: plain numbers (occlusion/roughness/metallic). Normal: Data
 // holding unit vectors; its mip levels are averaged as vectors and
-// re-normalized, so bumps do not flatten with distance.
-enum class TextureKind : uint8_t { Color, Data, Normal };
+// re-normalized, so bumps do not flatten with distance. Cutout: Color whose
+// alpha is tested against a cutoff; its mip levels keep the share of texels
+// that pass, so leaves do not thin out with distance.
+enum class TextureKind : uint8_t { Color, Data, Normal, Cutout };
 
 // One draw: THIS mesh, THIS texture, THERE. The scene is a span of these —
 // a real scene graph is P7's business; the renderer only needs the list.
@@ -200,10 +202,12 @@ public:
                                             std::span<const uint32_t> indices,
                                             std::span<const SkinVertex> skin);
     // rgba: 8-bit RGBA, row 0 = top (assets::ImageData fits). `kind` says how
-    // the numbers are read; see TextureKind.
+    // the numbers are read; see TextureKind. alphaCutoff is only for Cutout:
+    // the cutoff of the material that will use the texture.
     [[nodiscard]] TextureHandle addTexture(uint32_t width, uint32_t height,
                                            std::span<const uint8_t> rgba,
-                                           TextureKind kind = TextureKind::Color);
+                                           TextureKind kind = TextureKind::Color,
+                                           float alphaCutoff = 0.5f);
     // The built-in checker placeholder — valid from construction.
     [[nodiscard]] static constexpr TextureHandle defaultTexture() { return {0}; }
     // Built-in 1x1 white (ADR-030): untextured materials draw it times their
@@ -230,7 +234,8 @@ public:
     void updateMesh(MeshHandle handle, std::span<const Vertex> vertices,
                     std::span<const uint32_t> indices);
     void updateTexture(TextureHandle handle, uint32_t width, uint32_t height,
-                       std::span<const uint8_t> rgba, TextureKind kind = TextureKind::Color);
+                       std::span<const uint8_t> rgba, TextureKind kind = TextureKind::Color,
+                       float alphaCutoff = 0.5f);
 
     // Per-room lighting (VAULT week 5). color is the key light rgb * HDR
     // intensity; direction is surface -> light (need not be normalized, the
@@ -329,10 +334,23 @@ struct MaterialDesc {
     float normalScale = 1.0f;
     float occlusionStrength = 0.0f; // 0 ignores the map's R; dims ambient light only
     // Uv: the mesh's own UVs. Box: projected along the object's axes, so a
-    // stretched box keeps its texel density. Not for skinned meshes.
-    enum class Mapping : uint8_t { Uv, Box };
+    // stretched box keeps its texel density. Triplanar: the same, but where a
+    // smooth surface turns from one axis to the next the projections blend
+    // (up to three times Box's texture reads there). Neither is for skinned
+    // meshes.
+    enum class Mapping : uint8_t { Uv, Box, Triplanar };
     Mapping mapping = Mapping::Uv;
-    glm::vec2 uvScale{1.0f}; // Uv: multiplier; Box: tiles per metre
+    glm::vec2 uvScale{1.0f}; // Uv: multiplier; Box and Triplanar: tiles per metre
+    // Above 0: holes where the base colour map's alpha is below this, in the
+    // scene and in shadows. Upload that map as TextureKind::Cutout.
+    float alphaCutoff = 0.0f;
+    bool doubleSided = false; // drawn from behind too (else culled)
+    // Which way the back of a double-sided surface faces. Flip: toward the
+    // viewer, as on a sheet of metal. Keep: as authored, for foliage, whose
+    // normals are bent outward so a crown shades as one round shape.
+    // Auto: Keep with an alphaCutoff, else Flip.
+    enum class BackNormal : uint8_t { Auto, Keep, Flip };
+    BackNormal backNormal = BackNormal::Auto;
 };
 
 } // namespace forge
