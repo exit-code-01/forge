@@ -183,6 +183,11 @@ void appendModelDraws(std::vector<DrawItem>& out, const Model& model, const glm:
         item.anchor = look.anchor;
         item.viewModel = look.viewModel;
         item.castsShadow = look.castsShadow;
+        if (look.previousWorld != nullptr) {
+            item.moved = true;
+            item.previousModel = *look.previousWorld;
+        }
+        item.previousJointOffset = part.skinned ? look.previousJointOffset : DrawItem::kNoJoints;
         item.jointOffset = part.skinned ? jointOffset : DrawItem::kNoJoints;
         if (part.authored && !(look.textureOverride && takesLook)) {
             item.texture = part.texture;

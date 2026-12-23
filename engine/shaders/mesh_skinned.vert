@@ -26,7 +26,7 @@ layout(location = 5) out vec3 vProjNormal; // ...and the normal in those axes
 layout(location = 6) flat out uint vInstance;
 layout(location = 7) flat out vec4 vEmissive; // the instance's, as in common/draw.glsl
 layout(location = 8) flat out vec4 vTint;
-layout(location = 9) flat out uint vMaterial; // top bit: no ambient occlusion
+layout(location = 9) flat out uint vMaterial; // ids.w in the top two bits
 
 invariant gl_Position; // a depth prepass must land on the same depth
 
@@ -50,6 +50,6 @@ void main() {
     vInstance = id;
     vEmissive = instances[id].emissive;
     vTint = instances[id].tint;
-    vMaterial = instances[id].ids.x | (instances[id].ids.w & kInstNoAo) << 31;
+    vMaterial = instances[id].ids.x | (instances[id].ids.w << 30);
     gl_Position = frame.viewProj * worldPos;
 }

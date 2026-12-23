@@ -23,6 +23,11 @@ set(FORGE_SHADERS
     kGtaoComp gtao.comp
     kGtaoBlurComp gtao_blur.comp
     kGtaoUpsampleComp gtao_upsample.comp
+    kMotionVert motion.vert
+    kMotionSkinnedVert motion_skinned.vert
+    kMotionFrag motion.frag
+    kTaaComp taa.comp
+    kFxaaFrag fxaa.frag
 )
 set(FORGE_SHADER_SOURCES ${FORGE_SHADERS})
 list(FILTER FORGE_SHADER_SOURCES INCLUDE REGEX "\\.")
@@ -50,6 +55,7 @@ add_library(forge_engine STATIC
     src/renderer/VulkanBuffer.cpp
     src/renderer/VulkanTexture.cpp
     src/renderer/AmbientOcclusion.cpp
+    src/renderer/TemporalAa.cpp
     src/renderer/Renderer.cpp
     src/renderer/Model.cpp
     src/anim/Animator.cpp

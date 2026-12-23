@@ -10,14 +10,12 @@
 #pragma once
 
 #include "VulkanCommon.hpp"
+#include "VulkanDevice.hpp"
 
 #include <array>
 #include <cstdint>
-#include <vector>
 
 namespace forge {
-
-class VulkanDevice;
 
 class AmbientOcclusion {
 public:
@@ -31,6 +29,7 @@ public:
     struct Quality {
         uint32_t slices = 2; // directions per texel
         uint32_t steps = 4;  // samples along each side of one
+        float phase = 0.0f;  // 0..1: another one every frame, if the frames get averaged
     };
 
     AmbientOcclusion(const VulkanDevice& device, VkPipelineCache cache);
@@ -53,19 +52,7 @@ public:
     [[nodiscard]] VkImageView result() const;
 
 private:
-    struct Image {
-        VkImage image = VK_NULL_HANDLE;
-        VkDeviceMemory memory = VK_NULL_HANDLE;
-        VkImageView view = VK_NULL_HANDLE; // every level
-    };
     static constexpr uint32_t kDepthLevels = 4; // what one depth_mips.comp dispatch makes
-
-    [[nodiscard]] VkPipeline makePipeline(const uint32_t* words, size_t bytes,
-                                          VkPipelineCache cache) const;
-    [[nodiscard]] Image makeImage(VkExtent2D size, VkFormat format, uint32_t levels) const;
-    [[nodiscard]] VkImageView makeView(VkImage image, VkFormat format, uint32_t level,
-                                       uint32_t levels) const;
-    void destroyImage(Image& image) const;
 
     const VulkanDevice& m_device;
     VkSampler m_sampler = VK_NULL_HANDLE; // nearest, clamped
@@ -80,9 +67,9 @@ private:
     VkExtent2D m_screen{0, 0};
     VkExtent2D m_grid{0, 0};
     bool m_halfSize = false;
-    Image m_viewDepth;         // R32F, kDepthLevels levels from half the AO grid down
-    std::array<Image, 2> m_ao; // RG16F, AO grid: [0] raw, then blurred; [1] between
-    Image m_full;              // R8, screen size; half-size grids only
+    vkutil::Image m_viewDepth;         // R32F, kDepthLevels levels from half the AO grid down
+    std::array<vkutil::Image, 2> m_ao; // RG16F, AO grid: [0] raw, then blurred; [1] between
+    vkutil::Image m_full;              // R8, screen size; half-size grids only
     std::array<VkImageView, kDepthLevels> m_levelViews{};
     // Sets, in the order record() uses them: depth levels, gtao, blur x, blur y,
     // upsample.

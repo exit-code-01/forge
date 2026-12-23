@@ -1576,3 +1576,81 @@ about 0.7 ms on the same GPU.
   and unmoved, unturned neighbours match. Noise and not a second sample of the base map: its
   strength then means the same for every texture. The noise is 0.5 on average, so the mean
   brightness stays. Skinned meshes ignore it.
+
+**Consequences.** On all terrain at once (`macro = 0.6`), 0.03 to 0.05 ms on the discrete GPU
+and 0.05 to 0.07 ms on the integrated one at 1920x1080; materials without it cost what they
+did.
+
+### R8: motion, temporal anti-aliasing, render scale
+
+**Context.** Nothing smoothed edges: rails, leaves, distant steps and bumpy metal crawled
+with every movement. And the integrated GPU had to draw every pixel of the window.
+
+**Decision.**
+- `RenderSettings::antiAliasing` (Off, Fxaa, Taa) and `renderScale` (0.5 to 1): the depth
+  buffer, the ambient occlusion and the lit scene have the scaled size (`sceneExtent()`),
+  the window, its UI and what TAA makes have the full one. Tiers: High TAA at 1.0, Medium
+  TAA at 0.8, Low FXAA at 0.67. Host: `aa=auto|off|fxaa|taa`, `scale=auto|50|67|80|100` in
+  settings.ini, two Options rows, and `FORGE_AA` / `FORGE_SCALE` for one run.
+- **TAA** (`taa.comp`, `TemporalAa.*`): every frame is shifted by a part of a pixel (Halton,
+  8 steps, more for a smaller scene) and added to a history of the window's size, so the
+  same pass smooths and upscales. The shift is applied inside `drawFrame` alone; culling,
+  shadows and the gizmo's own projection never see it.
+- Camera motion comes from the depth buffer and one matrix, worked out in doubles. Only what
+  moved by itself is drawn into a motion image (RG16F), in a small pass **after** the scene
+  pass, over the finished depth with an EQUAL test. Drawing motion in the prepass, as
+  planned, would have cost every pixel a write and missed the glove and the light
+  sources, which are not in the prepass.
+- `DrawItem::moved` and `previousModel`: the app says what moved and from where; the sandbox
+  keeps each entity's last matrix beside its mesh. Skinned draws also name their joints in
+  the last frame's palette, which the renderer keeps in the second half of the joint buffer.
+- The history is read with a Catmull-Rom filter, moved by the motion of the nearest surface
+  around, and pulled to the mean +- one deviation of this frame's 3x3 pixels (YCoCg, squeezed
+  brightness). Not all the way: a wire thinner than a pixel is missing from some frames,
+  and a full clip makes it flicker.
+- Its alpha holds a view depth and an age. The depth tells what was hidden behind something
+  nearer (the glove, a crate, a tree): there the history is dropped, or the thing's outline
+  stays behind as a ghost. Young history counts for less.
+- Sparks (`DrawItem::fleeting`) are not smoothed and leave no history.
+- A camera jump of 2 m or 30 degrees in one frame, a new window size or new settings start
+  the history again.
+- Bloom reads the smoothed picture, so thin lamps no longer make it flicker. The composite
+  sharpens what the averaging softens (after AMD's RCAS, MIT). Below full scale the
+  material sampler takes finer mip levels.
+- **FXAA** (`fxaa.frag`, after Lottes 2009): the composite draws into an sRGB image of the
+  scene's size, and this pass brings it to the window, smoothing edges and sharpening the
+  rest. No history, no motion pass.
+- Ambient occlusion under TAA takes half the directions and turns its noise pattern every
+  frame; the averaging puts them together. On High it falls from about 1.6 to 1.0 ms.
+- `vkutil::Image`, `makeImage` and `makeComputePipeline` replace private copies in
+  `AmbientOcclusion`.
+
+**Why FXAA on Low.** TAA works at the window's size whatever the scene's: on the integrated
+GPU its pass takes 2.6 ms and the full-size bloom 0.4 more. TAA at 0.5 scale costs about
+2.6 ms more per frame than FXAA at 0.67. That is about what the tier cost before this
+step, and it looks better: a player with time to spare can choose it in Options.
+
+**Consequences.** Still and moving captures show closed rails and smooth leaves where there
+were dashes and steps. The ten `shot_gfx` views are 0 to 1.6 % darker on average (4 % in
+the near-black turbine hall): single bright pixels now count for the share of the pixel they
+cover. Left over: the pixels a moving thing just uncovered are soft for a
+frame or two; at 0.5 scale such edges look grainy while moving. FXAA cannot repair a wire
+the smaller scene never drew. Memory at 1920x1080 for TAA: 40 MiB (32 history, 8 motion).
+
+GPU ms at 1920x1080, release build, `perf_probe.lua`, before -> after:
+
+| Spot | RTX 3050 Laptop, High | TAA / AO | the same, Medium | AMD integrated, Low (FXAA) | the same, TAA at 0.5 |
+|---|---|---|---|---|---|
+| Facility R1 | 5.4 -> 5.4 | 0.67 / 1.44 -> 0.93 | 5.4 -> 5.3 | 11.9 -> 7.9 | 10.3 |
+| Facility R17 | 5.3 -> 5.3 | 0.76 / 1.67 -> 1.06 | 5.2 -> 5.1 | 10.4 -> 6.6 | 9.1 |
+| Surface | 5.6 -> 5.5 | 0.77 / 1.66 -> 1.05 | 5.4 -> 5.4 | 10.1 -> 6.6 | 9.6 |
+| Spillway | 5.2 -> 5.2 | 0.92 / 1.65 -> 1.04 | 5.1 -> 5.1 | 7.5 -> 5.1 | 7.9 |
+
+(The levels have more in them than when the tables above were made.)
+
+**Synchronization validation** needs environment variables, not a settings file (the file is
+read, but this setting in it had no effect, so the check recorded under R5 proved nothing):
+`VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1`,
+`VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1` and
+`VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`. With them a
+barrier removed on purpose is reported, and all passes, R5's included, run clean.

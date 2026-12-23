@@ -35,8 +35,9 @@ struct AoPush {
     float power;
     float farDepth;
     int32_t finish;
+    float phase;
 };
-static_assert(sizeof(AoPush) == 76, "must match Push in common/ao.glsl");
+static_assert(sizeof(AoPush) == 80, "must match Push in common/ao.glsl");
 
 constexpr VkFormat kDepthFormat = VK_FORMAT_R32_SFLOAT;
 // Occlusion with the view depth beside it: the blur needs both of every texel,
@@ -104,11 +105,13 @@ AmbientOcclusion::AmbientOcclusion(const VulkanDevice& device, VkPipelineCache c
         throw std::runtime_error("vkCreatePipelineLayout (ao) failed");
     }
 
-    m_depthPipeline = makePipeline(shaders::kDepthMipsComp, sizeof(shaders::kDepthMipsComp), cache);
-    m_gtaoPipeline = makePipeline(shaders::kGtaoComp, sizeof(shaders::kGtaoComp), cache);
-    m_blurPipeline = makePipeline(shaders::kGtaoBlurComp, sizeof(shaders::kGtaoBlurComp), cache);
-    m_upsamplePipeline =
-        makePipeline(shaders::kGtaoUpsampleComp, sizeof(shaders::kGtaoUpsampleComp), cache);
+    const auto pipeline = [&](const auto& words) {
+        return vkutil::makeComputePipeline(dev, cache, m_layout, words, sizeof(words));
+    };
+    m_depthPipeline = pipeline(shaders::kDepthMipsComp);
+    m_gtaoPipeline = pipeline(shaders::kGtaoComp);
+    m_blurPipeline = pipeline(shaders::kGtaoBlurComp);
+    m_upsamplePipeline = pipeline(shaders::kGtaoUpsampleComp);
 }
 
 AmbientOcclusion::~AmbientOcclusion() {
@@ -124,74 +127,24 @@ AmbientOcclusion::~AmbientOcclusion() {
     vkDestroySampler(dev, m_sampler, nullptr);
 }
 
-VkPipeline AmbientOcclusion::makePipeline(const uint32_t* words, size_t bytes,
-                                          VkPipelineCache cache) const {
-    const VkDevice dev = m_device.device();
-    VkComputePipelineCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    info.stage.module = vkutil::makeShaderModule(dev, words, bytes);
-    info.stage.pName = "main";
-    info.layout = m_layout;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    const VkResult created = vkCreateComputePipelines(dev, cache, 1, &info, nullptr, &pipeline);
-    vkDestroyShaderModule(dev, info.stage.module, nullptr);
-    if (created != VK_SUCCESS) {
-        throw std::runtime_error("vkCreateComputePipelines (ao) failed");
-    }
-    return pipeline;
-}
-
-VkImageView AmbientOcclusion::makeView(VkImage image, VkFormat format, uint32_t level,
-                                       uint32_t levels) const {
-    VkImageViewCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    info.image = image;
-    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    info.format = format;
-    info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, levels, 0, 1};
-    VkImageView view = VK_NULL_HANDLE;
-    if (vkCreateImageView(m_device.device(), &info, nullptr, &view) != VK_SUCCESS) {
-        throw std::runtime_error("vkCreateImageView (ao) failed");
-    }
-    return view;
-}
-
-AmbientOcclusion::Image AmbientOcclusion::makeImage(VkExtent2D size, VkFormat format,
-                                                    uint32_t levels) const {
-    Image out;
-    vkutil::allocateImage(m_device, size.width, size.height, format,
-                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, out.image,
-                          out.memory, levels);
-    out.view = makeView(out.image, format, 0, levels);
-    return out;
-}
-
-void AmbientOcclusion::destroyImage(Image& image) const {
-    const VkDevice dev = m_device.device();
-    vkDestroyImageView(dev, image.view, nullptr);
-    vkDestroyImage(dev, image.image, nullptr);
-    vkFreeMemory(dev, image.memory, nullptr);
-    image = {};
-}
-
 void AmbientOcclusion::createTargets(VkExtent2D screen, VkImageView depth, bool halfSize) {
     const VkDevice dev = m_device.device();
     m_screen = screen;
     m_halfSize = halfSize;
     m_grid = halfSize ? VkExtent2D{(screen.width + 1) / 2, (screen.height + 1) / 2} : screen;
-    m_viewDepth = makeImage(
+    constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    m_viewDepth = vkutil::makeImage(
+        m_device,
         {std::max((m_grid.width + 1) / 2, kMinSide), std::max((m_grid.height + 1) / 2, kMinSide)},
-        kDepthFormat, kDepthLevels);
+        kDepthFormat, kUsage, kDepthLevels);
     for (uint32_t i = 0; i < kDepthLevels; ++i) {
-        m_levelViews[i] = makeView(m_viewDepth.image, kDepthFormat, i, 1);
+        m_levelViews[i] = vkutil::makeImageView(dev, m_viewDepth.image, kDepthFormat, i, 1);
     }
-    for (Image& image : m_ao) {
-        image = makeImage(m_grid, kAoFormat, 1);
+    for (vkutil::Image& image : m_ao) {
+        image = vkutil::makeImage(m_device, m_grid, kAoFormat, kUsage);
     }
     if (halfSize) {
-        m_full = makeImage(screen, kFullFormat, 1);
+        m_full = vkutil::makeImage(m_device, screen, kFullFormat, kUsage);
     }
 
     vkResetDescriptorPool(dev, m_pool, 0);
@@ -250,15 +203,16 @@ void AmbientOcclusion::createTargets(VkExtent2D screen, VkImageView depth, bool 
 }
 
 void AmbientOcclusion::destroyTargets() {
+    const VkDevice dev = m_device.device();
     for (VkImageView& view : m_levelViews) {
-        vkDestroyImageView(m_device.device(), view, nullptr);
+        vkDestroyImageView(dev, view, nullptr);
         view = VK_NULL_HANDLE;
     }
-    destroyImage(m_viewDepth);
-    for (Image& image : m_ao) {
-        destroyImage(image);
+    vkutil::destroyImage(dev, m_viewDepth);
+    for (vkutil::Image& image : m_ao) {
+        vkutil::destroyImage(dev, image);
     }
-    destroyImage(m_full);
+    vkutil::destroyImage(dev, m_full);
 }
 
 VkImageView AmbientOcclusion::result() const { return m_halfSize ? m_full.view : m_ao[0].view; }
@@ -300,6 +254,7 @@ void AmbientOcclusion::record(VkCommandBuffer cmd, const View& view, Quality qua
     push.radius = kRadius;
     push.power = kPower;
     push.farDepth = view.farPlane;
+    push.phase = quality.phase;
 
     // tile: how many texels one 8x8 workgroup covers along each side.
     const auto dispatch = [&](VkPipeline pipeline, VkDescriptorSet set, VkExtent2D size,

@@ -314,6 +314,54 @@ void allocateImage(const VulkanDevice& device, uint32_t width, uint32_t height, 
     vkBindImageMemory(dev, outImage, outMemory, 0);
 }
 
+VkImageView makeImageView(VkDevice device, VkImage image, VkFormat format, uint32_t level,
+                          uint32_t levels) {
+    VkImageViewCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    info.image = image;
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.format = format;
+    info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, levels, 0, 1};
+    VkImageView view = VK_NULL_HANDLE;
+    if (vkCreateImageView(device, &info, nullptr, &view) != VK_SUCCESS) {
+        throw std::runtime_error("vkCreateImageView failed");
+    }
+    return view;
+}
+
+Image makeImage(const VulkanDevice& device, VkExtent2D size, VkFormat format,
+                VkImageUsageFlags usage, uint32_t levels) {
+    Image out;
+    allocateImage(device, size.width, size.height, format, usage, out.image, out.memory, levels);
+    out.view = makeImageView(device.device(), out.image, format, 0, levels);
+    return out;
+}
+
+void destroyImage(VkDevice device, Image& image) {
+    vkDestroyImageView(device, image.view, nullptr);
+    vkDestroyImage(device, image.image, nullptr);
+    vkFreeMemory(device, image.memory, nullptr);
+    image = {};
+}
+
+VkPipeline makeComputePipeline(VkDevice device, VkPipelineCache cache, VkPipelineLayout layout,
+                               const uint32_t* words, size_t byteSize) {
+    VkComputePipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    info.stage.module = makeShaderModule(device, words, byteSize);
+    info.stage.pName = "main";
+    info.layout = layout;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    const VkResult created = vkCreateComputePipelines(device, cache, 1, &info, nullptr, &pipeline);
+    vkDestroyShaderModule(device, info.stage.module, nullptr);
+    if (created != VK_SUCCESS) {
+        throw std::runtime_error("vkCreateComputePipelines failed");
+    }
+    return pipeline;
+}
+
 } // namespace vkutil
 
 } // namespace forge

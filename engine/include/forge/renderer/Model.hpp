@@ -93,6 +93,10 @@ struct ModelLook {
     glm::vec3 highlight{0.0f}; // glow added to every part, state parts or not
     bool viewModel = false;    // DrawItem::viewModel
     bool castsShadow = true;   // DrawItem::castsShadow
+    // For DrawItem::moved: the entity's matrix in the last frame, if it moved.
+    // Only read during the call.
+    const glm::mat4* previousWorld = nullptr;
+    uint32_t previousJointOffset = DrawItem::kNoJoints;
 };
 
 // File-backed images already on the GPU, by normalized path and kind: pass the

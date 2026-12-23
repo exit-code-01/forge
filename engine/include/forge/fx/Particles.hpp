@@ -68,6 +68,7 @@ public:
                 {mesh, texture,
                  glm::scale(glm::translate(glm::mat4(1.0f), p.position), glm::vec3(scale)),
                  p.color * fade, p.color * 0.3f});
+            out.back().fleeting = true;
         }
     }
 

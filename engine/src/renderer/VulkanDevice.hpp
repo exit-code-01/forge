@@ -79,6 +79,23 @@ void allocateImage(const VulkanDevice& device, uint32_t width, uint32_t height, 
                    VkImageUsageFlags usage, VkImage& outImage, VkDeviceMemory& outMemory,
                    uint32_t mipLevels = 1, uint32_t arrayLayers = 1);
 
+[[nodiscard]] VkImageView makeImageView(VkDevice device, VkImage image, VkFormat format,
+                                        uint32_t level = 0, uint32_t levels = 1);
+
+// A colour image of the screen passes, with a view of all its levels.
+struct Image {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+};
+[[nodiscard]] Image makeImage(const VulkanDevice& device, VkExtent2D size, VkFormat format,
+                              VkImageUsageFlags usage, uint32_t levels = 1);
+void destroyImage(VkDevice device, Image& image); // fine with an empty one
+
+[[nodiscard]] VkPipeline makeComputePipeline(VkDevice device, VkPipelineCache cache,
+                                             VkPipelineLayout layout, const uint32_t* words,
+                                             size_t byteSize);
+
 } // namespace vkutil
 
 } // namespace forge
