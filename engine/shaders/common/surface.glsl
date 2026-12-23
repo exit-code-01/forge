@@ -21,11 +21,65 @@ struct MapCoord {
     vec3 t; // the direction u grows in (object axes)
     vec3 b; // the direction v SHRINKS in; t, b and the outward axis are right-handed
     bool projected;
+    vec3 share;   // how much of each of the three patches below shows; (1, 0, 0) without kMatNoRepeat
+    vec2 shift[3]; // where each patch reads the maps
 };
 
+vec2 patchShift(ivec2 corner) {
+    uvec2 q = uvec2(corner) * uvec2(1597334677u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334677u;
+    n ^= n >> 15;
+    n *= 2246822519u;
+    n ^= n >> 13;
+    return vec2(n & 0xFFFFu, n >> 16) / 65536.0;
+}
+
+// Repeats show as a grid on big surfaces. This lays a grid of triangles over
+// the plane, about one repeat wide; each corner reads the maps from a random
+// place, and a fragment blends its three corners, sharply, so most fragments
+// see one or two. (After Heitz and Neyret 2018 and Mikkelsen 2022, without their
+// histogram step.) Only shifts, no turns: normal maps stay right as they are.
+void shufflePatches(inout MapCoord c) {
+    vec2 s = mat2(1.0, 0.0, -0.57735027, 1.15470054) * (c.uv * 1.15);
+    ivec2 cell = ivec2(floor(s));
+    vec2 f = fract(s);
+    float third = 1.0 - f.x - f.y;
+    ivec2 a, b, d;
+    vec3 w;
+    if (third > 0.0) {
+        w = vec3(third, f.y, f.x);
+        a = cell;
+        b = cell + ivec2(0, 1);
+        d = cell + ivec2(1, 0);
+    } else {
+        w = vec3(-third, 1.0 - f.y, 1.0 - f.x);
+        a = cell + ivec2(1, 1);
+        b = cell + ivec2(1, 0);
+        d = cell + ivec2(0, 1);
+    }
+    w *= w;
+    w *= w * w; // to the 6th
+    w = max(w / (w.x + w.y + w.z) - 0.05, 0.0);
+    c.share = w / (w.x + w.y + w.z);
+    c.shift[0] = patchShift(a);
+    c.shift[1] = patchShift(b);
+    c.shift[2] = patchShift(d);
+}
+
 vec4 tap(uint index, MapCoord c) {
-    return c.projected ? textureGrad(uTextures[index], c.uv, c.dx, c.dy)
-                       : texture(uTextures[index], c.uv);
+    if (!c.projected) {
+        return texture(uTextures[index], c.uv);
+    }
+    if (c.share.x == 1.0) { // no shuffling, or the middle of the first patch
+        return textureGrad(uTextures[index], c.uv + c.shift[0], c.dx, c.dy);
+    }
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 3; ++i) {
+        if (c.share[i] > 0.0) {
+            sum += c.share[i] * textureGrad(uTextures[index], c.uv + c.shift[i], c.dx, c.dy);
+        }
+    }
+    return sum;
 }
 
 // The maps projected along object axis `axis` (0 = x, 1 = y, 2 = z) onto the
@@ -48,6 +102,11 @@ MapCoord projectAlong(GpuMaterial mat, int axis, vec3 dpx, vec3 dpy) {
     c.dx = vec2(dot(dpx, c.t), -dot(dpx, c.b)) * mat.uv.xy;
     c.dy = vec2(dot(dpy, c.t), -dot(dpy, c.b)) * mat.uv.xy;
     c.projected = true;
+    c.share = vec3(1.0, 0.0, 0.0);
+    c.shift[0] = c.shift[1] = c.shift[2] = vec2(0.0);
+    if ((mat.flags.x & kMatNoRepeat) != 0u) {
+        shufflePatches(c);
+    }
     return c;
 }
 
@@ -64,6 +123,8 @@ MapCoord mapCoord(GpuMaterial mat) {
     c.dx = c.dy = vec2(0.0);
     c.t = c.b = vec3(0.0);
     c.projected = false;
+    c.share = vec3(1.0, 0.0, 0.0);
+    c.shift[0] = c.shift[1] = c.shift[2] = vec2(0.0);
     return c;
 }
 

@@ -27,6 +27,8 @@
 //                          hide its repeats on terrain, cliffs and big walls
 //                          (default 0 = none; the average brightness stays)
 //   macro_tile = 17        metres from one such patch to the next, about
+//   no_repeat = 1          projected maps: random patches of the maps, blended, so
+//                          no grid shows (irregular textures only)
 //   back_normals = keep|flip  double-sided only: light the back as the front, or
 //                          turn it to the viewer. Default: keep with an
 //                          alpha_cutoff (foliage), else flip
@@ -85,6 +87,7 @@ private:
         float normalScale = 1.0f;
         float macro = 0.0f;
         float macroTile = 17.0f;
+        bool noRepeat = false;
         glm::vec3 tint{1.0f};
         std::optional<glm::vec3> emissive;
         std::optional<float> roughness, metallic, occlusion, alphaCutoff;

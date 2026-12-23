@@ -165,6 +165,7 @@ constexpr uint32_t kMatEmissiveMap = 8;
 constexpr uint32_t kMatTriplanar = 16;
 constexpr uint32_t kMatFlipBack = 32;
 constexpr uint32_t kMatMacro = 64;
+constexpr uint32_t kMatNoRepeat = 128;
 // GpuInstance::ids.w, as in common/draw.glsl.
 constexpr uint32_t kInstNoAo = 1;
 
@@ -2733,7 +2734,7 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
                   (normalMap ? kMatNormalMap : 0u) | (out.tex.z != kWhite ? kMatOrmMap : 0u) |
                   (out.tex.w != kWhite ? kMatEmissiveMap : 0u) |
                   (desc.doubleSided && flip ? kMatFlipBack : 0u) |
-                  (desc.macro > 0.0f ? kMatMacro : 0u);
+                  (desc.macro > 0.0f ? kMatMacro : 0u) | (desc.noRepeat ? kMatNoRepeat : 0u);
     // Light, dark and back is two cells of the noise: cells are half of macroTile.
     out.flags.y = glm::packHalf2x16(
         glm::vec2(std::clamp(desc.macro, 0.0f, 1.0f), 2.0f / std::max(desc.macroTile, 0.1f)));

@@ -378,6 +378,10 @@ struct MaterialDesc {
     // large surfaces. The average brightness stays. Not for skinned meshes.
     float macro = 0.0f;
     float macroTile = 17.0f;
+    // Projected maps only: patches about a repeat wide read the maps from random
+    // places and blend, so big surfaces show no grid. For irregular textures
+    // (rock, soil, grass, plaster), not for ones with a pattern.
+    bool noRepeat = false;
 };
 
 } // namespace forge

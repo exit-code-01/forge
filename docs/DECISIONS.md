@@ -1594,6 +1594,12 @@ sky and ImGui's debug font.
   side, `srf_terr_fringe`), so terrain needs no blend weights in the vertex format.
 - Skies are Poly Haven panoramas packed to 8 bits (`tools/pbr/pack_sky.py`), turned so
   that their sun stands on the key light's side.
+- `no_repeat = 1` (projected maps, `common/surface.glsl`): a grid of triangles about one
+  repeat wide lies over each plane, every corner reads the maps from a random place, and a
+  fragment blends its three corners sharply (6th power, shares under 5 % dropped), so most
+  read one or two. Shifts only, no turns, so normal maps need no fixing. With `macro`
+  patches on top, cliffs and turf show no grid. For irregular textures only: a pattern
+  (sheet metal, hazard stripes) would break at the seams.
 - Sky fog is a layer over the ground: a ray that climbs leaves it early (`sky.frag`).
   Before, the whole sky faded toward the fog colour alike.
 - `sandbox/src/GameUi.*` owns how the HUD and the menus look (fonts in `assets/fonts`,
