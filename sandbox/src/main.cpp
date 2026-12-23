@@ -4,6 +4,7 @@
 // OPTIONAL: no Vulkan means warn and keep running windowed.
 // Window must precede VulkanContext: the surface extensions come from GLFW.
 
+#include "FramePacer.hpp"
 #include "GameUi.hpp"
 #include "MaterialLibrary.hpp"
 
@@ -53,6 +54,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -1107,6 +1109,7 @@ int main() {
         std::vector<std::pair<std::string, std::string>> stats;
         // Local lights by id; the nearest kMaxPointLights reach the renderer.
         std::unordered_map<std::string, forge::PointLight> lights;
+        std::map<std::string, forge::Renderer::ShadeBox> shadeBoxes;
         // The player's aim ray, script-visible via forge.player.look().
         glm::vec3 camEye{0.0f, 1.65f, 5.0f};
         glm::vec3 camLook{0.0f, 0.0f, -1.0f};
@@ -1449,6 +1452,17 @@ int main() {
                 renderer->setAmbient(sky, ground, weight);
             }
         };
+        script.onShadeBox = [&](const std::string& id, glm::vec3 min, glm::vec3 max, float ambient,
+                                float fade) {
+            shadeBoxes[id] = {min, max, ambient, fade};
+            if (renderer) {
+                std::vector<forge::Renderer::ShadeBox> list;
+                for (const auto& [key, box] : shadeBoxes) {
+                    list.push_back(box);
+                }
+                renderer->setShadeBoxes(list);
+            }
+        };
         script.onSetExposure = [&](float exposure) {
             if (renderer) {
                 renderer->setExposure(exposure);
@@ -1710,6 +1724,8 @@ int main() {
         // FORGE_PERFLOG=1 also logs a line every 2 s (the harness reads it).
         struct PerfWindow {
             int frames = 0;
+            int uneven = 0; // frames over 5 ms longer or shorter than the one before
+            float lastMs = 0;
             float frameMs = 0, maxMs = 0, scriptMs = 0, physicsMs = 0, buildMs = 0, renderMs = 0,
                   waitMs = 0, gpuMs = 0;
             std::array<float, forge::kZoneCount> zoneMs{}; // ADR-038
@@ -1732,8 +1748,18 @@ int main() {
         std::vector<forge::PointLight> frameLights;
         auto& input = window.input();
         auto capDeadline = lastTime; // ADR-037 menu/unfocused pacing (end of loop)
+        sandbox::FramePacer pacer;
+        int refreshHz = window.refreshRate();
+        const bool pace = std::string(envOr("FORGE_PACE", "1")) != "0"; // 0: to compare
         while (!window.shouldClose()) {
             const auto frameStart = PerfClock::now();
+            // Even frames under vsync (ADR-038): wait BEFORE the mouse is read.
+            const bool vsynced =
+                pace && renderer && std::string_view(renderer->presentModeName()) == "FIFO";
+            if (frameNumber % 64 == 1) {
+                refreshHz = window.refreshRate(); // it may have moved to another monitor
+            }
+            pacer.waitTurn(vsynced, refreshHz);
             window.pollEvents();
             // ---- Focus (ADR-035). Losing focus mid-play (alt-tab, the Win
             // key, a click on another monitor) pauses: the cursor is free
@@ -1827,7 +1853,7 @@ int main() {
             // Clamp: a hitch (window drag, breakpoint) must not hand gameplay a
             // multi-second step — timers and springs explode on those.
             const float dtRaw = std::chrono::duration<float>(now - lastTime).count();
-            const float dt = std::min(dtRaw, 0.1f);
+            const float dt = std::min(pacer.smooth(dtRaw, vsynced), 0.1f);
             lastTime = now;
 
             forge::Camera camera{};
@@ -3088,6 +3114,8 @@ int main() {
                     ++w->frames;
                     w->frameMs += frameMs;
                     w->maxMs = std::max(w->maxMs, frameMs);
+                    w->uneven += w->lastMs > 0 && std::abs(frameMs - w->lastMs) > 5.0f ? 1 : 0;
+                    w->lastMs = frameMs;
                     w->scriptMs += scriptMsFrame;
                     w->physicsMs += physicsMsFrame;
                     w->buildMs += buildMsFrame;
@@ -3118,22 +3146,23 @@ int main() {
                     const PerfWindow& w = perfLogAcc;
                     const float n = static_cast<float>(std::max(w.frames, 1));
                     const glm::vec3 eye = camera.position;
-                    FORGE_INFO("perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
-                               "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
-                               "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} aa {:.2f} bl "
-                               "{:.2f} co "
-                               "{:.2f}) | items {} "
-                               "drawn {} in {} shadow {} in {} {} | at "
-                               "({:.0f} {:.0f} {:.0f})",
-                               w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
-                               w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
-                               w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZonePrepass] / n,
-                               w.zoneMs[forge::kZoneAo] / n, w.zoneMs[forge::kZoneScene] / n,
-                               w.zoneMs[forge::kZoneAntiAliasing] / n,
-                               w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
-                               rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u,
-                               rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u,
-                               renderer ? renderer->presentModeName() : "-", eye.x, eye.y, eye.z);
+                    FORGE_INFO(
+                        "perf: {:.2f} ms avg, {:.2f} max, {} frames, {} uneven | script {:.2f} "
+                        "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
+                        "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} aa {:.2f} bl "
+                        "{:.2f} co "
+                        "{:.2f}) | items {} "
+                        "drawn {} in {} shadow {} in {} {} | at "
+                        "({:.0f} {:.0f} {:.0f})",
+                        w.frameMs / n, w.maxMs, w.frames, w.uneven, w.scriptMs / n, w.physicsMs / n,
+                        w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
+                        w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZonePrepass] / n,
+                        w.zoneMs[forge::kZoneAo] / n, w.zoneMs[forge::kZoneScene] / n,
+                        w.zoneMs[forge::kZoneAntiAliasing] / n, w.zoneMs[forge::kZoneBloom] / n,
+                        w.zoneMs[forge::kZoneComposite] / n, rs ? rs->items : 0u,
+                        rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u, rs ? rs->shadowDraws : 0u,
+                        rs ? rs->shadowBatches : 0u, renderer ? renderer->presentModeName() : "-",
+                        eye.x, eye.y, eye.z);
                     perfLogAcc = PerfWindow{};
                     perfLogClock = 0.0f;
                 }

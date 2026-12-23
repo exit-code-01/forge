@@ -240,6 +240,19 @@ vec3 ambientLight(vec3 n, vec3 geoNormal, vec3 v, vec3 albedo, vec3 f0, float ro
            mirrored * specular * withBounces(mirroredOpen, f0);
 }
 
+// Shade boxes: how much of the location's ambient light reaches a point. A dark
+// hall is dark by itself then, seen from outside as well as from inside, and
+// the world past its door stays lit.
+float ambientShare(vec3 p) {
+    float share = 1.0;
+    for (int i = 0; i < int(frame.counts.y); ++i) {
+        vec3 beyond = max(max(frame.shadeMin[i].xyz - p, p - frame.shadeMax[i].xyz), 0.0);
+        float inside = 1.0 - clamp(length(beyond) / max(frame.shadeMax[i].w, 1e-3), 0.0, 1.0);
+        share *= mix(1.0, frame.shadeMin[i].w, inside * inside * (3.0 - 2.0 * inside));
+    }
+    return share;
+}
+
 // What the material's maps say here. Maps it does not have stay 0.
 struct Texels {
     vec4 base; // _SRGB format: the sampler hands us LINEAR colour, no manual pow(2.2)
@@ -395,12 +408,14 @@ void main() {
         outColor = vec4(vec3(open), 1.0);
         return;
     }
-    color += ambientLight(n, geoNormal, v, albedo, f0, roughness, metallic, min(occlusion, open));
+    float share = ambientShare(vWorldPos);
+    color += share * ambientLight(n, geoNormal, v, albedo, f0, roughness, metallic,
+                                  min(occlusion, open));
 
     // Exponential distance fog, in linear HDR (before any tone mapping).
     float density = frame.fogColor.a;
     float transmittance = exp(-density * viewDist);
-    color = mix(frame.fogColor.rgb, color, transmittance);
+    color = mix(frame.fogColor.rgb * share, color, transmittance); // haze indoors is unlit too
 
     // Emissive is added AFTER lighting, shadows and fog. It only fades at
     // half the fog rate: emitters are the game's colour language and must

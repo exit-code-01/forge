@@ -120,7 +120,7 @@ struct FrameUbo {
     glm::vec4 fogColor;       // rgb linear, a: density per meter (0 = off)
     glm::vec4 ambientSky;     // hemisphere ambient, normal pointing up
     glm::vec4 ambientGround;  // hemisphere ambient, normal pointing down
-    glm::vec4 counts;         // x: active point lights
+    glm::vec4 counts;         // x: active point lights, y: shade boxes
     glm::vec4 pointPosRadius[Renderer::kMaxPointLights]; // xyz world pos, w radius
     glm::vec4 pointColor[Renderer::kMaxPointLights];     // rgb * HDR intensity
     // Sky (ADR-030), read by sky.frag.
@@ -139,9 +139,13 @@ struct FrameUbo {
     // Temporal anti-aliasing (R8). viewProj and invViewProj include the jitter.
     glm::mat4 prevViewProj; // world -> clip in the last frame, without its jitter
     glm::vec4 jitter;       // xy: how far this frame's picture is shifted, in pixels
+    // Rooms the open sky does not reach (Renderer::ShadeBox).
+    glm::vec4 shadeMin[Renderer::kMaxShadeBoxes]; // xyz, w: share of the ambient light
+    glm::vec4 shadeMax[Renderer::kMaxShadeBoxes]; // xyz, w: fade in metres
 };
-static_assert(sizeof(FrameUbo) ==
-                  240 + 32 * Renderer::kMaxPointLights + 144 + 64 * kShadowCascades + 48 + 80,
+static_assert(sizeof(FrameUbo) == 240 + 32 * Renderer::kMaxPointLights + 144 +
+                                      64 * kShadowCascades + 48 + 80 +
+                                      32 * Renderer::kMaxShadeBoxes,
               "must match the std140 block in common/frame.glsl");
 
 // One DrawItem on the GPU, and one material (std430, ADR-038).
@@ -570,6 +574,8 @@ struct Renderer::Impl {
     // Local lights / fog / post settings: app-settable, persist until changed.
     std::array<PointLight, Renderer::kMaxPointLights> pointLights{};
     uint32_t pointLightCount = 0;
+    std::array<Renderer::ShadeBox, Renderer::kMaxShadeBoxes> shadeBoxes{};
+    size_t shadeBoxCount = 0;
     glm::vec3 fogColor{0.0f};
     float fogDensity = 0.0f; // per meter; 0 = off
     float exposure = 1.0f;
@@ -3360,7 +3366,13 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
         impl.ambientWeight > 0.0f ? glm::mix(defaultGround, impl.ambientGround, impl.ambientWeight)
                                   : defaultGround,
         0.0f);
-    ubo.counts = glm::vec4(static_cast<float>(impl.pointLightCount), 0.0f, 0.0f, 0.0f);
+    ubo.counts = glm::vec4(static_cast<float>(impl.pointLightCount),
+                           static_cast<float>(impl.shadeBoxCount), 0.0f, 0.0f);
+    for (size_t i = 0; i < impl.shadeBoxCount; ++i) {
+        const ShadeBox& box = impl.shadeBoxes[i];
+        ubo.shadeMin[i] = glm::vec4(box.min, box.ambient);
+        ubo.shadeMax[i] = glm::vec4(box.max, box.fade);
+    }
     for (uint32_t i = 0; i < impl.pointLightCount; ++i) {
         const PointLight& light = impl.pointLights[i];
         ubo.pointPosRadius[i] = glm::vec4(light.position, light.radius);
@@ -3537,6 +3549,11 @@ void Renderer::setAmbient(glm::vec3 sky, glm::vec3 ground, float weight) {
     m_impl->ambientSky = glm::max(sky, glm::vec3(0.0f));
     m_impl->ambientGround = glm::max(ground, glm::vec3(0.0f));
     m_impl->ambientWeight = std::clamp(weight, 0.0f, 1.0f);
+}
+
+void Renderer::setShadeBoxes(std::span<const ShadeBox> boxes) {
+    m_impl->shadeBoxCount = std::min(boxes.size(), kMaxShadeBoxes);
+    std::copy_n(boxes.begin(), m_impl->shadeBoxCount, m_impl->shadeBoxes.begin());
 }
 
 void Renderer::resetAmbient() {

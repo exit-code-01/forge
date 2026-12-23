@@ -54,7 +54,7 @@ local EMIT = vec3(814.2, 1.35, -25.5)
 local RECV = vec3(822.0, 1.35, -10.4) -- receiver centre; its north face is z = -10.55
 local RECV_FACE = -10.55
 local CART = vec3(406.2, 0.3, 4.5)    -- the cart in the Surface relay yard
-local STATION = vec3(800.0, 1.15, 31.5) -- the rail cart on the Spillway plaza
+local STATION = vec3(800.0, 1.50, 31.5) -- the rail cart on the Spillway plaza
 
 -- Mutable state survives a hot reload (globals); resetGame rebuilds it.
 local function freshMem()
@@ -68,7 +68,7 @@ local function freshMem()
         area = nil, visited = {}, hint = nil,
         noProg = {}, hintLv = {}, progSig = {},
         talk = nil, wrenYaw = -90, wrenAnim = "Idle",
-        drownCool = 0, sink = {}, hallK = 0, hallApplied = -1, moodT = 0,
+        drownCool = 0, sink = {}, hallK = 0, moodT = 0,
         flowPhase = 0, lampT = 0, splashT = 0,
     }
 end
@@ -76,7 +76,8 @@ SPILLWAY_MEM = SPILLWAY_MEM or freshMem()
 local function M() return SPILLWAY_MEM end
 Z.mem = M
 
--- ---- Mood: dusk (the dark hall is a blend toward HALL) ----------------------------
+-- ---- Mood: dusk. The turbine hall is dark by itself (a shade box, ADR-038): the light
+-- of the whole location no longer goes out when the player steps in. -----------------
 local DUSK = {
     zenith = vec3(0.14, 0.13, 0.36), horizon = vec3(0.95, 0.50, 0.30), ground = vec3(0.22, 0.15, 0.14),
     sunSize = 3.2, sunInt = 3.6, halo = 0.55,
@@ -85,12 +86,9 @@ local DUSK = {
     ambSky = vec3(0.34, 0.35, 0.56), ambGround = vec3(0.34, 0.25, 0.20),
     amb = 0.04, music = 0.14,
 }
-local HALL = { -- inside the turbine hall: almost nothing; SPARK's light and the beam are the hall
-    fog = vec3(0.010, 0.012, 0.018), fogD = 0.014, key = vec3(0.05, 0.045, 0.05),
-    ambSky = vec3(0.040, 0.044, 0.058), ambGround = vec3(0.028, 0.028, 0.040),
-}
-local function mix(a, b, t) return a + (b - a) * t end
-local function vmix(a, b, t) return vec3(mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t)) end
+-- inside: a trace of the dusk, a few emergency lamps, and SPARK's light
+local HALL = { min = vec3(814.0, -4.0, -28.0), max = vec3(838.0, 7.0, -7.0), ambient = 0.46, fade = 1.6 }
+local HALL_LAMPS = { { 820.0, -27.75, 0 }, { 832.0, -27.75, 0 }, { 818.0, -7.25, 180 }, { 834.0, -7.25, 180 } }
 
 local function applySky()
     forge.render.set_sky({
@@ -105,16 +103,15 @@ local function applySky()
     if HUM.music then forge.audio.set_volume(HUM.music, DUSK.music) end
 end
 
-local function applyLight(h)
-    forge.render.set_fog(vmix(DUSK.fog, HALL.fog, h), mix(DUSK.fogD, HALL.fogD, h))
-    forge.render.set_light(vmix(DUSK.key, HALL.key, h), DUSK.dir)
-    forge.render.set_ambient(vmix(DUSK.ambSky, HALL.ambSky, h), vmix(DUSK.ambGround, HALL.ambGround, h), 1.0)
-    M().hallApplied = h
+local function applyLight()
+    forge.render.set_fog(DUSK.fog, DUSK.fogD)
+    forge.render.set_light(DUSK.key, DUSK.dir)
+    forge.render.set_ambient(DUSK.ambSky, DUSK.ambGround, 1.0)
 end
 
 local function applyMoodNow()
     applySky()
-    applyLight(M().hallK)
+    applyLight()
 end
 
 local function inHall(p) return p.x > 813.0 and p.x < 839.0 and p.z < -6.5 and p.z > -28.0 and p.y < 8.0 end
@@ -235,7 +232,16 @@ local function buildGround()
     -- dry paving: warm light stone with its own fill, so it never reads as the (teal) water
     forge.scene.setTint("Spl Plaza", vec3(0.86, 0.80, 0.68))
     blk("Spl Cliff S", 736, 864, -4, 16, 36, 62, "concrete", ROCK2)
-    blk("Spl Cliff W", 730, 760, -4, 14, -200, 62, "concrete", ROCK)
+    -- (a gap for the rail tunnel, z 29.6 .. 33.4)
+    blk("Spl Cliff W", 730, 760, -4, 14, -200, 29.6, "concrete", ROCK)
+    blk("Spl Cliff W2", 730, 760, -4, 14, 33.4, 62, "concrete", ROCK)
+    blk("Spl Cliff W3", 730, 760, 5.6, 14, 29.6, 33.4, "concrete", ROCK)
+    blk("Spl Tunnel Bed", 636, 760, -1.0, 0.78, 29.6, 33.4, "concrete", CONC2)
+    for i = 0, 19 do
+        forge.scene.spawn("Spl Tunnel " .. i, vec3(643 + i * 6, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_tunnel")
+    end
+    forge.scene.spawn("Spl Portal", vec3(760, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_portal")
+    blk("Spl Tunnel End", 634, 640, -1.0, 6.0, 29.0, 34.0, "metal_dark")
     blk("Spl Cliff E", 864, 890, -4, 14, -200, 62, "concrete", ROCK)
     blk("Spl Cliff E2", 840, 864, -4, 14, -26, 36, "concrete", ROCK)
     blk("Spl Cliff N", 730, 890, -4, 16, -200, -180, "concrete", ROCK3)
@@ -299,7 +305,11 @@ local function buildCentre()
     -- the grate (visual: the lodging is script) and the culvert the water comes out of
     prop("Spl Rack", vec3(800, 0.28, -6.65), vec3(12, 1.4, 0.2), "grate", false)
     for i = 1, 3 do -- a lodged crate drags a raft of drift logs in with it (parked in the floor until then)
-        prop("Spl Jam " .. i, vec3(800.0, -4.5, SLOT_Z[i]), vec3(2.6, 0.3, 2.2), "crate", true, nil, { kinematic = true })
+        -- the collider jumps into place; the drift logs you see float in after it (updateRafts)
+        forge.scene.spawn("Spl Jam " .. i, vec3(800.0, -4.5, SLOT_Z[i]), vec3(0.001, 0.001, 0.001), vec3(1.3, 0.15, 1.1),
+                          "metal", false, nil, { kinematic = true })
+        forge.scene.spawn("Spl Raft " .. i, vec3(800.0, -4.5, SLOT_Z[i]), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_raft",
+                          { yaw = i * 180 })
     end
     prop("Spl Culvert", vec3(800, 0.5, -15.14), vec3(5.0, 1.0, 0.12), "metal_dark", false)
     prop("Spl Outflow", vec3(800, 0.03, -14.7), vec3(5.6, 0.04, 2.0), "foam", false)
@@ -332,7 +342,7 @@ local function buildEast()
     blk("Spl Cage N", 835.15, 838, GY, 3.4, -19, -18.85, "grate")
     blk("Spl Cage S", 835.15, 838, GY, 3.4, -15.15, -15, "grate")
     blk("Spl Cage Roof", 835.15, 838, 3.4, 3.55, -19, -15, "metal_dark")
-    prop("Spl Cage Door", vec3(835.0, 2.3, -17.0), vec3(0.15, 2.6, 3.7), "metal_red", true, nil, { kinematic = true })
+    prop("Spl Cage Door", vec3(835.0, 2.3, -17.0), vec3(0.15, 2.6, 3.7), "metal_red", true, "door", { kinematic = true })
     blk("Spl Key Ped E", PED_E.x - 0.5, PED_E.x + 0.5, 1.0, 1.7, PED_E.z - 0.5, PED_E.z + 0.5, "", nil, true, "kit_pedestal")
     -- the beam: emitter on the west wall, a marker for the prism, the receiver on a post
     prop("Spl Emitter", EMIT, vec3(0.3, 0.3, 0.3), "laser", true, "emitter")
@@ -351,6 +361,10 @@ local function buildEast()
     -- the doorway's amber lamp (a fixture the player can read the hall by from the plaza)
     prop("Spl Hall Lamp", vec3(825.0, 3.9, -5.7), vec3(0.4, 0.4, 0.2), "metal_yellow", false, "lamp")
     forge.scene.setEmissive("Spl Hall Lamp", vec3(2.0, 1.4, 0.4))
+    for i, l in ipairs(HALL_LAMPS) do -- the emergency lamps on the long walls
+        prop("Spl Em Lamp " .. i, vec3(l[1], 3.35, l[2] + (l[3] == 0 and 0.12 or -0.12)), vec3(0.34, 0.42, 0.34), "metal_orange", false, "lamp")
+        forge.scene.setEmissive("Spl Em Lamp " .. i, vec3(2.6, 1.0, 0.25))
+    end
 end
 
 local function buildCrown()
@@ -370,12 +384,12 @@ end
 
 local function buildLanding()
     -- the rail cart and its rails (the Surface-side cart is built in buildYard)
-    blk("Spl Rail A", 762, 806, GY - 0.02, GY + 0.04, 30.4, 30.6, "metal_dark", nil, false)
-    blk("Spl Rail B", 762, 806, GY - 0.02, GY + 0.04, 32.4, 32.6, "metal_dark", nil, false)
+    blk("Spl Rail A", 758, 806, GY - 0.02, GY + 0.04, 30.4, 30.6, "metal_dark", nil, false)
+    blk("Spl Rail B", 758, 806, GY - 0.02, GY + 0.04, 32.4, 32.6, "metal_dark", nil, false)
     blk("Spl Buffer", 806.6, 807.4, GY, 2.0, 30.0, 33.0, "metal_dark")
-    prop("Spl Car", vec3(STATION.x, STATION.y, STATION.z), vec3(3.4, 0.3, 2.6), "metal_yellow", true, "kit_platform",
-         { kinematic = true })
-    forge.scene.setEmissive("Spl Car", K.glow.metal_yellow)
+    forge.scene.spawn("Spl Car", vec3(STATION.x, STATION.y, STATION.z), vec3(0.001, 0.001, 0.001), vec3(1.7, 0.15, 1.3),
+                      "metal", false, nil, { kinematic = true })
+    forge.scene.spawn("Spl Car Body", vec3(STATION.x, STATION.y, STATION.z), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_railcar")
     blk("Spl Station Post", 806.6, 807.0, GY, 4.2, 29.6, 30.0, "metal_dark")
     prop("Spl Station Sign", vec3(806.8, 4.0, 30.3), vec3(0.2, 0.6, 1.6), "metal_yellow", false)
     forge.scene.setEmissive("Spl Station Sign", vec3(1.4, 1.0, 0.15))
@@ -389,8 +403,9 @@ local function buildYard()
     blk("Spl Cart Pad", 403.4, 408.6, 0, 0.12, 3.0, 6.0, "metal_dark", nil, true)
     blk("Spl Cart Rail A", 402.0, 408.6, 0.1, 0.16, 3.5, 3.65, "metal", nil, false)
     blk("Spl Cart Rail B", 402.0, 408.6, 0.1, 0.16, 5.35, 5.5, "metal", nil, false)
-    prop("Spl Cart", vec3(CART.x, 0.30, CART.z), vec3(2.6, 0.3, 2.0), "metal_yellow", true, "kit_platform", { kinematic = true })
-    forge.scene.setEmissive("Spl Cart", K.glow.metal_yellow)
+    forge.scene.spawn("Spl Cart", vec3(CART.x, 0.30, CART.z), vec3(0.001, 0.001, 0.001), vec3(1.3, 0.15, 1.0), "metal", false,
+                      nil, { kinematic = true })
+    forge.scene.spawn("Spl Cart Body", vec3(CART.x, 0.335, CART.z), vec3(0.765, 0.765, 0.765), vec3(0, 0, 0), "", false, "spl_railcar")
     blk("Spl Cart Post", 408.2, 408.6, 0, 2.6, 2.9, 3.3, "metal_dark")
     prop("Spl Cart Lamp", vec3(408.4, 2.7, 3.1), vec3(0.4, 0.4, 0.4), "metal_red", false, "lamp")
     forge.scene.setEmissive("Spl Cart Lamp", vec3(1.8, 0.1, 0.05))
@@ -508,6 +523,34 @@ end
 -- ---- THE CURRENT: the gorge's lane, crates that float and lodge ------------------------
 local LANE = WATERS[2]
 local function laneHolds(p) return inRect(p, LANE.x0, LANE.x1, LANE.z0, LANE.z1) end
+
+-- The drift logs of a slot: they come down the current behind the crate, bump into it and
+-- stay afloat; let go, they sink away.
+local rafts = { { k = 0 }, { k = 0 }, { k = 0 } } -- k: 0 gone .. 1 in place
+local function updateRafts(dt)
+    local m = M()
+    m.raftT = (m.raftT or 0) + dt
+    for i, r in ipairs(rafts) do
+        local on = false
+        for _, s in pairs(m.lane.lodged) do if s == i then on = true end end
+        local before = r.k
+        r.k = on and math.min(r.k + dt / 0.75, 1.0) or math.max(r.k - dt / 0.9, 0.0)
+        if r.k > 0 or before > 0 then
+            local e = 1 - (1 - r.k) ^ 3
+            local drift, y = on and (1 - e) * -3.4 or 0, on and (1 - e) * -0.45 or (r.k - 1) * 1.4
+            local t = m.raftT + i * 2.1
+            local bump = (on and r.k >= 1) and math.exp(-(m.raftT - (r.hit or -9)) * 3.0) or 0
+            if on and r.k >= 1 and before < 1 then
+                r.hit, bump = m.raftT, 1
+                forge.audio.play_at("assets/sounds/thunk.wav", vec3(SLOT_X, 0, SLOT_Z[i]), 0.6, 0.7)
+                forge.fx.burst(vec3(SLOT_X, 0.1, SLOT_Z[i] + 0.9), 14, vec3(1.3, 1.9, 2.4))
+            end
+            y = y + 0.022 * math.sin(t * 1.7) + 0.07 * bump * math.sin((m.raftT - (r.hit or 0)) * 14)
+            forge.scene.setPosition("Spl Raft " .. i, vec3(SLOT_X, r.k > 0 and y or -4.5, SLOT_Z[i] + drift))
+            forge.scene.setRotation("Spl Raft " .. i, vec3(1.3 * math.sin(t * 1.3) + 5 * bump, i * 180 + (1 - e) * 14, 1.6 * math.sin(t * 0.9)))
+        end
+    end
+end
 
 local function setJam(slot, on) -- the raft under a lodged crate: walkable, so a 0.7 m crate is not the only footing
     forge.scene.setPosition("Spl Jam " .. slot, vec3(SLOT_X, on and 0.0 or -4.5, SLOT_Z[slot]))
@@ -714,7 +757,7 @@ local function updateTurbine(dt, pp)
     local dp = forge.scene.getPosition(K.drone.name)
     m.sparkLit = inHall(dp)
     if m.sparkLit then
-        forge.render.light("spl_spark", dp, vec3(4.2, 3.7, 2.5), 11.0)
+        forge.render.light("spl_spark", dp, vec3(11.0, 9.8, 7.0), 13.0)
     else
         forge.render.clear_light("spl_spark")
     end
@@ -867,18 +910,26 @@ local function setCartLamp(on)
     forge.scene.setEmissive("Spl Cart Lamp", on and vec3(0.2, 1.8, 0.3) or vec3(1.8, 0.1, 0.05))
 end
 
+local TUNNEL = { x0 = 652.0, mouth = 761.0, top = 15.0, brake = 4.2 } -- where the ride starts, comes out, m/s, m/s^2
+local function setCar(x)
+    forge.scene.setPosition("Spl Car", vec3(x, STATION.y, STATION.z))
+    forge.scene.setPosition("Spl Car Body", vec3(x, STATION.y, STATION.z))
+end
 local function updateRide(dt, pp)
     local m = M()
     local r = m.ride
     if r.phase == "idle" then return end
     if r.phase == "fade" then
+        if r.t == 0 then forge.audio.play("assets/sounds/clunk.wav", 0.9, 0.8) forge.camera.shake(0.25) end
         r.t = r.t + dt
+        forge.scene.setPosition("Spl Cart Body", vec3(CART.x - 1.1 * r.t * r.t, 0.335, CART.z)) -- it starts to roll
         forge.hud.set_fade(math.min(r.t / 0.9, 1.0))
         if r.t >= 1.0 then
-            r.x = STATION.x - 12
-            forge.scene.setPosition("Spl Car", vec3(r.x, STATION.y, STATION.z))
-            forge.player.teleport(vec3(r.x, 2.3, STATION.z))
-            forge.player.set_yaw(0)
+            r.x, r.v, r.rumble = TUNNEL.x0, 5.0, 0
+            setCar(r.x)
+            forge.scene.setPosition("Spl Cart Body", vec3(CART.x, 0.335, CART.z))
+            forge.player.teleport(vec3(r.x - 0.5, STATION.y + 1.15, STATION.z))
+            forge.player.set_yaw(90, 0) -- facing the way the car goes
             local dr = K.drone
             dr.station, dr.parkedAt, dr.carrying, dr.deposit = nil, nil, nil, nil
             forge.scene.setPosition(dr.name, vec3(r.x + 1.0, 4.5, STATION.z - 1.0))
@@ -886,14 +937,42 @@ local function updateRide(dt, pp)
             m.hallK = 0
             applyMoodNow()
             r.phase, r.t = "arrive", 0
-            forge.log("rail cart: arrived at the Spillway")
+            HUM.car = HUM.car or forge.audio.loop("assets/sounds/hum_belt.wav", 0.0)
+            forge.log("rail cart: into the tunnel")
         end
     elseif r.phase == "arrive" then
         r.t = r.t + dt
-        forge.hud.set_fade(math.max(1.0 - r.t / 0.9, 0.0))
-        r.x = math.min(r.x + 3.2 * dt, STATION.x)
-        forge.scene.setPosition("Spl Car", vec3(r.x, STATION.y, STATION.z))
+        forge.hud.set_fade(math.max(1.0 - r.t / 1.2, 0.0))
+        -- pick up speed in the dark, burst out at full tilt, brake for the station
+        local left = STATION.x - r.x
+        r.v = math.min(r.v + 5.0 * dt, TUNNEL.top, math.sqrt(2 * TUNNEL.brake * math.max(left, 0)) + 0.35)
+        local x = math.min(r.x + r.v * dt, STATION.x)
+        local rel = pp.x - r.x
+        if rel > 1.0 or rel < -1.45 or math.abs(pp.z - STATION.z) > 0.95 or pp.y < STATION.y then -- the rails hold the rider in
+            forge.player.teleport(vec3(x + math.max(-1.4, math.min(rel, 0.95)), math.max(pp.y, STATION.y + 0.95),
+                                       STATION.z + math.max(-0.9, math.min(pp.z - STATION.z, 0.9))))
+        end
+        if r.x < TUNNEL.mouth and x >= TUNNEL.mouth then -- daylight
+            forge.audio.play("assets/sounds/secret.wav", 0.7, 0.8)
+            forge.hud.toast("THE SPILLWAY", 4.0)
+            forge.camera.shake(0.12)
+        end
+        r.x = x
+        setCar(x)
+        forge.scene.setPosition(K.drone.name, vec3(x - 1.2, STATION.y + 1.95 + 0.06 * math.sin(r.t * 3), STATION.z - 0.85))
+        r.rumble = r.rumble - dt
+        if r.rumble <= 0 then -- rail joints: quicker the faster it goes
+            r.rumble = 6.0 / math.max(r.v, 2.0)
+            forge.camera.shake(0.018 * r.v / TUNNEL.top + 0.006)
+            forge.audio.play("assets/sounds/clunk.wav", 0.10 + 0.10 * r.v / TUNNEL.top, 0.55)
+        end
+        if HUM.car then forge.audio.set_volume(HUM.car, 0.5 * r.v / TUNNEL.top) end
+        if x < TUNNEL.mouth and math.random() < dt * 1.6 then -- a spark off the rail now and then
+            forge.fx.burst(vec3(x + 1.2, 1.1, STATION.z + (math.random() < 0.5 and -1.0 or 1.0)), 8, vec3(5.0, 2.4, 0.6))
+        end
         if r.x >= STATION.x and r.t >= 0.9 then
+            if HUM.car then forge.audio.set_volume(HUM.car, 0.0) end
+            forge.log("rail cart: arrived at the Spillway")
             r.phase = "done"
             m.arrived = true
             forge.hud.set_fade(0)
@@ -901,7 +980,6 @@ local function updateRide(dt, pp)
             forge.audio.play("assets/sounds/chime.wav", 0.8)
             m.visited.land = true
             K.setCp(CP.land, true)
-            forge.hud.toast("THE SPILLWAY", 3.0)
         end
     end
 end
@@ -1098,7 +1176,7 @@ function Z.update(dt, pp)
     if here ~= m.here then m.here = here end
     if not here then return end
     m.drownCool = math.max(m.drownCool - dt, 0)
-    -- mood: dusk, and the hall's dark when you step in (eased)
+    -- how far the player is inside the hall (eased): the light no longer hangs on it
     local target = inHall(pp) and 1.0 or 0.0
     m.hallK = m.hallK + (target - m.hallK) * math.min(dt * 3.0, 1.0)
     if math.abs(m.hallK - 1.0) < 0.005 then m.hallK = 1.0 elseif math.abs(m.hallK) < 0.005 then m.hallK = 0.0 end
@@ -1106,14 +1184,13 @@ function Z.update(dt, pp)
     local sm = SURFACE and SURFACE.mem and SURFACE.mem()
     if sm and sm.blendT and sm.blendT < 1.5 then -- the Surface is still blending its mood: win it back each frame
         applyMoodNow()
-    elseif math.abs(m.hallK - m.hallApplied) > 0.004 then
-        applyLight(m.hallK)
     elseif m.moodT > 2.0 then -- belt and braces: the Surface's blend must never leak in
         m.moodT = 0
         applyMoodNow()
     end
     updatePins(dt)
     updateLane(dt, pp)
+    updateRafts(dt)
     updateSluice(dt, pp)
     updateTurbine(dt, pp)
     updateProps(dt)
@@ -1143,6 +1220,14 @@ function Z.onStart()
     -- plaza lamps and the doorway/caravan glow (the hall's own lights come on with the turbine)
     for i, l in ipairs({ { 786.0, 27.0 }, { 814.0, 27.0 }, { 773.4, -4.6 }, { 808.0, -4.4 }, { 832.0, 14.0 }, { 768.0, 15.0 } }) do
         forge.render.light("spl_lamp" .. i, vec3(l[1], 4.6, l[2]), vec3(46.0, 26.0, 10.5), 14.0) -- under the lamp heads
+    end
+    forge.render.shade_box("spl_hall", HALL.min, HALL.max, HALL.ambient, HALL.fade)
+    for i, l in ipairs(HALL_LAMPS) do -- low emergency light: the room's shape, not its details
+        forge.render.light("spl_em" .. i, vec3(l[1], 3.2, l[2] + (l[3] == 0 and 0.45 or -0.45)), vec3(15.0, 7.4, 2.6), 12.0)
+    end
+    forge.render.shade_box("spl_tunnel", vec3(630.0, 0.0, 29.0), vec3(758.5, 6.0, 34.0), 0.05, 2.5)
+    for i = 0, 19 do -- each segment's lamp; they pass one by one
+        forge.render.light("spl_tn" .. i, vec3(643.0 + i * 6.0, 3.15, 32.55), vec3(8.5, 5.0, 2.1), 7.5)
     end
     forge.render.light("spl_halldoor", vec3(825.0, 3.6, -4.5), vec3(2.6, 1.7, 0.5), 8.0)
     forge.render.light("spl_van1", vec3(848.0, 11.0, -32.0), vec3(2.6, 1.7, 0.8), 12.0)
@@ -1194,7 +1279,7 @@ end
 function Z.resume(cp)
     local m = M()
     m.ride.phase, m.arrived, m.here = "done", true, true
-    forge.scene.setPosition("Spl Car", vec3(STATION.x, STATION.y, STATION.z))
+    setCar(STATION.x)
     Missions.load()
     m.area, m.hint = nil, nil
     for a in pairs(CP) do m.visited[a] = true end
@@ -1248,7 +1333,7 @@ function Z.reset()
     forge.scene.setTexture("Spl Crown", "metal_red")
     forge.scene.setEmissive("Spl Crown Lamp", vec3(1.8, 0.1, 0.05))
     forge.scene.setPosition("Spl Cage Door", vec3(835.0, 2.3, -17.0))
-    forge.scene.setPosition("Spl Car", vec3(STATION.x, STATION.y, STATION.z))
+    setCar(STATION.x)
     forge.scene.setTexture("Spl Receiver", "laser")
     forge.scene.setTexture("Spl Marker", "metal_violet")
     forge.scene.setEmissive("Spl Marker", vec3(0.10, 0.03, 0.20))

@@ -49,8 +49,13 @@ def smooth(a, b, x):
     return t * t * (3 - 2 * t)
 
 
+def flat_mid(P, ia, ib, ic, id_):  # each cell's centre
+    q = P.reshape(-1, 3)
+    return ((q[ia] + q[ib] + q[ic] + q[id_]) / 4).reshape(-1, 3)
+
+
 def face(k, spec):
-    _, (x0, z0), (dx, dz), length, (nx, nz), foot, top, floor, cell, bulge = spec
+    name, (x0, z0), (dx, dz), length, (nx, nz), foot, top, floor, cell, bulge = spec
     nu, nv = max(2, math.ceil(length / cell)), max(3, math.ceil((top - foot) / (cell * 0.8)))
     u, y = np.meshgrid(np.linspace(0, length, nu + 1), np.linspace(foot, top, nv + 1), indexing="ij")
     # jitter the grid a little so the facets do not line up
@@ -82,8 +87,13 @@ def face(k, spec):
     idx = np.arange(P.shape[0] * P.shape[1]).reshape(P.shape[:2])
     ia, ib, ic, id_ = idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]
     T = np.concatenate([np.stack([ia, ib, ic], -1).reshape(-1, 3), np.stack([ia, ic, id_], -1).reshape(-1, 3)])
+    middle = flat_mid(P, ia, ib, ic, id_)
     top_row = np.tile((np.arange(P.shape[1] - 1) >= nv + 1).repeat(1), (P.shape[0] - 1, 1)).reshape(-1)
     grass = np.concatenate([top_row, top_row])
+    keep = np.ones(len(T), bool)
+    if name == "west":  # the rail tunnel's mouth (spl_portal frames it)
+        c = np.concatenate([middle, middle])
+        keep = ~((np.abs(c[:, 2] - 31.5) < 2.1) & (c[:, 1] < 5.3))
     flat = P.reshape(-1, 3)
     n = np.cross(flat[T[:, 1]] - flat[T[:, 0]], flat[T[:, 2]] - flat[T[:, 0]])
     first = np.arange(len(T)) % ((P.shape[1] - 1)) < 2
@@ -93,7 +103,7 @@ def face(k, spec):
     for i in range(3):
         np.add.at(N, T[:, i], n)
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
-    return flat, N, T, grass
+    return flat, N, T[keep], grass[keep]
 
 
 def main():

@@ -1750,3 +1750,30 @@ the same.
 
 **Consequences.** The same seven minutes: heap at most 2 MB, worst frame 18 ms, no freeze.
 The bug is older than the graphics upgrade (vec3 has been a usertype since ADR-018).
+
+### After the first full play-through by hand
+
+**Context.** A player finished the game from Room 16 on. Jittery motion, a turbine hall
+that turned the whole world dark, rafts that popped up as boxes, a flat lava floor and a
+weak ride to the dam were on their list.
+
+**Decision.**
+- *Even frames* (`sandbox/src/FramePacer.*`): under FIFO the loop could settle into long
+  and short frames in turn (29 ms, 4 ms) after any hiccup and stay there for minutes: 60
+  fps on average, but input and motion were sampled unevenly. A frame now starts no
+  sooner than 92 % of a refresh after the last one, and gameplay gets the mean of the
+  last eight frame times. `perf:` counts `uneven` frames. With a hiccup forced every 3 s:
+  220 to 233 uneven frames and two bad stretches per run before, 47 and none after.
+  `FORGE_PACE=0` switches it off.
+- *Shade boxes* (`Renderer::setShadeBoxes`, `forge.render.shade_box`): up to four boxes in
+  which the location's ambient light and haze count only in part. The turbine hall and the
+  new rail tunnel are dark by themselves; the mood no longer changes with the player's
+  position.
+- *Colliders apart from looks* for things that change in play: a raft's box snaps into
+  place as before, the drift logs float in after it and bob.
+- *Floors with depth* are meshes (`tools/gen_crust.py`): loose slabs over a glowing bed.
+- The ride to the Spillway is a real one: 110 m of tunnel, then the plaza. The rider may
+  look and step around; rails hold them on the car.
+
+**Consequences.** The ride takes about 14 s instead of 5. Any crate counts on the sluice
+plate now, not only the three beside it.

@@ -466,6 +466,13 @@ void ScriptEngine::bindScene() {
     // to sky). weight 0..1 blends from the renderer's key-derived default
     // (0) to these colours (1, the default) for cross-fades. No arguments
     // restores the default.
+    renderTable.set_function("shade_box", [this](const std::string& id, const glm::vec3& min,
+                                                 const glm::vec3& max, float ambient,
+                                                 sol::optional<float> fade) {
+        if (onShadeBox) {
+            onShadeBox(id, min, max, ambient, fade.value_or(1.0f));
+        }
+    });
     renderTable.set_function("set_ambient", [this](sol::optional<glm::vec3> sky,
                                                    sol::optional<glm::vec3> ground,
                                                    sol::optional<float> weight) {

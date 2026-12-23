@@ -323,6 +323,20 @@ public:
     void setAmbient(glm::vec3 sky, glm::vec3 ground, float weight = 1.0f);
     void resetAmbient();
 
+    // Rooms that the open sky does not reach, where the location's ambient
+    // light (and its haze) counts only by `ambient` (0 = black, 1 = as
+    // outside). It fades back to full over `fade` metres past the walls, so
+    // light spills in at a doorway. World-aligned; the first kMaxShadeBoxes
+    // are used. Persists until changed.
+    struct ShadeBox {
+        glm::vec3 min{0.0f};
+        glm::vec3 max{0.0f};
+        float ambient = 1.0f;
+        float fade = 1.0f;
+    };
+    static constexpr size_t kMaxShadeBoxes = 4;
+    void setShadeBoxes(std::span<const ShadeBox> boxes);
+
     // Joint palette capacity per frame (ADR-030): 2048 matrices = 32
     // characters of 64 joints. Extra matrices are dropped; a draw whose slice
     // does not fit falls back to its bind pose.
