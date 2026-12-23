@@ -42,8 +42,8 @@ IDLE = dict(
 FIGHT = dict(
     IDLE, pel=(0.0, 0.01, -0.075), pelr=(2, -14, 0), spine=(4, -5, 0), chest=(5, -8, 0), head=(-4, 22, 0),
     footL=(0.165, -0.165, 0, 0, -4, 8), footR=(-0.165, 0.150, 0, 8, -34, 12),
-    handL=("r", 0.17, -0.37, 1.02), handR=("r", -0.29, -0.17, 0.90),
-    poleL=(0.7, 0.35, -0.65), poleR=(-0.7, 0.65, -0.3), wristL=(0, 0, 0), wristR=(0, 0, 0))
+    handL=("r", 0.17, -0.38, 1.03), handR=("r", -0.31, -0.29, 0.96),
+    poleL=(0.7, 0.35, -0.65), poleR=(-0.55, 0.8, -0.35), wristL=(0, 0, 0), wristR=(0, 0, 0))
 
 
 def pose(base, **over):
@@ -181,6 +181,10 @@ def pelvis_fix(body, c):
             M, _ = torso(body, c, fix)
             hip = M["hips"] @ J["thigh." + side]
             flat = math.hypot(hip.x - ankle.x, hip.y - ankle.y)
+            tight = reach * 0.42  # a leg cannot fold further than this either
+            if (hip - ankle).length < tight:
+                fix.z += math.sqrt(max(0.0, tight * tight - flat * flat)) - (hip.z - ankle.z)
+                continue
             if (hip - ankle).length <= reach:
                 continue
             # first sink; what sinking cannot give, lean over to the foot
@@ -206,6 +210,9 @@ def solve(body, c, fix):
         l1, l2 = (J[sh] - J[th]).length, (J[ft] - J[sh]).length
         knee_out = math.radians(f[5]) * s
         pole = turn @ Vector((math.sin(knee_out), -math.cos(knee_out), 0.05))
+        # a leg stretched out ahead bends its knee upward (else "forward" runs along the leg)
+        reach_dir = (ankle - hip).normalized()
+        pole.z += 1.4 * smooth((reach_dir.dot(pole.normalized()) - 0.25) / 0.5)
         knee, end = two_bone(hip, ankle, l1, l2, pole)
         info["short" + side] = (ankle - end).length
         # rest pole of the leg: the side the knee already stands out to (forward)
@@ -214,7 +221,8 @@ def solve(body, c, fix):
         R[th] = turn_between(J[sh] - J[th], n0, knee - hip, n1)
         R[sh] = turn_between(J[ft] - J[sh], n0, end - knee, n1)
         R[ft] = Rf
-        R[toe] = turn @ rot(min(0.0, f[3]) if f[2] < 0.02 else f[3] * 0.6, 0, 0)  # flat while the heel lifts
+        air = smooth(f[2] / 0.1)  # flat on the ground while the heel lifts, follows the foot in the air
+        R[toe] = turn @ rot(min(0.0, f[3]) * (1 - air) + f[3] * 0.6 * air, 0, 0)
         M[th] = move(hip, R[th], J[th])
         M[sh] = move(knee, R[sh], J[sh])
         M[ft] = move(end, R[ft], J[ft])
@@ -233,6 +241,10 @@ def solve(body, c, fix):
         a2e = lever.length
         pl = Vector(c["pole" + side]).normalized()
         pl = R["chest"] @ pl if c["hand" + side][0] == "c" else pl
+        reach_in = target - shoulder
+        if reach_in.length < 0.27:  # (a folded-up arm has no steady elbow)
+            target = shoulder + (reach_in if reach_in.length > 0.02 else Vector((0, -1, 0))).normalized() * 0.27
+        pl = pl + R["chest"] @ Vector((s * 0.3, 0, 0))
         elbow, tip = two_bone(shoulder, target, a1, a2e, pl)
         info["miss" + side] = (tip - target).length
         n0 = Vector((1, 0, 0))  # down crossed with "elbow back"
@@ -516,17 +528,18 @@ def gait(name, T, speed, duty, direction, *, height, lean, bob, run, lift, width
 
 def locomotion():
     f, b, l, r = (0, -1), (0, 1), (1, 0), (-1, 0)
-    walk = dict(height=-0.062, lean=5.0, bob=0.012, run=False, lift=0.075, swing_arm=0.10, arm_z=0.55, heel=-16, toe=28)
+    walk = dict(height=-0.062, lean=5.0, bob=0.012, run=False, lift=0.075, swing_arm=0.13, arm_z=0.55, heel=-16, toe=28)
     run = dict(height=-0.090, lean=14.0, bob=0.024, run=True, lift=0.15, swing_arm=0.17, arm_y=-0.16, arm_z=0.68,
                kick=34, toe=40, centre=0.02)
+    side = dict(run, lean=3.0, kick=8, toe=24, lift=0.12, width=0.15, swing_arm=0.11)
     return [
         gait("Walk", 0.667, 1.6, 0.58, f, **walk),
         gait("WalkBack", 0.667, 1.6, 0.58, b, **dict(walk, lean=3.0, lift=0.065, height=-0.07)),
         gait("Run", 0.533, 4.5, 0.27, f, **run),
         gait("RunBack", 0.533, 4.5, 0.25, b, **dict(run, lean=8.0, kick=0, lift=0.12, centre=0.0, swing_arm=0.12)),
-        gait("StrafeL", 0.533, 4.5, 0.24, l, **dict(run, lean=3.0, kick=12, lift=0.13, width=0.15, hipyaw=38, stagger=0.09, swing_arm=0.11)),
-        gait("StrafeR", 0.533, 4.5, 0.24, r, **dict(run, lean=3.0, kick=12, lift=0.13, width=0.15, hipyaw=-38, stagger=-0.09, swing_arm=0.11)),
-        gait("Sprint", 0.467, 7.0, 0.20, f, **dict(run, lean=27.0, height=-0.105, bob=0.028, lift=0.21, kick=48, swing_arm=0.22,
+        gait("StrafeL", 0.533, 4.5, 0.21, l, hipyaw=42, stagger=0.08, **side),
+        gait("StrafeR", 0.533, 4.5, 0.21, r, hipyaw=-42, stagger=-0.08, **side),
+        gait("Sprint", 0.467, 7.0, 0.20, f, **dict(run, lean=30.0, height=-0.105, bob=0.028, lift=0.21, kick=48, swing_arm=0.27,
                                                    arm_y=-0.20, arm_z=0.72, centre=0.05, twist=10)),
     ]
 
@@ -575,7 +588,7 @@ def standing():
                  handR=("r", -0.085, -0.40, 1.245), poleR=(-0.75, 0.05, -0.65), wristR=(-24, 0, 0),
                  handL=("r", 0.14, -0.30, 1.02), poleL=(0.75, 0.2, -0.6))
     charge = pose(FIGHT, pel=(-0.01, 0.03, -0.11), pelr=(3, -26, 0), spine=(5, -9, 0), chest=(5, -10, 0), head=(-4, 40, 0),
-                  handR=("r", -0.40, 0.13, 0.76), poleR=(-0.5, 1, 0.1), handL=("r", 0.06, -0.50, 1.00),
+                  handR=("r", -0.40, 0.13, 0.76), poleR=(0.1, 1, -0.55), handL=("r", 0.06, -0.50, 1.00),
                   poleL=(0.6, 0.1, -0.8), wristL=(-30, 0, 0))
 
     def tremble(p, u):  # the glove holds back what it has gathered
@@ -604,7 +617,7 @@ def standing():
 
     fall = pose(IDLE, pel=(0, 0, 0.0), pelr=(5, 0, 0), chest=(4, 0, 0), head=(8, 0, 0),
                 footL=(0.15, -0.07, 0.11, 22, 7, 8), footR=(-0.15, 0.09, 0.07, 36, -9, 8),
-                handL=("c", 0.52, -0.14, 0.76), handR=("c", -0.52, -0.10, 0.72),
+                handL=("c", 0.57, -0.20, 0.90), handR=("c", -0.57, -0.16, 0.86),
                 poleL=(0.2, 1, 0.3), poleR=(-0.2, 1, 0.3))
 
     def falling(p, u):

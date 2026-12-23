@@ -306,8 +306,12 @@ def measure(body, verts, clip, controls, frames, infos):
             prev = pts
     for i in range(n):
         M = frames[i][0]
-        r["floor"] = min(r["floor"], lowest(verts, M))
-        r["miss"] = max(r["miss"], infos[i]["missL"], infos[i]["missR"])
+        if lowest(verts, M) < r["floor"]:
+            r["floor"] = lowest(verts, M)
+            r["floorat"] = "%s@%d" % (min(verts, key=lambda b: lowest(verts, M, (b,))), i)
+        for s in "LR":
+            if infos[i]["miss" + s] > r["miss"]:
+                r["miss"], r["missat"] = infos[i]["miss" + s], "%s@%d" % (s, i)
         if i:
             P = frames[i - 1][0]
             for b in M:
@@ -353,6 +357,7 @@ def table_row(body, clip, frames, infos, m):
                                     > -(g[far] - frames[far][0]["root"].translation).y + 0.004):
             far += 1
         rel = g[far] - frames[far][0]["root"].translation
+        lo = max(1, min(lo, far - 1))  # never thinner than two frames: the game must not miss it
         row["hit"] = "{%.3f, %.3f}" % ((lo - 1) / FPS, far / FPS)
         row["reach"] = round(-rel.y, 2)
         row["hand"] = '"hand.%s"' % side
@@ -468,7 +473,7 @@ def run(variant, only, prev_dir, prev_clips):
               "handmiss %.0fcm legshort %.1fcm %s %s" % (
                   variant, clip.name, clip.len, m["height"] * 100, m["slide"] * 100, m["floor"] * 100, m["loop"] * 100,
                   m["jump"] * 100, m["turn"], m["miss"] * 100, m["short"] * 100,
-                  ("speed %.2f " % m["speed"] if "speed" in clip.meta else "") + "[%s %s]" % (m.get("turnat"), m.get("jumpat")), m.get("hit", "")))
+                  ("speed %.2f " % m["speed"] if "speed" in clip.meta else "") + "[turn %s floor %s miss %s]" % (m.get("turnat"), m.get("floorat"), m.get("missat")), m.get("hit", "")))
     for pb in rig.pose.bones:
         pb.rotation_quaternion = (1, 0, 0, 0)
         pb.location = (0, 0, 0)

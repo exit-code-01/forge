@@ -37,14 +37,14 @@ def strike2(body):
     wind = pose(FIGHT, root=(0, -0.01, 0), pel=(0.035, 0.0, -0.10), pelr=(3, 6, 0), spine=(5, 8, 0),
                 chest=(6, 12, 0), head=(-5, -20, 0), handL=("r", 0.50, -0.12, 0.99), poleL=(0.6, 0.7, 0.1),
                 handR=("r", -0.20, -0.26, 1.02), poleR=(-0.7, 0.3, -0.6))
-    mid = pose(FIGHT, root=(0, -0.17, 0), pel=(0.0, -0.03, -0.10), pelr=(4, -12, 0), spine=(5, -8, 0),
-               chest=(6, -10, 0), head=(-6, 22, 0), handL=("r", 0.36, -0.55, 1.03), poleL=(0.9, 0.05, 0.25),
+    mid = pose(FIGHT, root=(0, -0.17, 0), pel=(0.0, -0.03, -0.10), pelr=(4, -10, 0), spine=(5, -6, 0),
+               chest=(6, -8, 0), head=(-6, 20, 0), handL=("r", 0.38, -0.66, 1.07), poleL=(1, 0.2, 0.3),
                handR=("r", -0.24, -0.16, 1.00))
-    hit = pose(FIGHT, root=(0, -0.26, 0), pel=(-0.025, -0.04, -0.095), pelr=(5, -30, 0), spine=(6, -16, 0),
-               chest=(7, -22, -3), head=(-8, 58, 0), handL=("r", -0.04, -0.55, 1.04), poleL=(0.85, -0.25, 0.3),
+    hit = pose(FIGHT, root=(0, -0.26, 0), pel=(-0.025, -0.04, -0.095), pelr=(5, -24, 0), spine=(6, -13, 0),
+               chest=(7, -18, -3), head=(-8, 48, 0), handL=("r", -0.08, -0.70, 1.08), poleL=(1, 0.0, 0.35),
                handR=("r", -0.30, -0.05, 0.98), shL=(0, -10, 0))
-    over = pose(hit, root=(0, -0.29, 0), chest=(7, -28, -4), head=(-8, 66, 0), handL=("r", -0.20, -0.42, 1.02),
-                poleL=(0.55, -0.6, 0.3))
+    over = pose(hit, root=(0, -0.29, 0), chest=(7, -24, -4), head=(-8, 55, 0), handL=("r", -0.24, -0.58, 1.04),
+                poleL=(0.75, -0.5, 0.35))
     back = pose(end, chest=(6, -12, 0), handL=("r", 0.10, -0.38 - go, 1.01))
     back["handL"] = ("r", 0.10, -0.38, 1.01)
     a, b = foot_at(FIGHT, "L"), foot_at(end, "L")
@@ -60,15 +60,15 @@ def strike3(body):
     go = 0.66
     end = shifted(FIGHT, 0, -go)
     load = pose(FIGHT, root=(0, -0.02, 0), pel=(-0.02, 0.03, -0.055), pelr=(-3, -22, 0), spine=(-5, -10, 0),
-                chest=(-8, -13, -4), head=(5, 36, 0), handR=("r", -0.40, 0.04, 1.42), poleR=(-1, 0.5, 0.0),
+                chest=(-8, -13, -4), head=(5, 36, 0), handR=("r", -0.44, 0.06, 1.48), poleR=(-1, 0.5, 0.0),
                 handL=("r", 0.15, -0.46, 1.10), shR=(0, -6, 12))
     top = pose(load, root=(0, -0.14, 0), pel=(-0.015, 0.0, -0.035), chest=(-11, -10, -5),
-               handR=("r", -0.33, 0.02, 1.55), shR=(0, -4, 18))
-    hit = pose(FIGHT, root=(0, -0.57, 0), pel=(0.02, -0.06, -0.175), pelr=(14, 10, 0), spine=(14, 8, 0),
-               chest=(20, 14, 0), head=(-26, -28, 0), handR=("r", -0.11, -0.62, 0.66), poleR=(-0.9, 0.2, 0.15),
-               handL=("r", 0.36, -0.02, 0.86), shR=(0, 12, -4))
-    low = pose(hit, root=(0, -0.61, 0), pel=(0.02, -0.06, -0.20), chest=(23, 16, 0), head=(-20, -30, 0),
-               handR=("r", -0.08, -0.52, 0.50))
+               handR=("r", -0.40, 0.08, 1.70), poleR=(-1, 0.3, 0.2), shR=(0, -4, 20))
+    hit = pose(FIGHT, root=(0, -0.57, 0), pel=(0.02, -0.06, -0.175), pelr=(9, 10, 0), spine=(9, 8, 0),
+               chest=(13, 14, 0), head=(-18, -28, 0), handR=("r", -0.12, -0.83, 0.68), poleR=(-0.9, 0.2, 0.15),
+               handL=("r", 0.46, -0.30, 0.84), shR=(0, 12, -4))
+    low = pose(hit, root=(0, -0.61, 0), pel=(0.02, -0.06, -0.20), chest=(17, 16, 0), head=(-14, -30, 0),
+               handR=("r", -0.08, -0.72, 0.45))
     rise = pose(end, root=(0, -0.65, 0), pel=(0, 0.0, -0.10), chest=(10, -2, 0), handR=("r", -0.25, -0.33, 0.78))
     rise["handR"] = ("r", -0.25, -0.33, 0.78)
     a, b = foot_at(FIGHT, "L"), foot_at(end, "L")
@@ -90,10 +90,13 @@ def strike_run(body):
                  footL=(0.13, -0.18, 0, -6, 4, 6), footR=(-0.13, 0.24, 0.04, 40, -8, 6),
                  handR=("r", -0.36, 0.02, 0.86), handL=("r", 0.30, -0.36, 0.96))
     wind = pose(start, root=(0, -0.42, 0), pel=(0, 0.0, -0.12), pelr=(9, -28, 0), chest=(8, -18, 0), head=(-14, 46, 0),
-                handR=("r", -0.38, 0.14, 0.94), poleR=(-0.6, 1, 0), handL=("r", 0.14, -0.52, 1.06))
+                handR=("r", -0.45, 0.02, 0.80), poleR=(-0.35, 1, 0.1), handL=("r", 0.14, -0.52, 1.06))
     hit = pose(FIGHT, root=(0, -1.12, 0), pel=(0.02, -0.14, -0.165), pelr=(16, 12, 0), spine=(10, 10, 0),
                chest=(12, 18, 0), head=(-30, -36, 0), handR=("r", -0.06, -0.84, 0.98), poleR=(-0.8, 0.2, -0.5),
-               handL=("r", 0.36, 0.08, 0.92), shR=(0, 14, 0))
+               handL=("r", 0.44, -0.14, 0.86), shR=(0, 14, 0))
+    pass_by = pose(hit, root=(0, -0.82, 0), pel=(0.0, -0.07, -0.14), pelr=(13, -8, 0), spine=(9, -2, 0),
+                   chest=(10, 0, 0), head=(-24, 4, 0), handR=("r", -0.36, -0.36, 0.90), poleR=(-0.85, 0.5, -0.3),
+                   handL=("r", 0.36, -0.34, 0.94), shR=(0, 2, 0))
     over = pose(hit, root=(0, -1.28, 0), pel=(0.02, -0.10, -0.16), chest=(14, 22, 0), handR=("r", -0.02, -0.82, 0.92))
     rise = pose(end, root=(0, -1.38, 0), pel=(0, 0.02, -0.11), chest=(9, 0, 0))
     rise["handR"] = ("r", -0.26, -0.30, 0.90)
@@ -102,7 +105,7 @@ def strike_run(body):
     r1 = (-0.15, -0.66, -10, 0, -10)
     drag = (-0.17, -0.92, -30, 30, -30)
     return keyed(body, "StrikeRun",
-                 [(0.0, start), (0.167, wind), (0.333, hit, "in"), (0.433, over, "out"), (0.567, rise), (0.700, end)],
+                 [(0.0, start), (0.167, wind), (0.267, pass_by), (0.333, hit, "in"), (0.433, over, "out"), (0.567, rise), (0.700, end)],
                  steps=[("R", 0.0, 0.17, r0, r1, 0.12, 24), ("L", 0.14, 0.33, l0, lb, 0.16, -10),
                         ("R", 0.34, 0.45, r1, drag, 0.02), ("R", 0.50, 0.66, drag, rb, 0.05)],
                  meta={"hit_hand": "R", "cut": 0.47})
@@ -158,15 +161,15 @@ def dodge(body, name, dx, dy):
     fly = at(0.45, pel=(dx * 0.05, dy * 0.05, -0.14), pelr=(lean_p * 0.6, -10, lean_r * 0.6),
              spine=(5 + lean_p * 0.35, -4, lean_r * 0.3), chest=(6 + lean_p * 0.25, -6, lean_r * 0.2),
              head=(-4 - lean_p * 0.8, 20, -lean_r * 0.8),
-             handL=("r", 0.30, -0.24, 0.90), handR=("r", -0.34, -0.06, 0.84))
+             handL=("r", 0.30, -0.44, 0.92), handR=("r", -0.34, -0.32, 0.86))
     land = at(0.91, pel=(-dx * 0.02, -dy * 0.02, -0.19), pelr=(-lean_p * 0.15, -14, -lean_r * 0.25),
               chest=(12, -8, -lean_r * 0.1), head=(-8, 22, 0))
     keys = [(0.0, FIGHT), (0.067, dip), (0.167, fly, "in"), (0.333, land, "out"), (0.467, end)]
     a, b = foot_at(FIGHT, "L"), foot_at(end, "L")
     ra, rb = foot_at(FIGHT, "R"), foot_at(end, "R")
     left_first = (dx > 0) or (dy < 0)
-    first = ("L", 0.033, 0.30, a, b, 0.13, 20) if left_first else ("R", 0.033, 0.30, ra, rb, 0.13, 20)
-    then = ("R", 0.10, 0.367, ra, rb, 0.11, 26) if left_first else ("L", 0.10, 0.367, a, b, 0.11, 26)
+    first = ("L", 0.033, 0.30, a, b, 0.09, 16) if left_first else ("R", 0.033, 0.30, ra, rb, 0.09, 16)
+    then = ("R", 0.10, 0.367, ra, rb, 0.075, 22) if left_first else ("L", 0.10, 0.367, a, b, 0.075, 22)
     return keyed(body, name, keys, steps=[first, then], meta={"cut": 0.37})
 
 
@@ -178,7 +181,7 @@ def hits(body):
     ret = pose(FIGHT, pel=(0, 0.02, -0.095), chest=(9, -8, 0), head=(2, 22, 0))
     front = keyed(body, "HitF", [(0.0, FIGHT), (0.067, snap, "out"), (0.133, whip), (0.267, ret), (0.367, FIGHT)])
     jolt = pose(FIGHT, pel=(0, -0.085, -0.10), pelr=(9, -12, 0), spine=(13, -3, 0), chest=(18, -5, 0), head=(-24, 18, 0),
-                handL=("r", 0.30, -0.26, 0.86), handR=("r", -0.40, -0.06, 0.80))
+                handL=("r", 0.40, -0.50, 0.90), handR=("r", -0.44, -0.46, 0.86))
     nod = pose(jolt, pel=(0, -0.07, -0.12), chest=(14, -6, 0), head=(12, 18, 0))
     back = keyed(body, "HitB", [(0.0, FIGHT), (0.067, jolt, "out"), (0.133, nod), (0.267, pose(FIGHT, chest=(2, -8, 0))),
                                 (0.367, FIGHT)])
@@ -206,7 +209,7 @@ def stagger(body):
 
 # Flat on his back, propped on the pack and dish (used by Knock's end and GetUp's start).
 def lying():
-    return pose(IDLE, pel=(0.0, 0.10, -0.43), pelr=(-58, 0, 3), spine=(-6, 0, 0), chest=(-6, 4, 0), head=(34, -14, 6),
+    return pose(IDLE, pel=(0.0, 0.10, -0.40), pelr=(-42, 0, 3), spine=(-4, 0, 0), chest=(-4, 4, 0), head=(24, -14, 6),
                 footL=(0.21, -0.34, 0, -18, 16, 20), footR=(-0.22, -0.20, 0, 0, -22, 26),
                 handL=("r", 0.56, 0.20, 0.13), handR=("r", -0.60, 0.08, 0.13),
                 poleL=(0.3, 0.2, 1), poleR=(-0.3, 0.2, 1))
@@ -216,20 +219,20 @@ def knock(body):
     go = 1.30
     lie = shifted(lying(), 0, go)
     blow = pose(FIGHT, root=(0, 0.16, 0), pel=(0, 0.08, -0.06), pelr=(-18, -14, 0), spine=(-14, -6, 0), chest=(-20, -8, 0),
-                head=(16, 14, 0), handL=("r", 0.40, -0.44, 1.20), handR=("r", -0.44, -0.40, 1.18),
+                head=(16, 14, 0), handL=("r", 0.44, -0.24, 1.18), handR=("r", -0.46, -0.20, 1.16),
                 poleL=(0.6, 0.4, -0.6), poleR=(-0.6, 0.4, -0.6))
-    air = pose(blow, root=(0, 0.72, 0), pel=(0, 0.10, -0.08), pelr=(-46, -6, 0), head=(26, 4, 0),
+    air = pose(blow, root=(0, 0.72, 0), pel=(0, 0.10, -0.08), pelr=(-36, -6, 0), head=(20, 4, 0),
                footL=(0.20, 0.32, 0.20, -26, 6, 10), footR=(-0.19, 0.72, 0.09, -10, -20, 10),
-               handL=("r", 0.56, -0.30, 1.02), handR=("r", -0.58, -0.24, 0.98))
-    slam = pose(lie, root=(0, 1.16, 0), pel=(0, 0.10, -0.46), pelr=(-64, 0, 3), head=(8, -10, 4),
+               handL=("r", 0.56, 0.06, 0.92), handR=("r", -0.58, 0.10, 0.90))
+    slam = pose(lie, root=(0, 1.16, 0), pel=(0, 0.10, -0.43), pelr=(-48, 0, 3), head=(6, -10, 4),
                 footL=(0.21, 0.92, 0.14, -30, 16, 20), footR=(-0.22, 1.02, 0.08, -16, -22, 26),
-                handL=("r", 0.55, 0.14, 0.30), handR=("r", -0.60, 0.04, 0.30))
-    bounce = pose(lie, root=(0, 1.25, 0), pel=(0, 0.10, -0.40), pelr=(-55, 0, 3), head=(40, -14, 6))
+                handL=("r", 0.55, 0.28, 0.32), handR=("r", -0.60, 0.20, 0.32))
+    bounce = pose(lie, root=(0, 1.25, 0), pel=(0, 0.10, -0.37), pelr=(-39, 0, 3), head=(30, -14, 6))
     bounce["footL"] = (0.21, 0.96, 0.05, -20, 16, 20)
     bounce["footR"] = (-0.22, 1.10, 0.02, -6, -22, 26)
     for q in (slam, bounce):  # hands fixed to the ground are given from the root
-        q["handL"] = ("r", 0.56, 0.18, q["handL"][3])
-        q["handR"] = ("r", -0.60, 0.08, q["handR"][3])
+        q["handL"] = ("r", 0.56, 0.24, q["handL"][3])
+        q["handR"] = ("r", -0.60, 0.16, q["handR"][3])
     lie_end = dict(lie)
     lie_end["handL"] = lying()["handL"]
     lie_end["handR"] = lying()["handR"]
@@ -277,7 +280,7 @@ def jumps(body, poses):
                handL=("r", 0.36, -0.34, 0.60), handR=("r", -0.52, 0.04, 0.90))
     knee = pose(hit, pel=(0.02, 0.01, -0.36), pelr=(16, -10, 0), spine=(14, -4, 0), chest=(16, 2, 0), head=(6, 8, 0),
                 footL=(0.19, -0.20, 0, 0, 12, 24), footR=(-0.17, 0.30, 0, 62, -14, 6),
-                handL=("r", 0.27, -0.46, 0.14), poleL=(0.8, 0.5, 0.2), handR=("r", -0.56, 0.10, 0.62),
+                handL=("r", 0.27, -0.46, 0.14), poleL=(0.8, 0.5, 0.2), handR=("r", -0.66, -0.10, 0.64),
                 poleR=(-0.4, 1, 0.3))
     low = pose(knee, pel=(0.02, 0.01, -0.375), chest=(19, 2, 0), head=(14, 8, 0))
     rise2 = pose(knee, pel=(0.01, 0.01, -0.22), pelr=(10, -4, 0), chest=(8, 0, 0), head=(-14, 2, 0),
