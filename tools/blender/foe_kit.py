@@ -26,8 +26,8 @@ rot = A.rot
 
 kit.MATS.update({  # colour, roughness, metallic, metres per texture repeat, emission
     "pbr_painted_metal.olive": ((0.27, 0.30, 0.19), 0.55, 0.1, 1.7, None),
-    "dirt": ((0.19, 0.14, 0.09), 0.95, 0.0, 1.0, None),
-    "dirt_dark": ((0.10, 0.075, 0.05), 0.95, 0.0, 1.0, None),
+    "foe_mud": ((0.19, 0.14, 0.09), 0.95, 0.0, 1.0, None),
+    "foe_mud.dark": ((0.10, 0.075, 0.05), 0.95, 0.0, 1.0, None),
     "end_rust": ((0.30, 0.13, 0.055), 0.85, 0.3, 1.1, None),
     "end_chalk": ((0.66, 0.65, 0.57), 1.0, 0.0, 1.0, None),
     "end_wood": ((0.45, 0.30, 0.15), 0.9, 0.0, 0.6, None),
@@ -38,7 +38,7 @@ kit.MATS.update({  # colour, roughness, metallic, metres per texture repeat, emi
 })
 OLIVE, ORANGE, BLACK = "pbr_painted_metal.olive", "pbr_painted_metal.orange", "pbr_painted_metal.dark"
 STEEL, IRON, RUBBER, HAZ = "pbr_metal", "pbr_metal.dark", "pbr_rubber", "pbr_hazard"
-MUD, MUD2, RUST, CHALK, WOOD = "dirt", "dirt_dark", "end_rust", "end_chalk", "end_wood"
+MUD, MUD2, RUST, CHALK, WOOD = "foe_mud", "foe_mud.dark", "end_rust", "end_chalk", "end_wood"
 CABLE, LENS, GLOW = "bram_cable", "bram_lens", "foe_glow.state"
 
 
