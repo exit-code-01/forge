@@ -256,7 +256,12 @@ local function buildHeadHouse()
     blk("Srf HH N2", 402.0, 404.0, 0, 4.6, 31.6, 32.0, "panel", T)
     blk("Srf HH Lintel", 398.0, 402.0, 3.4, 4.6, 31.6, 32.0, "panel", T)
     blk("Srf HH Roof", 395.4, 404.6, 4.6, 5.0, 31.4, 41.6, "metal_dark")
-    blk("Srf HH Sign", 398.4, 401.6, 3.55, 3.75, 31.5, 31.56, "metal_yellow", nil, false)
+    blk("Srf HH Sign", 398.4, 401.6, 3.92, 4.12, 31.5, 31.56, "metal_yellow", nil, false)
+    blk("Srf HH Rail", 395.7, 404.3, 3.50, 3.57, 31.54, 31.60, "metal_dark", nil, false)
+    for i, x in ipairs({ 396.96, 403.04 }) do -- the sliding door (yardDoor), open unless the lift is on its way up
+        put("Srf Yard Door " .. i, vec3(x, 0.02, 31.50), "srf_yard_door")
+        back("Srf Yard Door Box " .. i, x - 1.02, x + 1.02, 0.02, 3.44, 31.46, 31.54)
+    end
     forge.scene.setEmissive("Srf HH Sign", vec3(1.4, 1.0, 0.15))
     -- the pit the freight lift rises out of
     blk("Srf Pit W", 398.5, 398.9, -3.8, 0, 34.0, 39.0, "metal_dark")
@@ -423,6 +428,7 @@ local function spawnMovables()
 end
 
 local buildLines -- (with the feeds, below)
+local buildShaft -- (with the ride, below)
 local function build()
     if SURFACE_BUILT then return end
     SURFACE_BUILT = true
@@ -435,6 +441,7 @@ local function build()
     spawnMovables()
     if SURFACE_DRESS then count = count + SURFACE_DRESS(K) end
     buildLines()
+    buildShaft()
     SURFACE_ENTITIES = count + 3 -- + the cores spawned by buildRooms
     forge.log("surface built: " .. SURFACE_ENTITIES .. " entities")
 end
@@ -830,6 +837,78 @@ local function onFreightLift(p)
     return math.abs(p.x - FL.x) < 1.0 and p.z < -267.9 and p.z > -271.5 and p.y < FL.y0 + 1.6
 end
 
+-- The shaft above the landing is the Surface's to dress: its concrete stands back, the old wall boxes stay as
+-- unseen colliders. What moves: a counterweight, four sheaves, and the light of the lamps one passes.
+local SHAFT = { lamps = {}, sheaves = {} }
+for i = 0, 4 do
+    local s = i % 2 == 0 and -1 or 1
+    SHAFT.lamps[i + 1] = vec3(FL.x + s * 1.55, 4.55 + i * 1.95, FL.z + s * 0.95)
+end
+
+buildShaft = function()
+    if not forge.scene.has_model("srf_shaft") then return end
+    for _, w in ipairs({ { "W", FL.x - 1.5, FL.x - 1.1, -271.8, -267.4 }, { "E", FL.x + 1.1, FL.x + 1.5, -271.8, -267.4 },
+                         { "N", FL.x - 1.5, FL.x + 1.5, -272.2, -271.8 }, { "S", FL.x - 1.5, FL.x + 1.5, -267.6, -267.2 } }) do
+        forge.scene.destroy("Shaft 17 " .. w[1])
+        back("Shaft 17 " .. w[1], w[2], w[3], 3.4, 12.0, w[4], w[5])
+    end
+    for i = 1, 4 do
+        for _, side in ipairs({ "W", "E" }) do
+            if forge.scene.exists("Shaft 17 Strip " .. side .. i) then forge.scene.destroy("Shaft 17 Strip " .. side .. i) end
+        end
+    end
+    put("Srf Shaft", vec3(FL.x, 0, FL.z), "srf_shaft")
+    put("Srf Counterweight", vec3(FL.x + 1.71, 11.4, FL.z - 1.75), "srf_counterweight")
+    for i, q in ipairs({ { -1.17, -1.525 }, { 1.17, -1.525 }, { -1.17, 1.525 }, { 1.17, 1.525 } }) do
+        put("Srf Sheave " .. i, vec3(FL.x + q[1], 12.95, FL.z + q[2]), "srf_sheave")
+    end
+end
+
+local function shaftLights(on)
+    for i, p in ipairs(SHAFT.lamps) do
+        if on then forge.render.light("srf_shaft" .. i, p, vec3(11, 7.6, 4.2), 5.0) else forge.render.clear_light("srf_shaft" .. i) end
+    end
+    if not on then forge.render.clear_light("srf_shaft_day") end
+end
+
+local function shaftMoves(r, y) -- everything that hangs on the same ropes
+    forge.scene.setPosition("Srf Counterweight", vec3(FL.x + 1.71, 11.4 - (y - FL.y0) * 0.75, FL.z - 1.75))
+    for i = 1, 4 do forge.scene.setRotation("Srf Sheave " .. i, vec3((i < 3 and 1 or -1) * math.deg((y - FL.y0) / 0.375), 0, 0)) end
+    local k = math.max(0, (y - 1.0) / (FL.y1 - 1.0)) -- daylight comes down through the grating
+    forge.render.light("srf_shaft_day", vec3(FL.x, 12.4, FL.z), vec3(9, 12, 17) * (0.15 + 1.1 * k * k), 9.0)
+end
+
+-- The head-house's sliding door: two leaves on the outside of its north wall. Shut only while the lift comes up.
+local function yardDoor(k) -- 0 shut .. 1 open
+    M().door = k
+    local e = k * k * (3 - 2 * k)
+    forge.scene.setPosition("Srf Yard Door 1", vec3(398.98 - 2.02 * e, 0.02, 31.50))
+    forge.scene.setPosition("Srf Yard Door 2", vec3(401.02 + 2.02 * e, 0.02, 31.50))
+    forge.scene.setPosition("Srf Yard Door Box 1", vec3(398.98 - 2.02 * e, 1.73, 31.50))
+    forge.scene.setPosition("Srf Yard Door Box 2", vec3(401.02 + 2.02 * e, 1.73, 31.50))
+    if forge.render.shade_box then -- the room is dark until the day comes in
+        forge.render.shade_box("srf_hh", vec3(396.0, -4.0, 32.0), vec3(404.0, 4.6, 41.0), 0.18 + 0.62 * e, 1.5)
+    end
+end
+
+local function updateDoor(dt)
+    local m = M()
+    local r = m.ride
+    if (m.door or 1) >= 1 or (r.phase == "arrive" and r.sy < -1.5) then return end
+    if not m.doorCue then
+        m.doorCue = true
+        forge.audio.play_at("assets/sounds/door_roll.wav", vec3(400, 2, 31.5), 1.0)
+        forge.audio.play_at("assets/sounds/birds.wav", vec3(400, 4, 24), 0.9)
+        for _, x in ipairs({ 398.2, 399.4, 400.6, 401.8 }) do forge.fx.burst(vec3(x, 3.3, 31.6), 8, vec3(0.5, 0.45, 0.36)) end
+    end
+    local was = m.door
+    yardDoor(math.min(1, was + dt / 1.7))
+    if was < 0.45 and m.door >= 0.45 then
+        forge.hud.toast("THE SURFACE", 3.2)
+        m.titleT = 3.4
+    end
+end
+
 local function updateRide(dt, pp)
     local m = M()
     local r = m.ride
@@ -841,21 +920,41 @@ local function updateRide(dt, pp)
             forge.audio.play("assets/sounds/clunk.wav", 0.9)
             forge.audio.play("assets/sounds/door_hiss.wav", 0.7)
             forge.hud.set_hint("")
+            shaftLights(true)
+            shaftMoves(r, FL.y0)
             forge.log("freight lift: boarding")
         end
     elseif r.phase == "close" then
         r.t = r.t - dt
         if r.t <= 0 then
-            r.phase, r.v = "rise", 0
-            forge.camera.shake(0.25)
-            forge.audio.play("assets/sounds/power_up.wav", 0.6, 0.7)
+            r.phase, r.v, r.beam, r.spark = "rise", 0, 3.75, 0
+            forge.camera.shake(0.55) -- it takes the load: a jolt, then the steel complains
+            forge.audio.play("assets/sounds/lift_groan.wav", 0.9)
+            forge.audio.play("assets/sounds/power_up.wav", 0.5, 0.7)
+            for _, q in ipairs({ { -0.9, -1.8 }, { 0.9, -1.8 }, { -0.9, 1.8 }, { 0.9, 1.8 } }) do
+                forge.fx.burst(vec3(FL.x + q[1], 3.3, FL.z + q[2]), 7, vec3(0.30, 0.27, 0.22))
+            end
             forge.log("freight lift: ascending")
         end
     elseif r.phase == "rise" then
         r.v = math.min(r.v + 1.2 * dt, 1.8)
         r.y = math.min(r.y + r.v * dt, FL.y1)
         forge.scene.setPosition("Freight Lift", vec3(FL.x, r.y, FL.z))
+        shaftMoves(r, r.y)
         if HUM.freight then forge.audio.set_volume(HUM.freight, 0.45) end
+        if r.beam and r.y + 1.6 > r.beam then -- a frame goes by at eye height
+            r.beam = r.beam + 1.95
+            forge.camera.shake(0.07)
+            forge.audio.play("assets/sounds/impact_soft.wav", 0.35, 0.6 + 0.05 * (r.beam % 3))
+        end
+        if r.spark and r.y > 3.1 + r.spark * 0.16 and r.spark < 4 then -- the east guide rail bites, once
+            r.spark = r.spark + 1
+            forge.fx.burst(vec3(FL.x + 1.16, r.y + 0.35, FL.z), 16, vec3(6.0, 3.0, 0.7))
+            if r.spark == 1 then
+                forge.audio.play_at("assets/sounds/snap.wav", vec3(FL.x + 1.2, r.y + 0.3, FL.z), 0.9, 0.7)
+                forge.camera.shake(0.18)
+            end
+        end
         if r.y >= FL.y1 - 1.2 then -- start the fade a beat before the top
             r.phase, r.t = "fade", 0
         end
@@ -877,6 +976,10 @@ local function updateRide(dt, pp)
             forge.scene.setPosition(dr.name, vec3(SL.x + 1.0, SL.y0 + 3.0, SL.z - 1.0))
             r.y = FL.y0
             forge.scene.setPosition("Freight Lift", vec3(FL.x, FL.y0, FL.z)) -- back down (warp)
+            shaftMoves(r, FL.y0)
+            shaftLights(false)
+            m.doorCue = nil
+            yardDoor(0)
             r.phase, r.t = "arrive", 0
             forge.log("freight lift: arrived on the Surface")
         end
@@ -891,9 +994,9 @@ local function updateRide(dt, pp)
             forge.hud.set_fade(0)
             forge.audio.play("assets/sounds/clunk.wav", 0.8)
             forge.audio.play("assets/sounds/chime.wav", 0.8)
+            forge.camera.shake(0.2)
             m.visited.arrival = true
             K.setCp(CP.arrival, true)
-            forge.hud.toast("THE SURFACE", 3.0)
         end
     end
 end
@@ -1141,6 +1244,21 @@ function S.update(dt, pp)
         applyMood(m.blendT / 1.5, m.keyFrom)
     end
     updateRide(dt, pp)
+    updateDoor(dt)
+    if m.titleT then
+        m.titleT = m.titleT - dt
+        if m.titleT <= 0 then
+            m.titleT = nil
+            forge.hud.toast("Relay 7. Somebody still keeps it.", 3.0)
+        end
+    end
+    -- wind and a few birds, muffled while the head-house is shut
+    local air = (m.loc == "surface" and pp.x < 600) and (pp.z > 31.5 and pp.x > 395 and pp.x < 405 and 0.12 + 0.2 * (m.door or 1) or 0.55) or 0
+    m.air = (m.air or 0) + (air - (m.air or 0)) * math.min(dt * 1.5, 1)
+    if HUM.valley and math.abs(m.air - (m.airSet or -1)) > 0.01 then
+        m.airSet = m.air
+        forge.audio.set_volume(HUM.valley, m.air)
+    end
     if pp.x > 600 then return end -- the Spillway (spillway.lua) owns its own areas and hints
     if m.loc ~= "surface" then return end
     updatePins(dt)
@@ -1168,6 +1286,7 @@ function S.onStart()
     lineGroups()
     M().lit = nil
     if not HUM.belt_s then HUM.belt_s = forge.audio.loop("assets/sounds/hum_belt.wav", 0.0) end
+    if not HUM.valley then HUM.valley = forge.audio.loop("assets/sounds/valley_loop.wav", 0.0) end
     if not HUM.bridge then HUM.bridge = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     if not HUM.freight then HUM.freight = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     local m = M()
@@ -1179,6 +1298,7 @@ function S.onStart()
     forge.render.light("srf_mesa", vec3(362.7, 6.8, -27.3), vec3(0.4, 1.2, 4.0), 5.0)
     if m.loc == "surface" then setLocation("surface", true) end -- onStart reset the mood
     m.hint = nil
+    yardDoor(m.door or 1)
     -- the E verb: Wren and the transmitter
     Interact.add({ id = "wren", pos = vec3(WREN.x, 1.2, WREN.z), radius = 2.8, body = "Wren Body",
         prompt = function() return M().talk and "E  Next" or "E  Talk" end,
@@ -1265,6 +1385,10 @@ function S.reset()
         bridgeRails(false)
     end
     bridgeLamp(0)
+    shaftLights(false)
+    shaftMoves(m.ride, FL.y0)
+    forge.render.clear_light("srf_shaft_day")
+    yardDoor(1)
     forge.scene.setPosition("Srf Bridge", vec3(BR.x0, -0.3, BR.z))
     forge.scene.setPosition("Srf Bridge A", vec3(362.7, 0, BR.z))
     forge.scene.setPosition("Srf Bridge B", vec3(362.8, -0.03, BR.z))
