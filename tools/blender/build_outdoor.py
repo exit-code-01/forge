@@ -44,6 +44,7 @@ kit.MATS.update({
     DAM: ((0.78, 0.77, 0.73), 0.9, 0.0, 2.5, None),
     "pbr_bark": ((0.30, 0.23, 0.17), 0.95, 0.0, 1.0, None),
     "srf_lamp_blue": ((0.10, 0.28, 1.0), 0.4, 0.0, 1.0, (0.1, 0.35, 1.0)),
+    "srf_daylight": ((0.85, 0.92, 1.0), 0.6, 0.0, 1.0, (0.8, 0.9, 1.0)),
     "emit_warm": ((1.0, 0.86, 0.66), 0.4, 0.0, 1.0, (1.0, 0.62, 0.28)),
 })
 
@@ -2005,6 +2006,9 @@ def bridge_west():
         for z in (-0.95, -1.35):  # weep holes and stains on the seat's face
             p.cyl((0.15, s * 0.8, z), (0.175, s * 0.8, z), 0.045, DARK, n=12)
     p.box((0.165, 0, -0.71), (0.02, 3.4, 0.07), METAL, 0.0)
+    p.box((-1.06, 0, -0.024), (1.16, 2.26, 0.024), PLATE, 0.0)  # the sill people step over; the deck slides across it
+    for x in (-1.5, -0.62):
+        p.box((x, 0, -0.38), (0.10, 2.2, 0.68), METAL, 0.0)
     # the drive on the south side
     p.box((-2.3, -2.42, 0.06), (1.7, 0.95, 0.16), DAM, 0.02, 1)
     p.box((-2.0, -2.30, 0.42), (0.55, 0.50, 0.58), PAINT, 0.03, 2)
@@ -2052,6 +2056,203 @@ def bridge_east():  # near bank: the seat the nose comes down on. Origin: the ri
         for z in (0.55, 1.05):  # a short guard rail back from the edge
             p.cyl((0.32, y, z), (1.35, y + s * 0.22, z), 0.022, PAINT, n=10)
         p.cyl((1.35, y + s * 0.22, 0.0), (1.35, y + s * 0.22, 1.05), 0.026, PAINT, n=10)
+    return p.build()
+
+
+def lamp_lens():  # a signal lamp's glass, 0.17 m high; the script gives it its light
+    p = Prop("srf_lamp_lens")
+    p.cyl((0, 0, 0), (0, 0, 0.02), 0.085, DARK, n=16)
+    p.lathe([(0.066, 0.02), (0.070, 0.05), (0.066, 0.11), (0.048, 0.145), (0.0, 0.158)], "pbr_painted_metal.white", n=16)
+    return p.build()
+
+
+def pole():  # carries a power feed: steel tube, cross arm along x, insulators 5.05 m up at x = +-0.42
+    p = Prop("srf_pole")
+    p.box((0, 0, 0.10), (0.46, 0.46, 0.32), DAM, 0.03, 2)
+    p.box((0, 0, 0.27), (0.26, 0.26, 0.025), METAL, 0.004, 1)
+    for a in (0.8, 2.37, 3.94, 5.51):
+        p.cyl((0.13 * math.cos(a), 0.13 * math.sin(a), 0.27), (0.13 * math.cos(a), 0.13 * math.sin(a), 0.315), 0.014, STEEL, n=6)
+    p.cyl((0, 0, 0.2), (0, 0, 2.7), 0.070, PAINT, r2=0.062, n=14)
+    p.cyl((0, 0, 2.66), (0, 0, 5.0), 0.052, PAINT, r2=0.044, n=14)
+    p.cyl((0, 0, 2.62), (0, 0, 2.72), 0.078, METAL, n=14)
+    p.box((0, 0, 4.82), (1.10, 0.075, 0.085), PAINT, 0.008, 1)
+    for s in (-1, 1):
+        p.beam((s * 0.42, 0.0, 4.80), (0, 0, 4.40), 0.035, METAL, 0.012)
+        p.cyl((s * 0.42, 0, 4.86), (s * 0.42, 0, 4.90), 0.016, STEEL, n=8)
+        for i, r in enumerate((0.052, 0.046, 0.040)):
+            p.cyl((s * 0.42, 0, 4.895 + i * 0.045), (s * 0.42, 0, 4.93 + i * 0.045), r, "pbr_painted_metal.white", r2=r * 0.7, n=14)
+    p.box((0, -0.105, 3.12), (0.16, 0.13, 0.22), DARK, 0.012, 2)  # the lamp's box; its lens sits on top
+    p.box((0, -0.10, 2.05), (0.30, 0.02, 0.30), METAL, 0.004, 1)  # number plate
+    p.box((0, -0.06, 2.05), (0.10, 0.08, 0.06), METAL, 0.0)
+    p.cyl((0.075, 0, 0.3), (0.062, 0, 3.1), 0.016, RUBBER, n=8)
+    for z in (0.9, 1.6, 2.4):
+        p.cyl((0, 0, z), (0, 0, z + 0.03), 0.082, STEEL, n=14)
+    return p.build()
+
+
+def feeder():  # where a feed starts: the cabinet the cell belongs to, its cradle empty. Front toward -Y (engine +Z)
+    p = Prop("srf_feeder")
+    p.box((0, 0, 0.05), (1.10, 0.66, 0.22), DAM, 0.025, 2)
+    p.box((0, 0.02, 0.86), (0.92, 0.46, 1.40), OLIVE, 0.022, 2)
+    p.box((0, 0.02, 1.58), (0.99, 0.56, 0.05), DARK, 0.012, 1)
+    p.box((-0.205, -0.215, 0.72), (0.43, 0.018, 1.02), OLIVE, 0.006, 1)
+    for i in range(6):
+        p.box((-0.205, -0.226, 0.36 + i * 0.045), (0.30, 0.012, 0.018), DARK, 0.0)
+    p.box((-0.03, -0.235, 0.80), (0.022, 0.03, 0.18), STEEL, 0.004, 1)
+    # the open cradle: a dark recess with a yellow ring and two clamps
+    p.box((0.225, -0.212, 0.72), (0.40, 0.012, 1.02), DARK, 0.0)
+    p.ring((0.225, -0.226, 0.42), (0, 1, 0), 0.135, 0.018, "pbr_painted_metal.orange", 24, 8)
+    p.ring((0.225, -0.226, 1.02), (0, 1, 0), 0.135, 0.018, "pbr_painted_metal.orange", 24, 8)
+    for z in (0.42, 1.02):
+        p.cyl((0.225, -0.21, z), (0.225, -0.25, z), 0.05, "pbr_metal.brass", n=16)
+    for s in (-1, 1):
+        p.box((0.225 + s * 0.17, -0.25, 0.72), (0.03, 0.08, 0.30), METAL, 0.006, 1)
+    p.box((-0.205, -0.232, 1.40), (0.30, 0.02, 0.30), METAL, 0.004, 1)  # number plate
+    p.box((0.225, -0.225, 1.40), (0.40, 0.012, 0.10), HAZ, 0.0)
+    p.box((0.30, 0.02, 1.64), (0.16, 0.16, 0.08), DARK, 0.01, 1)  # lamp foot
+    p.cyl((0, 0.02, 1.58), (0, 0.02, 1.68), 0.05, METAL, n=14)
+    p.cyl((-0.35, 0.30, 0.10), (-0.35, 0.30, 1.30), 0.030, STEEL, n=10)
+    return p.build()
+
+
+def bench_frame():  # carries the panel over the junction bench; origin on the ground under its middle, front toward -Y
+    p = Prop("srf_bench_frame")
+    for s in (-1, 1):
+        p.box((s * 2.68, 0, 0.05), (0.36, 0.36, 0.20), DAM, 0.02, 1)
+        p.box((s * 2.68, 0, 1.62), (0.10, 0.10, 3.14), PAINT, 0.008, 1)
+        p.beam((s * 2.68, 0.0, 1.55), (s * 2.20, 0.0, 2.03), 0.05, PAINT)
+    for z in (2.04, 2.98):
+        p.box((0, 0, z), (5.36, 0.07, 0.07), PAINT, 0.006, 1)
+    p.box((0, -0.02, 2.51), (5.28, 0.03, 0.90), METAL, 0.0)
+    for s in (-1, 1):
+        p.box((s * 2.62, -0.045, 2.51), (0.045, 0.045, 0.92), DARK, 0.006, 1)
+    for z in (2.06, 2.96):
+        p.box((0, -0.045, z), (5.28, 0.045, 0.045), DARK, 0.006, 1)
+    for x in (-1.733, 0, 1.733):
+        p.box((x, -0.02, 3.06), (0.24, 0.20, 0.10), DARK, 0.012, 1)  # the feeds' lamps sit here
+        p.cyl((x + 0.72, 0, 3.0), (x + 0.72, 0, 3.22), 0.05, "pbr_painted_metal.white", r2=0.035, n=14)
+        p.cyl((x, 0.05, 2.0), (x * 1.04, 0.05, 0.9), 0.028, RUBBER, n=8)
+    p.box((0, 0.10, 2.51), (0.9, 0.16, 0.5), DARK, 0.02, 1)
+    return p.build()
+
+
+def lift_shaft():
+    """The freight lift's shaft above its landing. Origin: the landing's floor under the platform's middle; the shaft is
+    drawn from 3.4 m up. Its walls stand well back from the platform (2.1 x 4.1 m), so there is room for what lifts it."""
+    p = Prop("srf_shaft")
+    hx, hy, z0, z1 = 1.95, 2.85, 3.4, 13.4
+    h, c = z1 - z0, (z0 + z1) / 2
+    for s in (-1, 1):
+        p.box((s * (hx + 0.1), 0, c), (0.2, 2 * hy + 0.4, h), DAM, 0.0)
+        p.box((0, s * (hy + 0.1), c), (2 * hx, 0.2, h), DAM, 0.0)
+        p.box((s * (hx + 1.1) / 2, 0, z0 + 0.05), (hx - 1.1, 2 * hy, 0.10), DAM, 0.0)
+        p.box((0, s * (hy + 2.1) / 2, z0 + 0.05), (2.2, hy - 2.1, 0.10), DAM, 0.0)
+        p.box((s * 1.13, 0, z0 + 0.12), (0.05, 4.3, 0.16), HAZ, 0.0)
+        p.box((0, s * 2.14, z0 + 0.12), (2.3, 0.05, 0.16), HAZ, 0.0)
+        # guide rail: a T section on brackets, one on either side of the platform
+        p.box((s * 1.24, 0, c), (0.10, 0.02, h), STEEL, 0.0)
+        p.box((s * 1.30, 0, c), (0.02, 0.14, h), STEEL, 0.0)
+        for y in (-1.9, 1.9):  # hoist ropes
+            p.cyl((s * 1.17, y, z0), (s * 1.17, y, z1 - 0.9), 0.014, METAL, n=6)
+            p.cyl((s * 1.17, y + 0.06, z0), (s * 1.17, y + 0.06, z1 - 0.9), 0.014, METAL, n=6)
+    n = 5
+    for i in range(n + 1):  # steel frames every 2 m
+        z = min(z0 + 0.35 + i * 1.95, z1 - 0.1)
+        for s in (-1, 1):
+            p.box((s * (hx - 0.05), 0, z), (0.10, 2 * hy, 0.16), PAINT, 0.0)
+            p.box((s * (hx - 0.11), 0, z), (0.02, 2 * hy, 0.22), PAINT, 0.0)
+            p.box((0, s * (hy - 0.05), z), (2 * hx, 0.10, 0.16), PAINT, 0.0)
+            p.beam((s * (hx - 0.1), 0.0, z), (s * 1.30, 0.0, z), 0.07, METAL)
+            p.beam((s * (hx - 0.1), 0.45, z), (s * 1.32, 0.05, z), 0.045, METAL)
+            p.beam((s * (hx - 0.1), -0.45, z), (s * 1.32, -0.05, z), 0.045, METAL)
+            for y in (-0.55, 0.55):
+                p.box((s * (hx - 0.125), y, z), (0.02, 0.10, 0.10), METAL, 0.0)
+    # west: cable tray and a loom; north and south walls: pipes, a ladder
+    x = -hx + 0.09
+    p.box((x, -1.55, c), (0.05, 0.62, h), METAL, 0.0)
+    for k, (r, m) in enumerate(((0.035, RUBBER), (0.028, RUBBER), (0.04, "pbr_painted_metal.orange"), (0.028, RUBBER), (0.035, RUBBER), (0.022, "pbr_painted_metal.white"))):
+        p.cyl((x + 0.06, -1.80 + k * 0.10, z0), (x + 0.06, -1.80 + k * 0.10, z1), r, m, n=8)
+    for i in range(9):
+        p.box((x + 0.10, -1.55, z0 + 0.6 + i * 1.1), (0.05, 0.64, 0.04), STEEL, 0.0)
+    for k, (xx, r, m) in enumerate(((-1.2, 0.09, RUST), (-0.92, 0.06, PAINT), (-0.74, 0.045, "pbr_painted_metal.oxide"))):
+        p.cyl((xx, hy - 0.14, z0), (xx, hy - 0.14, z1), r, m, n=12)
+        for i in range(5):
+            p.cyl((xx, hy - 0.14, z0 + 1.0 + i * 1.95), (xx, hy - 0.14, z0 + 1.06 + i * 1.95), r + 0.025, METAL, n=12)
+    for xx in (0.75, 1.20):
+        p.box((xx, hy - 0.22, c), (0.05, 0.03, h), STEEL, 0.0)
+    for i in range(int(h / 0.32)):
+        p.cyl((0.75, hy - 0.22, z0 + 0.2 + i * 0.32), (1.20, hy - 0.22, z0 + 0.2 + i * 0.32), 0.014, STEEL, n=6)
+    # the counterweight's guides on the east side
+    for y in (1.05, 2.45):
+        p.box((hx - 0.24, y, c), (0.10, 0.05, h), STEEL, 0.0)
+    # lamps: caged, one per frame, changing sides; surface.lua puts a light at each (LAMPS there)
+    for i in range(5):
+        z, s = z0 + 1.15 + i * 1.95, 1 if i % 2 else -1
+        y = -s * 0.95
+        p.box((s * (hx - 0.05), y, z), (0.10, 0.30, 0.42), DARK, 0.015, 1)
+        p.box((s * (hx - 0.115), y, z), (0.04, 0.20, 0.32), "emit_warm", 0.01, 1)
+        for q in (-0.09, 0.0, 0.09):
+            p.box((s * (hx - 0.15), y, z + q), (0.012, 0.26, 0.012), STEEL, 0.0)
+        p.box((s * (hx - 0.05), y + 0.62, z - 0.35), (0.10, 0.34, 0.50), PAINT, 0.012, 1)  # a junction box beside it
+        p.cyl((s * (hx - 0.05), y + 0.62, z - 0.6), (s * (hx - 0.05), y + 0.62, z - 1.75), 0.016, RUBBER, n=6)
+    # the head: beams that carry the sheaves, a motor, a grating, and daylight above it
+    for y in (-1.9, 1.9):
+        p.box((0, y + 0.16, z1 - 0.62), (2 * hx, 0.10, 0.26), PAINT, 0.0)
+        p.box((0, y - 0.16, z1 - 0.62), (2 * hx, 0.10, 0.26), PAINT, 0.0)
+    p.cyl((-1.75, 0.35, z1 - 0.45), (-1.05, 0.35, z1 - 0.45), 0.20, OLIVE, n=18)
+    p.box((-0.8, 0.35, z1 - 0.45), (0.45, 0.42, 0.45), PAINT, 0.02, 1)
+    bars(p, [((-hx + i * 0.13, -hy, z1 - 0.18), (-hx + i * 0.13, hy, z1 - 0.18), 0.02, 0.05) for i in range(1, 30)], METAL)
+    p.box((0, 0, z1 + 0.05), (2 * hx, 2 * hy, 0.02), "srf_daylight", 0.0)
+    return p.build()
+
+
+def sheave():  # turns while the lift moves; axis along x
+    p = Prop("srf_sheave")
+    for x in (-0.05, 0.05):
+        p.ring((x, 0, 0), (1, 0, 0), 0.40, 0.030, PAINT, 28, 8)
+    p.ring((0, 0, 0), (1, 0, 0), 0.375, 0.030, METAL, 28, 8)
+    for i in range(3):
+        a = math.pi * i / 3
+        p.beam((0, -0.37 * math.cos(a), -0.37 * math.sin(a)), (0, 0.37 * math.cos(a), 0.37 * math.sin(a)), 0.05, PAINT)
+    p.cyl((-0.10, 0, 0), (0.10, 0, 0), 0.075, METAL, n=16)
+    return p.build()
+
+
+def counterweight():  # goes down as the platform goes up; 1.3 m along y, origin in its middle
+    p = Prop("srf_counterweight")
+    p.box((0, 0, 0.86), (0.16, 1.30, 0.10), PAINT, 0.0)
+    p.box((0, 0, -0.86), (0.16, 1.30, 0.10), PAINT, 0.0)
+    for y in (-0.62, 0.62):
+        p.box((0, y, 0), (0.12, 0.05, 1.7), PAINT, 0.0)
+    for i in range(9):
+        p.box((0, 0, -0.70 + i * 0.155), (0.13, 1.16, 0.140), "pbr_corrugated.rust" if i % 4 == 1 else METAL, 0.012, 1)
+    p.box((-0.075, 0, 0.0), (0.01, 0.5, 0.16), HAZ, 0.0)
+    for y in (-0.05, 0.05):
+        p.cyl((0, y, 0.9), (0, y, 12.0), 0.014, METAL, n=6)
+    return p.build()
+
+
+def yard_door():  # one leaf of the head-house's sliding door: 2.04 x 3.42 m, hangs from a rail; origin bottom middle
+    p = Prop("srf_yard_door")
+    w, h = 2.04, 3.42
+    p.box((0, 0, h / 2), (w, 0.05, h - 0.04), PAINT, 0.0)
+    for x in (-w / 2 + 0.05, w / 2 - 0.05):
+        p.box((x, 0, h / 2), (0.10, 0.10, h), DARK, 0.008, 1)
+    for z in (0.06, 1.05, 2.25, h - 0.06):
+        p.box((0, 0, z), (w, 0.10, 0.12), DARK, 0.008, 1)
+    for i in range(7):
+        x = -w / 2 + 0.22 + i * 0.267
+        for z0, z1 in ((0.14, 0.97), (2.33, h - 0.14)):
+            for s in (-1, 1):
+                p.box((x, s * 0.032, (z0 + z1) / 2), (0.07, 0.02, z1 - z0), PAINT, 0.0)
+    for s in (-1, 1):
+        p.box((0, s * 0.040, 1.14), (w - 0.2, 0.012, 0.10), HAZ, 0.0)
+        p.box((0, s * 0.040, 1.72), (1.10, 0.02, 0.70), DARK, 0.01, 1)
+        p.box((0, s * 0.048, 1.72), (0.98, 0.012, 0.58), "srf_daylight", 0.0)  # a pane of dirty glass with the day behind it
+        p.box((0, s * 0.058, 1.72), (0.03, 0.012, 0.58), DARK, 0.0)
+    for x in (-0.7, 0.7):  # hangers
+        p.box((x, 0, h + 0.05), (0.08, 0.03, 0.20), METAL, 0.0)
+        p.cyl((x, -0.05, h + 0.13), (x, 0.05, h + 0.13), 0.06, STEEL, n=14)
     return p.build()
 
 
@@ -2113,6 +2314,8 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
+    "srf_shaft": hard(lift_shaft), "srf_sheave": hard(sheave), "srf_counterweight": hard(counterweight), "srf_yard_door": hard(yard_door),
+    "srf_lamp_lens": hard(lamp_lens), "srf_pole": hard(pole), "srf_feeder": hard(feeder), "srf_bench_frame": hard(bench_frame),
     "srf_roots_a": hard(lambda: roots("srf_roots_a", 4)), "srf_roots_b": hard(lambda: roots("srf_roots_b", 11)),
     "srf_bridge_a": hard(lambda: bridge_section("srf_bridge_a", 6.6, 1.25, False)),
     "srf_bridge_b": hard(lambda: bridge_section("srf_bridge_b", 6.4, 1.10, True)),

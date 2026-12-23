@@ -33,6 +33,7 @@ local function freshMem()
         talk = nil, tipIdx = 0, wrenYaw = 200, wrenAnim = "Idle", wrenAnimT = 0,
         coil = { 0, 0.8, 1.6, 2.4 }, coilFlash = { 0, 0, 0, 0 }, s2T = 0, zapCool = 0,
         lockBeepT = 0,
+        bridge = { t = 0, from = 0, rail = false, dustT = 0 },
     }
 end
 SURFACE_MEM = SURFACE_MEM or freshMem()
@@ -175,7 +176,7 @@ for _, c in ipairs({ vec3(358.0, 0.9, -42.0), vec3(441.0, 5.4, -17.6), vec3(382.
 end
 -- doors (a bridge, a shed door, the relay gate) through the kit's normaliser
 K.addDoor("Srf Bridge", { closedPos = vec3(359.9, -0.3, -22.0), openPos = vec3(372.0, -0.15, -22.0),
-    speed = 3.0, offTex = "metal_blue", cond = function() return K.plateOn("ps_pad") end })
+    speed = 0.0, offTex = "metal_blue", cond = function() return K.plateOn("ps_pad") end }) -- updateBridge drives it
 K.addDoor("Srf Shed Door", { closedPos = vec3(438.0, 5.7, -23.0), openPos = vec3(438.0, 5.7, -24.9),
     speed = 2.0, cond = function() return K.bellRung("bS") end })
 K.addDoor("Srf Gate", { x = 400.0, z = 9.0, y = 1.25, lift = 2.6,
@@ -340,7 +341,12 @@ local function buildRavine()
     end
     back("Srf Bridge Drive", 362.7, 364.5, 0, 0.9, -19.95, -19.1)
     back("Srf Bridge Mast", 364.95, 365.55, 0, 2.7, -24.6, -24.05)
-    prop("Srf Bridge", vec3(359.9, -0.3, -22.0), vec3(12.0, 0.3, 2.4), "metal_blue", true)
+    -- the bridge itself: "Srf Bridge" is the 12 m box that carries people, unseen; what you see are two
+    -- telescoping sections (updateBridge), which lie on the far bank until SPARK's pad calls them
+    back("Srf Bridge", 353.9, 365.9, -0.45, -0.15, -23.2, -20.8)
+    put("Srf Bridge B", vec3(362.8, -0.03, -22), "srf_bridge_b")
+    put("Srf Bridge A", vec3(362.7, 0, -22), "srf_bridge_a")
+    put("Srf Bridge Lamp", vec3(365.25, 2.93, -24.3), "srf_lamp_lens")
     -- the lookout: 1 m ledges up to a 6 m top, set back 6 m from the edge (all in the terrain mesh)
     back("Srf Lookout", 384.8, 387.4, -0.5, 5.7, -29.3, -26.7)
 end
@@ -741,6 +747,94 @@ local function updateRide(dt, pp)
     end
 end
 
+-- ---- The ravine bridge ---------------------------------------------------------
+-- The door system moves the box; this sets its speed (a warning first, a soft start, a soft stop) and lays
+-- the two sections over the part of the gap the box has covered: A travels half as far as B, which leads.
+local BR = { x0 = 359.9, travel = 12.1, z = -22.0, warn = 0.8, mast = vec3(365.25, 2.93, -24.3) }
+local AMBER, DUST = vec3(5.0, 2.1, 0.3), vec3(0.42, 0.36, 0.28)
+
+local function bridgeRails(on) -- the trusses as colliders, once the bridge stands still
+    local b = M().bridge
+    if on == b.rail then return end
+    b.rail = on
+    for i, z in ipairs({ BR.z - 1.2, BR.z + 1.2 }) do
+        if on then
+            forge.scene.spawn("Srf Bridge Rail " .. i, vec3(372, 0.5, z), vec3(0.001, 0.001, 0.001), vec3(6.0, 0.55, 0.06),
+                              "metal", false)
+        else
+            forge.scene.destroy("Srf Bridge Rail " .. i)
+        end
+    end
+end
+
+local function bridgeLamp(k) -- k: 0 dark .. 1 bright
+    forge.scene.setEmissive("Srf Bridge Lamp", AMBER * k)
+    if k > 0 then
+        forge.render.light("srf_bridge", vec3(BR.mast.x + 0.3, BR.mast.y + 0.1, BR.mast.z + 0.3), vec3(3.4, 1.5, 0.25) * k, 9.0)
+    else
+        forge.render.clear_light("srf_bridge")
+    end
+end
+
+local function updateBridge(dt, pp)
+    local b, d = M().bridge, K.doors["Srf Bridge"]
+    if not (d and b) then return end
+    local s = math.max(0, math.min(forge.scene.getPosition("Srf Bridge").x - BR.x0, BR.travel))
+    local goal = d.want and BR.travel or 0
+    local left = math.abs(goal - s)
+    if left > 0.01 then
+        if not b.moving then
+            b.moving, b.t, b.from, b.dustT = true, 0, s, 0
+            bridgeRails(false)
+            forge.audio.play_at("assets/sounds/power_up.wav", BR.mast, 1.0, 0.55)
+            forge.audio.play_at("assets/sounds/beep_ok.wav", BR.mast, 1.0, 0.5)
+            forge.log("bridge: warning, then " .. (d.want and "out" or "back"))
+        end
+        b.t = b.t + dt
+        if b.t < BR.warn then
+            d.speed = 0
+            if b.t + dt >= BR.warn then -- it breaks loose
+                forge.audio.play_at("assets/sounds/clunk.wav", vec3(365.5, 0.5, BR.z), 1.0, 0.6)
+                for _, z in ipairs({ -1.3, 1.3 }) do forge.fx.burst(vec3(365.8, 0.1, BR.z + z), 14, DUST) end
+            end
+        else
+            d.speed = math.max(0.25, math.min(0.4 + math.abs(s - b.from) * 1.7, 4.4, 0.4 + left * 1.9))
+            b.dustT = b.dustT - dt
+            if b.dustT <= 0 then -- grit falls out of the runway
+                b.dustT = 0.35
+                forge.fx.burst(vec3(365.9, -0.5, BR.z + (math.floor(b.t * 10) % 2 == 0 and 1.2 or -1.2)), 5, DUST)
+            end
+        end
+        local beat = (b.t % 0.8) / 0.8
+        bridgeLamp(beat < 0.5 and 1.0 - beat or 0.08)
+        local dx, dz = pp.x - 372, pp.z - BR.z
+        if HUM.bridge then
+            forge.audio.set_volume(HUM.bridge, 0.55 * math.min(d.speed / 3, 1) * math.max(0, 1 - math.sqrt(dx * dx + dz * dz) / 45))
+        end
+    elseif b.moving then
+        b.moving = false
+        d.speed = 0
+        bridgeLamp(0)
+        if HUM.bridge then forge.audio.set_volume(HUM.bridge, 0) end
+        if d.want then -- the nose comes down on its seat
+            bridgeRails(true)
+            local nose = vec3(378.0, -0.1, BR.z)
+            forge.audio.play_at("assets/sounds/impact_hard.wav", nose, 1.0, 0.6)
+            forge.audio.play_at("assets/sounds/clunk.wav", nose, 1.0, 0.75)
+            for _, z in ipairs({ -1.1, 0, 1.1 }) do forge.fx.burst(vec3(378.05, -0.1, BR.z + z), 16, DUST) end
+            local dx, dz = pp.x - 378, pp.z - BR.z
+            forge.camera.shake(0.45 * math.max(0, 1 - math.sqrt(dx * dx + dz * dz) / 30))
+            forge.log("bridge: landed")
+        end
+    end
+    if s ~= b.shown then
+        b.shown = s
+        local shiver = (b.moving and b.t > BR.warn) and 0.004 * math.sin(b.t * 71) or 0
+        forge.scene.setPosition("Srf Bridge A", vec3(362.7 + 6.0 * s / BR.travel, shiver, BR.z))
+        forge.scene.setPosition("Srf Bridge B", vec3(362.8 + 12.0 * s / BR.travel, -0.03 - shiver, BR.z))
+    end
+end
+
 -- ---- The arc yard (hazard) + the ledge crate's way home --------------------
 local YARD = { x0 = 424.0, x1 = 433.0, z0 = 6.0, z1 = 33.0 }
 local COILS = { vec3(424.8, 2.0, 7.2), vec3(432.0, 2.0, 7.2), vec3(432.0, 2.0, 31.6), vec3(424.8, 2.0, 27.0) }
@@ -901,6 +995,7 @@ function S.update(dt, pp)
     updatePins(dt)
     updateWren(dt, pp)
     updateHazards(dt, pp)
+    updateBridge(dt, pp)
     updateAreas(pp, m.ride.phase == "done", dt)
     if m.powerT > 0 then -- the tower answers: a flicker into full power
         m.powerT = m.powerT - dt
@@ -919,6 +1014,7 @@ end
 function S.onStart()
     build()
     if not HUM.belt_s then HUM.belt_s = forge.audio.loop("assets/sounds/hum_belt.wav", 0.0) end
+    if not HUM.bridge then HUM.bridge = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     if not HUM.freight then HUM.freight = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     local m = M()
     setPowerLook(m.powered)
@@ -1009,6 +1105,15 @@ function S.reset()
     forge.hud.set_fade(0)
     forge.hud.set_prompt("")
     if HUM.freight then forge.audio.set_volume(HUM.freight, 0.0) end
+    if HUM.bridge then forge.audio.set_volume(HUM.bridge, 0.0) end
+    if old.bridge and old.bridge.rail then
+        m.bridge.rail = true
+        bridgeRails(false)
+    end
+    bridgeLamp(0)
+    forge.scene.setPosition("Srf Bridge", vec3(BR.x0, -0.3, BR.z))
+    forge.scene.setPosition("Srf Bridge A", vec3(362.7, 0, BR.z))
+    forge.scene.setPosition("Srf Bridge B", vec3(362.8, -0.03, BR.z))
     setLocation("facility", true)
 end
 
