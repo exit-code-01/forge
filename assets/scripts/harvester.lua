@@ -38,7 +38,7 @@ function B.build(center, y)
         Interact.add({ id = "cradle_" .. i, pos = at + vec3(0, 1.1, 0), radius = 4.0, prompt = "E  Let it fly", enabled = function() return s ~= nil and s.seated == i end, use = function() B.fly(i) end })
     end
     if forge.scene.has_model("wood_yard_ring") then forge.scene.spawn("Yard Ring", y(center.x, center.z), vec3(1, 1, 1), none, "", false, "wood_yard_ring", { collider = "mesh", draw_distance = 260 }) end
-    forge.scene.spawn("Boss Trunk", vec3(0, -90, 0), vec3(1, 1, 1), none, "", false, forge.scene.has_model("wood_trunk_thrown") and "wood_trunk_thrown" or "srf_log_large", {})
+    forge.scene.spawn("Boss Trunk", vec3(0, -90, 0), vec3(1.45, 1.45, 1.5), none, "", false, forge.scene.has_model("wood_trunk_thrown") and "wood_trunk_thrown" or "srf_log_large", {})
     forge.scene.spawn("Boss Chain", vec3(0, -90, 0), vec3(0.16, 0.16, 1), none, "metal_dark", false, "", {})
     s = { state = "asleep", t = 0.0, yaw = 0.0, trunk = nil, clanks = 0 }
     B.restore()
@@ -110,7 +110,7 @@ local function updateTrunk(dt, pp)
         -- the player: anywhere along its length
         local rx, rz = pp.x - t.at.x, pp.z - t.at.z
         local along, side = rx * t.way.x + rz * t.way.z, math.abs(rx * t.way.z - rz * t.way.x)
-        if not t.hit and k > 0.55 and side < T.lane and along > -2.3 and along < 2.5 then
+        if not t.hit and k > 0.55 and side < T.lane and along > -3.2 and along < 3.4 then
             t.hit = true
             COMBAT.take(T.hurt, t.at - t.way * 3, { unblockable = true, heavy = true })
         end
