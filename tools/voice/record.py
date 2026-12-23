@@ -128,7 +128,20 @@ def wren(k, text, _):  # a cheerful tinkerer; his loudspeaker is good, he built 
     return hall(np.tanh(1.25 * y), 0.22, 0.06, 4500)
 
 
-VOICES = {"KEEPER": keeper, "WREN": wren}
+def bram(k, text, _):
+    """An old freight unit that speaks when it must: slow, low, gravel in it, out of a tin chest."""
+    style = 0.65 * k.get_voice_style("bm_lewis") + 0.35 * k.get_voice_style("am_onyx")
+    x = trim(np.asarray(k.create(text, voice=style, speed=0.80, lang="en-gb")[0], np.float64))
+    x = shift(x, -2.5)
+    t = np.arange(len(x)) / SR
+    rasp = low(np.abs(rng.standard_normal(len(x))), 55)  # the loudness trembles, never twice alike
+    rough = x * (0.72 + 0.56 * rasp / max(rasp.max(), 1e-6)) * (1 + 0.22 * np.sign(np.sin(2 * np.pi * 27 * t)))
+    y = 0.70 * x + 0.45 * low(rough, 3000) + 0.22 * low(shift(x, -12), 900)
+    y = np.tanh(1.5 * y) + 0.20 * band(np.tanh(4 * y), 260, 900)  # the chest it comes out of
+    return hall(low(y, 5200), 0.30, 0.07, 3000)
+
+
+VOICES = {"KEEPER": keeper, "WREN": wren, "BRAM": bram}
 
 
 def read_lines():

@@ -67,10 +67,9 @@ local function freshMem()
         sl = { level = 0.0, load = 0, latched = false, hold = 0, beepT = 0, opened = 0, plateY = nil },
         lane = { foamT = 0 }, dock = { {}, {}, {} }, -- dock[i]: nil phase = hanging, "fall", "afloat"
         tb = { on = false, conn = 0, omega = 0, spin = 0, connected = false },
-        pinned = {}, crownOpen = false, crownT = 0, winT = nil, crank = 0,
+        pinned = {}, crownOpen = false, crownT = 0, crank = 0,
         area = nil, visited = {}, hint = nil,
         noProg = {}, hintLv = {}, progSig = {},
-        talk = nil, wrenYaw = -90, wrenAnim = "Idle",
         drownCool = 0, sink = {}, hallK = 0, moodT = 0,
         lampT = 0, splashT = 0,
     }
@@ -417,13 +416,6 @@ local function spawnMovables()
         forge.scene.setEmissive(k.name, k.glow)
         count = count + 1
     end
-    -- the caravan's keeper (a second Wren at the end of the crest)
-    local model = forge.scene.has_model("wren_bot") and "wren_bot" or "knight"
-    forge.scene.spawn("Wren C", vec3(851.5, 9.0, -31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, model)
-    forge.scene.spawn("Wren C Body", vec3(851.5, 9.9, -31.5), vec3(0.001, 0.001, 0.001), vec3(0.35, 0.9, 0.35),
-                      "metal", false)
-    forge.anim.play("Wren C", "Idle", { fade = 0 })
-    count = count + 2
 end
 
 local function build()
@@ -965,48 +957,6 @@ local function updateRide(dt, pp)
     end
 end
 
--- ---- Wren at the caravan, the win ----------------------------------------------------------
-local function wrenPlay(clip, loop)
-    local m = M()
-    if forge.anim.play("Wren C", clip, { loop = loop, fade = 0.25 }) then m.wrenAnim = clip end
-end
-
-local function talkNext()
-    local m = M()
-    local tk = m.talk
-    if not tk then return end
-    tk.i = tk.i + 1
-    local line = tk.lines[tk.i]
-    if not line then
-        m.talk = nil
-        return
-    end
-    tk.t = 2.0 + #line * 0.045
-    forge.hud.say("WREN", line, tk.t)
-    forge.log("wren: " .. line)
-end
-
-local function updateWren(dt, pp)
-    local m = M()
-    local W = vec3(851.5, 9.0, -31.5)
-    local dx, dz = pp.x - W.x, pp.z - W.z
-    local want = (dx * dx + dz * dz < 144) and math.deg((math.atan2 or math.atan)(dx, dz)) or -90
-    local turn = (want - m.wrenYaw + 180) % 360 - 180
-    local step = 150 * dt
-    if turn > step then turn = step elseif turn < -step then turn = -step end
-    m.wrenYaw = m.wrenYaw + turn
-    forge.scene.setRotation("Wren C", vec3(0, m.wrenYaw, 0))
-    if m.wrenAnim ~= "Idle" then
-        local t, len = forge.anim.time("Wren C")
-        if t and len and t >= len - 0.3 then wrenPlay("Idle", true) end
-    end
-    local tk = m.talk
-    if tk then
-        tk.t = tk.t - dt
-        if tk.t <= 0 then talkNext() end
-    end
-end
-
 -- ---- The mission ------------------------------------------------------------------------------
 local function spillwayCores()
     local n = 0
@@ -1033,9 +983,6 @@ Missions.define({
         for _, k in ipairs(KEYS) do
             if k.obj == oid then pinKey(k.name, quiet) end
         end
-    end,
-    onComplete = function(quiet)
-        if not quiet then M().winT = 4.5 end -- the cheer, then the win screen
     end,
 })
 
@@ -1177,17 +1124,9 @@ function Z.update(dt, pp)
     -- the water takes whoever is under its surface
     local w = waterAt(pp)
     if w and feetY(pp) < w.level() - 0.35 and pp.y > -6.0 then drown(pp, w) end
-    updateWren(dt, pp)
     updateAreas(dt, pp)
     updateAudio(dt, pp)
     if m.crownOpen == false and seatedCount() >= 3 then crownUp(false) end
-    if m.winT then
-        m.winT = m.winT - dt
-        if m.winT <= 0 then
-            m.winT = nil
-            K.win()
-        end
-    end
 end
 
 function Z.onStart()
@@ -1210,13 +1149,11 @@ function Z.onStart()
         forge.render.light("spl_tn" .. i, vec3(643.0 + i * 6.0, 3.15, 32.55), vec3(8.5, 5.0, 2.1), 7.5)
     end
     forge.render.light("spl_halldoor", vec3(825.0, 3.6, -4.5), vec3(2.6, 1.7, 0.5), 8.0)
-    forge.render.light("spl_van1", vec3(848.0, 11.0, -32.0), vec3(2.6, 1.7, 0.8), 12.0)
-    forge.render.light("spl_van2", vec3(856.0, 11.0, -30.0), vec3(2.6, 1.7, 0.8), 10.0)
     SPILLWAY_CAMP.lights()
     SPILLWAY_WATER.reset() -- the lights follow the runner again from the next frame
     if m.here then applyMoodNow() end
     m.hint = nil
-    -- the E verbs: the cart, the caravan
+    -- the E verb of the cart (the one at the cable station is ending.lua's)
     Interact.add({ id = "spl_cart", pos = vec3(CART.x, 1.0, CART.z), radius = 3.2, body = "Spl Cart",
         prompt = "E  Ride the rail cart to the Spillway",
         enabled = function() return M().ride.phase == "idle" and not M().here and Missions.status("crossing") == 1 end,
@@ -1227,28 +1164,6 @@ function Z.onStart()
             forge.audio.play("assets/sounds/hum_platform.wav", 0.5)
             forge.hud.set_hint("")
             forge.log("rail cart: boarding")
-        end })
-    Interact.add({ id = "caravan", pos = vec3(850.0, 9.9, -31.5), radius = 3.6, body = "Wren C Body",
-        prompt = function() return M().talk and "E  Next" or "E  Talk" end,
-        enabled = function() return M().here and Missions.status("crossing") ~= 0 end,
-        use = function()
-            local m2 = M()
-            if m2.talk then talkNext() return end
-            if Missions.status("crossing") == 1 and m2.crownOpen then
-                wrenPlay("Cheer", false)
-                forge.audio.play("assets/sounds/fanfare.wav", 0.8)
-                m2.talk = { lines = { "UNIT-7! You crossed the dam!",
-                                      "The gates are free and the whole caravan is rolling.",
-                                      "The valley is open again. Thank you." }, i = 0, t = 0 }
-                talkNext()
-                Missions.complete("crossing", "caravan")
-            elseif Missions.status("crossing") == 2 then
-                m2.talk = { lines = { "Go on, UNIT-7. The road is yours." }, i = 0, t = 0 }
-                talkNext()
-            else
-                m2.talk = { lines = { "The crown gate is still shut? Seat the three keys at the winch." }, i = 0, t = 0 }
-                talkNext()
-            end
         end })
 end
 
@@ -1272,14 +1187,6 @@ function Z.resume(cp)
     setCartLamp(Missions.status("crossing") ~= 0)
     m.hallK = 0
     applyMoodNow()
-    -- ADR-037: a save made during the outro (caravan talk done, win screen not
-    -- yet up) resumes with CROSSING complete and nothing left to do: the
-    -- finale is scheduled again. Z.update counts it down from the next frame,
-    -- i.e. after the load has applied the whole snapshot (cores, run clock).
-    if Missions.status("crossing") == 2 and not K.isWon() then
-        m.winT = 4.5
-        forge.log("spillway: CROSSING already complete - the finale plays again")
-    end
     forge.log("spillway: resumed at checkpoint " .. cp .. " (" .. seatedCount() .. " keys seated)")
 end
 
@@ -1320,7 +1227,6 @@ function Z.reset()
     forge.render.clear_light("spl_spark")
     setCartLamp(false)
     m.cartLit = false
-    wrenPlay("Idle", true)
     forge.hud.set_fade(0)
     for _, v in ipairs({ "spl_water", "spl_sluice", "spl_turbine" }) do
         if HUM[v] then forge.audio.set_volume(HUM[v], 0.0) end

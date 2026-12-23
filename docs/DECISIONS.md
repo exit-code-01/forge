@@ -2012,3 +2012,31 @@ since a crate thrown over them onto the last beam opened the exit. Whatever stil
 outside comes home. `tools/dev/test_walls.lua` throws 864 crates.
 
 **Tests** run with `FORGE_RELOAD=0`: an edited script no longer restarts a run in progress.
+
+## ADR-041: The dam as a place, a ride out, and people who look like themselves
+
+**The dam.** Its canyon is one volume cut into pieces (`tools/gen_dam_rock.py`, like the valley):
+one bumps into the triangles one sees. An arch dam, gates and the hall's front come from
+`tools/blender/build_dam.py`, what the last crew left from `build_dam_story.py`.
+
+**Running water.** A material with `occlusion = 2` (a surface) or `3` (a sheet: foam, falls) is
+drawn by its own branch of `mesh.frag`. The frame data has no clock, so a script passes the time
+in the instance's metallic, 0..1 in 20 s, and how lively it is in its roughness; every layer moves
+by whole repeats in that time, so the jump back does not show (`spillway_water.lua`).
+
+**The finish.** `ending.lua` owns what follows the crown gate: Bram, the cable station, the
+cabin, the forest, the card. It wraps the Spillway's hooks. The second Wren at the caravan and
+the countdown to the win screen are gone from `spillway.lua`. Half way, in mist, the line jumps
+to a place of its own, so that dam and forest never have to stand side by side. A save made
+after the talk loads with the cabin open. Suite `ending` (21) in `gate.sh`.
+
+**Wren and the tubes.** The spare bodies (`kit_unit.glb`) keep the first model and its material
+names; Wren's paint has names of its own, or changing him would repaint them.
+
+**HDR, corrected.** ADR-040 says the NVIDIA driver offers HDR surfaces once Windows is in HDR.
+On the owner's hybrid laptop (the panel hangs on the AMD GPU) it does not: five SDR formats,
+Windows in HDR or not. The game used to switch the screen and then draw a dim SDR picture on it.
+Now it hands the screen back at once, notes `hdr_refused=1` in settings.ini and does not try
+again until the player touches the HDR switch. While it holds the screen, `hdr_on.tmp` lies next
+to the settings: a run that was killed leaves it, and the next one knows whose HDR it finds. An
+HDR picture on such a laptop needs another way to present (through DXGI); not done.

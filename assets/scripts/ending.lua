@@ -1,7 +1,7 @@
 -- ending.lua - the cable station at the end of the dam, Bram, and the ride out (ADR-039).
 --
 -- Included after spillway.lua it puts itself round SPILLWAY's onStart, update, reset and resume; without
--- the include nothing of it exists. The second Wren and the win that followed the talk are taken over:
+-- the include nothing of it exists, and CROSSING has no end. Its steps:
 --   wait -> talk -> open (the cabin's door) -> shut -> ride (dusk, mist, forest) -> black -> card -> win
 -- One local frame for everything, as in tools/blender/build_station.py: x across the pier, h over the
 -- terrace, f the way the cable runs. Half way, in mist where nothing can be seen, the whole line jumps
@@ -24,31 +24,12 @@ local LAMP = { x = -0.55, f = 2.70, h = 6.37 }
 local JUMP = 68.0                                  -- metres of ride: everything moves to FAR
 local BEGIN_DARK = 22.0                            -- seconds of ride: the lights in the forest start going out
 
--- What is said. A recorded line (assets/voice/lines.lua) wins; until then the text alone.
-local LINES = {
-    ["b.1"] = { "BRAM", "Slowly. The boards are older than you are.", 3.6 },
-    ["b.2"] = { "BRAM", "The caravan? Gone over. I pulled the lever myself. Nobody has rung to come back.", 6.0 },
-    ["b.3"] = { "BRAM", "Seven, it says on you. Hm. I have carried others with your walk.", 5.4 },
-    ["b.4"] = { "BRAM", "A light went over my wires an hour ago. Amber. I put my own lamp out until it had passed.", 6.6 },
-    ["b.5"] = { "BRAM", "It went to the forest. Folk went in there and did not come back out. And then there were no folk.", 7.0 },
-    ["b.6"] = { "BRAM", "The cabin is open. I only pull the lever. I do not ask.", 4.8 },
-    ["b.7"] = { "BRAM", "Go on in. She holds.", 2.6 },
-    ["b.8"] = { "BRAM", "Hold on to something. She swings, to begin with.", 3.8 },
-    ["b.9"] = { "BRAM", "If it knows your name out there, do not answer.", 4.0 },
-    ["e.1"] = { "KEEPER", "There you are, Seven.", 2.6 },
-    ["e.2"] = { "KEEPER", "I have left a light on for you.", 3.2 },
-}
+-- What is said: assets/voice/lines.lua, b.* (Bram) and e.* (KEEPER, at the far end).
 local TALK = { "b.1", "b.2", "b.3", "b.4", "b.5", "b.6" }
 local function line(id)
-    local l = LINES[id]
-    if VOICE_LINES and VOICE_LINES[id] then
-        VOICE.clear(0.1)
-        VOICE.say(id, { p = 3 })
-        return VOICE.length(id) + 0.4
-    end
-    forge.hud.say(l[1], l[2], l[3])
-    forge.log("ending: " .. id)
-    return l[3] + 0.3
+    VOICE.clear(0.1)
+    VOICE.say(id, { p = 3 })
+    return VOICE.length(id) + 0.4
 end
 
 local rad, sin, cos, min, max = math.rad, math.sin, math.cos, math.min, math.max
@@ -456,7 +437,6 @@ local function update(dt, pp)
     m.clock = m.clock + dt
     if not m.freeze then m.t = m.t + dt end
     local sm = Z.mem()
-    sm.winT = nil -- the spillway's own win: it now waits for the ride
     updateBram(dt, pp)
 
     -- hints: ours over the spillway's
@@ -538,12 +518,12 @@ local function update(dt, pp)
         if m.t > 1.5 and not m.waved and m.clip ~= "Pull" then m.waved = true bram("Wave", false, 0.5) end
         ride(dt, pp)
         if m.far then forestLights() end
-        if m.t > 26.2 and not m.cut then speakOnce("e.1") end
-        if m.t > 30.2 and not m.cut then speakOnce("e.2") end
+        if m.t > 24.2 and not m.cut then speakOnce("e.1") end
+        if m.t > 29.7 and not m.cut then speakOnce("e.2") end -- (the last of it over black)
         if not m.cut and m.t > 2.5 and forge.input.pressed("space") then m.cut = m.t VOICE.clear(0.3) end -- (the bars offer it)
         local fade = max(smooth(27.4, 32.6, m.t), m.cut and smooth(m.cut, m.cut + 0.8, m.t) or 0.0)
         if fade > 0 then forge.hud.set_fade(fade) end
-        if m.t > 34.2 or (m.cut and m.t > m.cut + 1.0) then go("card") forge.hud.set_fade(1.0) end
+        if m.t > 35.8 or (m.cut and m.t > m.cut + 1.0) then go("card") forge.hud.set_fade(1.0) end
     elseif m.phase == "card" then
         ride(dt, pp)
         forge.hud.set_fade(1.0)
@@ -564,13 +544,6 @@ local function update(dt, pp)
 end
 
 -- ---- Round the spillway's own hooks -------------------------------------------------------------
-local function away() -- the second Wren, its body, its prompt and the two lamps over it
-    forge.scene.setPosition("Wren C", AWAY)
-    forge.scene.setPosition("Wren C Body", AWAY)
-    forge.render.clear_light("spl_van1")
-    forge.render.clear_light("spl_van2")
-    for i = #Interact.list, 1, -1 do if Interact.list[i].id == "caravan" then table.remove(Interact.list, i) end end
-end
 local function still()
     placeLine()
     placeForest(false)
@@ -585,7 +558,6 @@ function Z.onStart()
     onStart0()
     build()
     if not ENDING_BUILT then return end
-    away()
     still()
     Interact.add({ id = "caravan", pos = near(BRAM.x - 0.5, DECK + 1.2, BRAM.f + 0.1), radius = 3.4, body = "End Bram Body",
         prompt = function() return M().phase == "talk" and "E  Next" or "E  Talk" end,
@@ -609,14 +581,12 @@ function Z.resume(cp)
     if not ENDING_BUILT then return end
     ENDING_MEM = fresh()
     still()
-    Z.mem().winT = nil
     if Missions.status("crossing") == 2 then open(true) M().doorK = 1.0 end -- he has said it all; the cabin waits
 end
 
 -- For tests: into the cabin and `secs` into the ride at once (freeze: stay there).
 function E.rideAt(secs, freeze)
     local m = M()
-    away()
     m.phase, m.doorK, m.doorWant, m.pulled, m.waved, m.spin, m.lever = "ride", 0.0, 0.0, true, true, 200.0, 1.0
     m.said["b.9"], m.freeze, m.t, m.s, m.v = true, nil, 0.0, 0.0, 0.0
     while m.t < secs do ride(0.02, at(CAB.x, DECK + 0.95, CAB.f + m.s)) m.t = m.t + 0.02 end

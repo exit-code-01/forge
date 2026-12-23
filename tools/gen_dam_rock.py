@@ -462,6 +462,15 @@ def green(m, v, f, kind):
     scatter(rim & (c[:, 2] > -60), 19, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_pine_a", "srf_tree_tall", "srf_tree_dead"], 4.0, (1.0, 1.6), 0.25)
     scatter(rim & (c[:, 2] <= -60), 18, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_tall"], 6.0, (1.2, 2.0), 0.4)
     path = os.path.join(gt.ROOT, "assets", "scripts", "spillway_green.lua")
+    # The cable line (assets/scripts/ending.lua) leaves the terrace's edge at x 852, z -36.2, turned 24
+    # degrees: no tree stands where the cabin goes by.
+    turn = np.radians(24.0)
+
+    def in_the_way(r):
+        dx, dz = r[1] - 852.0, r[3] + 36.2
+        across, along = np.cos(turn) * dx - np.sin(turn) * dz, -np.sin(turn) * dx - np.cos(turn) * dz
+        return "tree" in r[0] and -9.0 < across < 5.0 and 4.0 < along < 110.0
+    rows = [r for r in rows if not in_the_way(r)]
     with open(path, "w", newline="\n") as o:
         o.write("-- Written by tools/gen_dam_rock.py, do not edit: what grows on the canyon's rock.\n"
                 "-- { model, x, y, z, yaw, scale }; spillway_dress.lua places them (no colliders: the reachable ones give way).\nSPILLWAY_GREEN = {\n")

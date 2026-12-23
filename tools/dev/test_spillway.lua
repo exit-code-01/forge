@@ -262,32 +262,42 @@ for _, x in ipairs({ 790.0, 820.0, 846.0 }) do
     chk("g2 the crest holds the player at x " .. x, function() return P().y > 9.3 and P().y < 10.6, fmt(P()) end)
 end
 
--- ======================= H. hints, cores, the caravan, the win =======================
+-- ======================= H. hints, cores, the cable station =======================
+-- (The ride itself, and the win at its end, are test_ending.lua's.)
+local E = ENDING
+local function toBram()
+    act(function()
+        local at, him = E.near(-1.05, 2.55, 1.2), E.near(0.75, 2.55, 2.1)
+        forge.player.teleport(at)
+        forge.player.set_yaw(math.deg(math.atan(him.x - at.x, -(him.z - at.z))), 5)
+    end)
+    wait(0.6)
+end
 tp(838.0, 9.95, -32.0, 90); wait(0.5)
-tp(849.2, 9.95, -31.5, 90); wait(0.6)
-chk("h2 E prompt is Wren at the caravan", function() return Interact.cur ~= nil and Interact.cur.id == "caravan" end)
+toBram()
+chk("h2 E prompt is Bram's at the cable station", function() return Interact.cur ~= nil and Interact.cur.id == "caravan" end)
 chk("h2 the Spillway hint line names the crest", function() return M().area == "crest" end)
 chk("h2 two data cores found so far in the Spillway", function() return DBG.cores.got[SPL.coreIdx[1]] and DBG.cores.got[SPL.coreIdx[3]] end)
 tp(761.3, 3.7, 34.5, 0); wait(0.5)
 chk("h3 core B (the stepped hide) collected", function() return DBG.cores.got[SPL.coreIdx[2]] == true end)
 chk("h3 CROSSING's optional core objective done", function() return Missions.isDone("crossing", "cores") end)
-tp(849.2, 9.95, -31.5, 90); wait(0.6)
-act(function() Interact.press() end)
+toBram()
+act(function() Interact.press() end); wait(0.3)
+chk("h4 Bram talks", function() return E.mem().phase == "talk" end)
+for _ = 1, 6 do act(function() Interact.press() end); wait(0.25) end
 untilC("h4 CROSSING complete", function() return Missions.status("crossing") == 2 end, 3)
-chk("h4 Wren talks", function() return M().talk ~= nil end)
--- ADR-037: a save made in the outro (the talk done, the win screen not up yet)
--- used to load into a run with nothing left to do. It must still end.
+untilC("h4 the cabin opens", function() return E.mem().phase == "open" and E.mem().doorK == 1 end, 4)
+-- ADR-037: a save made after the talk must not load into a run with nothing left to do.
 local OUT = {}
 act(function()
     forge.game.delete_save("test")
-    OUT.saved, OUT.wins = saveGame("test"), winCalls
+    OUT.saved = saveGame("test")
 end)
-chk("h5 saved during the outro, before the win", function() return OUT.saved == true and OUT.wins == 0, OUT.wins end)
-untilC("h4 the run ends once (win screen)", function() return winCalls == 1 end, 8)
-act(function() OUT.loaded = loadGame("test") end); wait(0.2)
-chk("h5 the outro save loads: CROSSING complete, not won", function()
+chk("h5 saved after the talk, before the ride: no win yet", function() return OUT.saved == true and winCalls == 0, winCalls end)
+act(function() OUT.loaded = loadGame("test") end); wait(0.4)
+chk("h5 the save loads: CROSSING complete, not won", function()
     return OUT.loaded == true and Missions.status("crossing") == 2 and not DBG.isWon() end)
-untilC("h5 ...and the win screen still arrives", function() return winCalls == 2 end, 8)
+chk("h5 ...and the open cabin still waits", function() return E.mem().phase == "open" and E.mem().doorK == 1 end)
 act(function()
     forge.game.delete_save("test")
     forge.game.win = realWin

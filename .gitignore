@@ -40,3 +40,4 @@ dist/
 
 # Block-compressed textures, encoded on first start (ADR-038)
 /cache/
+hdr_on.tmp

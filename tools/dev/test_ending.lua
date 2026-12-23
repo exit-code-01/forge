@@ -26,7 +26,7 @@ end
 wait(1.0)
 act(function() DBG.resume(SPL.CP.crest) Missions.start("crossing", true) seatKeys() forge.game.win = function() wins = wins + 1 end end)
 untilC("three keys open the crown gate", function() return SPILLWAY_MEM.crownOpen end, 6)
-chk("the second Wren is gone", function() return forge.scene.getPosition("Wren C").y < -100 end)
+chk("Bram waits at the lever", function() return forge.scene.exists("End Bram") and not forge.scene.exists("Wren C") end)
 act(function() forge.player.teleport(E.near(-6.2, 0.95, -3.2)) end) wait(0.4)
 walkTo(-0.9, -3.2)
 chk("the steps lead onto the pier", function() return math.abs(P().y - (9.0 + 1.6 + 0.95)) < 0.12, P().y end)

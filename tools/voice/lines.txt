@@ -160,3 +160,17 @@ w.f3 | Feed three is alive! I could hug you. I won't.
 w.all | All three. Listen to it hum! The gate is open. Go on, send it!
 w.after | The caravan is past the old dam. The rail cart by the tower runs on the relay's power. Go on.
 w.winch | The winch is turning! Go on - across the crest, to the caravan.
+
+@ BRAM 0
+b.1 | Slowly. The boards are older than you are.
+b.2 | The caravan? Gone over. I pulled the lever myself. Nobody has rung to come back.
+b.3 | Seven, it says on you. Hm. I have carried others with your walk.
+b.4 | A light went over my wires an hour ago. Amber. I put my own lamp out until it had passed.
+b.5 | It went to the forest. Folk went in there and did not come back out. And then there were no folk.
+b.6 | The cabin is open. I only pull the lever. I do not ask.
+b.7 | Go on in. She holds.
+b.8 | Hold on to something. She swings, to begin with.
+b.9 | If it knows your name out there, do not answer.
+@ KEEPER 1.00
+e.1 | There you are, Seven.
+e.2 | I have left a light on for you.
