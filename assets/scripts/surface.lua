@@ -33,6 +33,7 @@ local function freshMem()
         talk = nil, tipIdx = 0, wrenYaw = 200, wrenAnim = "Idle", wrenAnimT = 0,
         coil = { 0, 0.8, 1.6, 2.4 }, coilFlash = { 0, 0, 0, 0 }, s2T = 0, zapCool = 0,
         lockBeepT = 0,
+        bridge = { t = 0, from = 0, rail = false, dustT = 0 },
     }
 end
 SURFACE_MEM = SURFACE_MEM or freshMem()
@@ -175,7 +176,7 @@ for _, c in ipairs({ vec3(358.0, 0.9, -42.0), vec3(441.0, 5.4, -17.6), vec3(382.
 end
 -- doors (a bridge, a shed door, the relay gate) through the kit's normaliser
 K.addDoor("Srf Bridge", { closedPos = vec3(359.9, -0.3, -22.0), openPos = vec3(372.0, -0.15, -22.0),
-    speed = 3.0, offTex = "metal_blue", cond = function() return K.plateOn("ps_pad") end })
+    speed = 0.0, offTex = "metal_blue", cond = function() return K.plateOn("ps_pad") end }) -- updateBridge drives it
 K.addDoor("Srf Shed Door", { closedPos = vec3(438.0, 5.7, -23.0), openPos = vec3(438.0, 5.7, -24.9),
     speed = 2.0, cond = function() return K.bellRung("bS") end })
 K.addDoor("Srf Gate", { x = 400.0, z = 9.0, y = 1.25, lift = 2.6,
@@ -215,41 +216,35 @@ local function prop(name, pos, scale, tex, solid, mesh)
     K.box(name, pos, scale, tex, solid, false, mesh)
     count = count + 1
 end
-local GRASS = vec3(0.50, 0.66, 0.34)
-local ROCK = vec3(0.74, 0.66, 0.58)
-local ROCK2 = vec3(0.64, 0.57, 0.50)
-local ROCK3 = vec3(0.56, 0.50, 0.45)
-local DIRT = vec3(0.78, 0.66, 0.50)
+-- The valley's rock is one set of meshes, srf_terr_* (tools/gen_terrain.py), placed by surface_dress.lua;
+-- their triangles carry the player. Behind them stand unseen boxes, so that nothing fast gets through.
+local function back(name, x0, x1, y0, y1, z0, z1)
+    forge.scene.spawn(name, vec3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5), vec3(0.001, 0.001, 0.001),
+                      vec3((x1 - x0) * 0.5, (y1 - y0) * 0.5, (z1 - z0) * 0.5), "metal", false)
+    count = count + 1
+end
 
--- When the platform-top mesh is loaded (tools/gen_tops.py, ADR-032) it is the
--- walking surface of the mesa, lookout, ledge, terrace and ore shelf at their
--- exact heights, and the boxes sink 6 cm under it as backing.
-local function TOPS() return forge.scene.has_model("srf_terr_tops") and -0.06 or 0 end
+local function put(name, pos, model) -- a model to look at, no collider
+    forge.scene.spawn(name, pos, vec3(1, 1, 1), vec3(0, 0, 0), "", false, model)
+    count = count + 1
+end
 
 local function buildGround()
-    -- valley floor, with holes for the ravine (x 366..378) and the lift pit.
-    -- When the ground mesh is loaded (tools/gen_ground.py, ADR-032) IT is the
-    -- floor at y = 0 and these boxes sink 6 cm to become its backing.
-    local gy = forge.scene.has_model("srf_terr_ground") and -0.06 or 0
-    blk("Srf Ground W", 340, 366, -2, gy, -60, 60, "concrete", GRASS)
-    blk("Srf Ground N", 378, 460, -2, gy, -60, 34, "concrete", GRASS)
-    blk("Srf Ground S", 378, 460, -2, gy, 39, 60, "concrete", GRASS)
-    blk("Srf Ground SW", 378, 398.5, -2, gy, 34, 39, "concrete", GRASS)
-    blk("Srf Ground SE", 401.5, 460, -2, gy, 34, 39, "concrete", GRASS)
-    -- the ravine: sheer walls into the dark, a floor far below (visual only)
-    blk("Srf Ravine W", 362, 366, -26, -2, -60, 60, "concrete", ROCK3)
-    blk("Srf Ravine E", 378, 382, -26, -2, -60, 60, "concrete", ROCK3)
-    blk("Srf Ravine Floor", 366, 378, -27, -26, -60, 60, "concrete", vec3(0.2, 0.2, 0.22), false)
-    -- the cliff ring: three stepped tiers per side, none climbable (>= 8 m)
-    local tiers = { { 4, 8, ROCK }, { 8, 14, ROCK2 }, { 14, 21, ROCK3 } }
-    for i, t in ipairs(tiers) do
-        local a, b = 44 + (i - 1) * 4, 44 + i * 4
-        local top, tint = t[2] + (i == 3 and 0 or 0), t[3]
-        blk("Srf Cliff N" .. i, 340 - 12, 460 + 12, -26, top, -b, -a, "concrete", tint)
-        blk("Srf Cliff S" .. i, 340 - 12, 460 + 12, -26, top, a, b, "concrete", tint)
-        blk("Srf Cliff W" .. i, 356 - i * 4, 356 - (i - 1) * 4, -26, top, -a, a, "concrete", tint)
-        blk("Srf Cliff E" .. i, 444 + (i - 1) * 4, 444 + i * 4, -26, top, -a, a, "concrete", tint)
-    end
+    back("Srf Ground W", 340, 361.5, -2, -0.3, -60, 60)
+    back("Srf Ground E", 386, 460, -2, -0.3, -60, 31.6)
+    back("Srf Ground S", 386, 460, -2, -0.3, 41.4, 60)
+    back("Srf Ground SW", 386, 395.6, -2, -0.3, 31.6, 41.4)
+    back("Srf Ground SE", 404.4, 460, -2, -0.3, 31.6, 41.4)
+    -- the head-house floor is built, not grown: exactly level round the lift's pit
+    back("Srf Ground HW", 395.6, 398.5, -2, 0, 31.6, 41.4)
+    back("Srf Ground HE", 401.5, 404.4, -2, 0, 31.6, 41.4)
+    back("Srf Ground HN", 398.5, 401.5, -2, 0, 31.6, 34.0)
+    back("Srf Ground HS", 398.5, 401.5, -2, 0, 39.0, 41.4)
+    back("Srf Cliff N", 340, 460, -2, 14, -56, -50)
+    back("Srf Cliff Bell", 427, 435, -1, 10, -50, -44.4)
+    back("Srf Cliff S", 340, 460, -2, 14, 50, 56)
+    back("Srf Cliff W", 344, 350, -2, 14, -50, 50)
+    back("Srf Cliff E", 450, 456, -2, 14, -50, 50)
 end
 
 local function buildHeadHouse()
@@ -332,27 +327,33 @@ end
 local function buildRavine()
     -- the far rock (mesa) with SPARK's pad on top + a blue beacon you CAN see
     -- (wide top: a ray from the ground that clears the rim passes OVER the pad)
-    blk("Srf Mesa", 356.5, 363.1, -0.5, 4.5 + TOPS(), -33.5, -26.9, "concrete", ROCK)
+    back("Srf Mesa", 357.3, 362.2, -0.5, 4.2, -32.5, -27.8)
     blk("Srf Mesa Beacon", 362.6, 362.85, 4.5, 6.6, -27.4, -27.15, "metal_blue", nil, false)
     forge.scene.setEmissive("Srf Mesa Beacon", vec3(0.25, 0.8, 2.6))
-    prop("Srf Bridge", vec3(359.9, -0.3, -22.0), vec3(12.0, 0.3, 2.4), "metal_blue", true)
-    -- the lookout: 1 m ledges up to a 6 m top, set back 6 m from the edge
-    blk("Srf Lookout", 384.0, 388.0, -0.5, 6.0 + TOPS(), -30.0, -26.0, "concrete", ROCK)
-    for i = 1, 5 do
-        local x0 = 388.0 + (5 - i) * 1.6
-        blk("Srf Lookout L" .. i, x0, x0 + 1.6, -0.5, i * 1.0, -29.6, -26.4, "concrete",
-            i % 2 == 0 and ROCK2 or ROCK)
+    -- the bridge's seats in both banks (tools/blender/build_outdoor.py)
+    put("Srf Bridge West", vec3(366, 0, -22), "srf_bridge_west")
+    put("Srf Bridge East", vec3(378, 0, -22), "srf_bridge_east")
+    back("Srf Bridge Seat W", 364.4, 366.0, -1.6, 0, -24.0, -20.0)
+    back("Srf Bridge Seat E", 378.0, 379.4, -1.6, 0, -24.0, -20.0)
+    for i, z in ipairs({ -23.72, -20.28 }) do
+        back("Srf Bridge Runway " .. i, 359.2, 364.4, -0.2, 0.2, z - 0.24, z + 0.24)
+        back("Srf Bridge Post " .. i, 378.22, 378.42, 0, 1.2, (z > -22 and -20.5 or -23.5) - 0.1, (z > -22 and -20.5 or -23.5) + 0.1)
     end
+    back("Srf Bridge Drive", 362.7, 364.5, 0, 0.9, -19.95, -19.1)
+    back("Srf Bridge Mast", 364.95, 365.55, 0, 2.7, -24.6, -24.05)
+    -- the bridge itself: "Srf Bridge" is the 12 m box that carries people, unseen; what you see are two
+    -- telescoping sections (updateBridge), which lie on the far bank until SPARK's pad calls them
+    back("Srf Bridge", 353.9, 365.9, -0.45, -0.15, -23.2, -20.8)
+    put("Srf Bridge B", vec3(362.8, -0.03, -22), "srf_bridge_b")
+    put("Srf Bridge A", vec3(362.7, 0, -22), "srf_bridge_a")
+    put("Srf Bridge Lamp", vec3(365.25, 2.93, -24.3), "srf_lamp_lens")
+    -- the lookout: 1 m ledges up to a 6 m top, set back 6 m from the edge (all in the terrain mesh)
+    back("Srf Lookout", 384.8, 387.4, -0.5, 5.7, -29.3, -26.7)
 end
 
 local function buildLedge()
-    -- terrace B (4.5 m) + 0.3 m stairs from the west
-    blk("Srf Ledge", 418, 444, -0.5, 4.5 + TOPS(), -28, -16, "concrete", ROCK2)
-    for i = 1, 14 do
-        local x0 = 418 - 0.6 * (15 - i)
-        blk("Srf Ledge Step " .. i, x0, x0 + 0.6, -0.5, 0.3 * i, -20, -17.6, "concrete",
-            i % 2 == 0 and DIRT or ROCK)
-    end
+    -- terrace B (4.5 m) and the earth ramp up to it from the west are terrain
+    back("Srf Ledge", 419.2, 444, -0.5, 4.2, -26.8, -17.2)
     -- the shed (door on its west face) and the cell inside
     local W = vec3(0.66, 0.56, 0.48)
     blk("Srf Shed W1", 437.85, 438.15, 4.5, 7.5, -26.0, -23.8, "panel", W)
@@ -370,13 +371,9 @@ local function buildLedge()
 end
 
 local function buildBelt()
-    -- terrace C (2.5 m) + 0.25 m stairs from the west
-    blk("Srf Terrace C", 414, 424, -0.5, 2.5 + TOPS(), 8, 28, "concrete", ROCK)
-    for i = 1, 9 do
-        local x0 = 414 - 0.6 * (10 - i)
-        blk("Srf Terrace Step " .. i, x0, x0 + 0.6, -0.5, 0.25 * i, 22, 24.4, "concrete",
-            i % 2 == 0 and DIRT or ROCK2)
-    end
+    -- terrace C (2.5 m), its ramp and the ore shelf (6 m) are terrain
+    back("Srf Terrace C", 415.2, 423.2, -0.5, 2.2, 9.2, 26.8)
+    back("Srf Ore Shelf", 434.6, 446, -0.5, 5.7, 7.4, 31.6)
     -- the arc yard: electrified floor (red), fenced north and south
     blk("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33, "crust")
     for i, f in ipairs({ { "N", 424, 433, 5.85, 6.15 }, { "S", 424, 433, 32.85, 33.15 },
@@ -384,7 +381,6 @@ local function buildBelt()
         blk("Srf Arc Fence " .. f[1], f[2], f[3], 0, 2.2, f[4], f[5], "sheet_fence")
         blk("Srf Arc Band " .. i, f[2] - 0.02, f[3] + 0.02, 1.72, 2.0, f[4] - 0.02, f[5] + 0.02, "hazard", nil, false)
     end
-    blk("Srf Ore Shelf", 433, 444, -0.5, 6.0 + TOPS(), 6, 33, "concrete", ROCK2)
     -- the belt on its gantry: a hopper tower at the south end, legs east
     blk("Srf Hopper", 424.8, 427.2, 0, 8.44, 29.4, 32.6, "metal_dark")
     prop("Srf Belt", vec3(426.0, 8.47, 25.0), vec3(1.1, 0.06, 12.0), "belt", true)
@@ -751,6 +747,94 @@ local function updateRide(dt, pp)
     end
 end
 
+-- ---- The ravine bridge ---------------------------------------------------------
+-- The door system moves the box; this sets its speed (a warning first, a soft start, a soft stop) and lays
+-- the two sections over the part of the gap the box has covered: A travels half as far as B, which leads.
+local BR = { x0 = 359.9, travel = 12.1, z = -22.0, warn = 0.8, mast = vec3(365.25, 2.93, -24.3) }
+local AMBER, DUST = vec3(5.0, 2.1, 0.3), vec3(0.42, 0.36, 0.28)
+
+local function bridgeRails(on) -- the trusses as colliders, once the bridge stands still
+    local b = M().bridge
+    if on == b.rail then return end
+    b.rail = on
+    for i, z in ipairs({ BR.z - 1.2, BR.z + 1.2 }) do
+        if on then
+            forge.scene.spawn("Srf Bridge Rail " .. i, vec3(372, 0.5, z), vec3(0.001, 0.001, 0.001), vec3(6.0, 0.55, 0.06),
+                              "metal", false)
+        else
+            forge.scene.destroy("Srf Bridge Rail " .. i)
+        end
+    end
+end
+
+local function bridgeLamp(k) -- k: 0 dark .. 1 bright
+    forge.scene.setEmissive("Srf Bridge Lamp", AMBER * k)
+    if k > 0 then
+        forge.render.light("srf_bridge", vec3(BR.mast.x + 0.3, BR.mast.y + 0.1, BR.mast.z + 0.3), vec3(3.4, 1.5, 0.25) * k, 9.0)
+    else
+        forge.render.clear_light("srf_bridge")
+    end
+end
+
+local function updateBridge(dt, pp)
+    local b, d = M().bridge, K.doors["Srf Bridge"]
+    if not (d and b) then return end
+    local s = math.max(0, math.min(forge.scene.getPosition("Srf Bridge").x - BR.x0, BR.travel))
+    local goal = d.want and BR.travel or 0
+    local left = math.abs(goal - s)
+    if left > 0.01 then
+        if not b.moving then
+            b.moving, b.t, b.from, b.dustT = true, 0, s, 0
+            bridgeRails(false)
+            forge.audio.play_at("assets/sounds/power_up.wav", BR.mast, 1.0, 0.55)
+            forge.audio.play_at("assets/sounds/beep_ok.wav", BR.mast, 1.0, 0.5)
+            forge.log("bridge: warning, then " .. (d.want and "out" or "back"))
+        end
+        b.t = b.t + dt
+        if b.t < BR.warn then
+            d.speed = 0
+            if b.t + dt >= BR.warn then -- it breaks loose
+                forge.audio.play_at("assets/sounds/clunk.wav", vec3(365.5, 0.5, BR.z), 1.0, 0.6)
+                for _, z in ipairs({ -1.3, 1.3 }) do forge.fx.burst(vec3(365.8, 0.1, BR.z + z), 14, DUST) end
+            end
+        else
+            d.speed = math.max(0.25, math.min(0.4 + math.abs(s - b.from) * 1.7, 4.4, 0.4 + left * 1.9))
+            b.dustT = b.dustT - dt
+            if b.dustT <= 0 then -- grit falls out of the runway
+                b.dustT = 0.35
+                forge.fx.burst(vec3(365.9, -0.5, BR.z + (math.floor(b.t * 10) % 2 == 0 and 1.2 or -1.2)), 5, DUST)
+            end
+        end
+        local beat = (b.t % 0.8) / 0.8
+        bridgeLamp(beat < 0.5 and 1.0 - beat or 0.08)
+        local dx, dz = pp.x - 372, pp.z - BR.z
+        if HUM.bridge then
+            forge.audio.set_volume(HUM.bridge, 0.55 * math.min(d.speed / 3, 1) * math.max(0, 1 - math.sqrt(dx * dx + dz * dz) / 45))
+        end
+    elseif b.moving then
+        b.moving = false
+        d.speed = 0
+        bridgeLamp(0)
+        if HUM.bridge then forge.audio.set_volume(HUM.bridge, 0) end
+        if d.want then -- the nose comes down on its seat
+            bridgeRails(true)
+            local nose = vec3(378.0, -0.1, BR.z)
+            forge.audio.play_at("assets/sounds/impact_hard.wav", nose, 1.0, 0.6)
+            forge.audio.play_at("assets/sounds/clunk.wav", nose, 1.0, 0.75)
+            for _, z in ipairs({ -1.1, 0, 1.1 }) do forge.fx.burst(vec3(378.05, -0.1, BR.z + z), 16, DUST) end
+            local dx, dz = pp.x - 378, pp.z - BR.z
+            forge.camera.shake(0.45 * math.max(0, 1 - math.sqrt(dx * dx + dz * dz) / 30))
+            forge.log("bridge: landed")
+        end
+    end
+    if s ~= b.shown then
+        b.shown = s
+        local shiver = (b.moving and b.t > BR.warn) and 0.004 * math.sin(b.t * 71) or 0
+        forge.scene.setPosition("Srf Bridge A", vec3(362.7 + 6.0 * s / BR.travel, shiver, BR.z))
+        forge.scene.setPosition("Srf Bridge B", vec3(362.8 + 12.0 * s / BR.travel, -0.03 - shiver, BR.z))
+    end
+end
+
 -- ---- The arc yard (hazard) + the ledge crate's way home --------------------
 local YARD = { x0 = 424.0, x1 = 433.0, z0 = 6.0, z1 = 33.0 }
 local COILS = { vec3(424.8, 2.0, 7.2), vec3(432.0, 2.0, 7.2), vec3(432.0, 2.0, 31.6), vec3(424.8, 2.0, 27.0) }
@@ -775,6 +859,25 @@ local function updateHazards(dt, pp)
                 forge.audio.play_at("assets/sounds/zap.wav", at, 1.0)
                 forge.fx.burst(at, 24, ZAP)
                 forge.log("arc yard: ZAP " .. c.name)
+                K.sendHome(c)
+            end
+        end
+    end
+    -- the ravine: whoever or whatever lands on a slumped bank or a ledge too low to climb out of is brought back
+    m.stuckT = (pp.x > 361 and pp.x < 385 and pp.y < -1.2 and forge.player.grounded()) and (m.stuckT or 0) + dt or 0
+    if m.stuckT > 1.2 then
+        m.stuckT = 0
+        forge.log("ravine: player brought back")
+        K.respawn()
+    end
+    for _, c in ipairs(K.crates) do
+        if c.pos.x > 200 and c.pos.x < 600 and K.drone.carrying ~= c.name and forge.player.holding() ~= c.name then
+            local at = forge.scene.getPosition(c.name)
+            local low = at.x > 361 and at.x < 385 and at.y < -1.7
+            c.lowT = low and (c.lowT or 0) + dt or 0
+            if c.lowT > 1.5 then
+                c.lowT = 0
+                forge.log("ravine: " .. c.name .. " comes home")
                 K.sendHome(c)
             end
         end
@@ -892,6 +995,7 @@ function S.update(dt, pp)
     updatePins(dt)
     updateWren(dt, pp)
     updateHazards(dt, pp)
+    updateBridge(dt, pp)
     updateAreas(pp, m.ride.phase == "done", dt)
     if m.powerT > 0 then -- the tower answers: a flicker into full power
         m.powerT = m.powerT - dt
@@ -910,6 +1014,7 @@ end
 function S.onStart()
     build()
     if not HUM.belt_s then HUM.belt_s = forge.audio.loop("assets/sounds/hum_belt.wav", 0.0) end
+    if not HUM.bridge then HUM.bridge = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     if not HUM.freight then HUM.freight = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     local m = M()
     setPowerLook(m.powered)
@@ -1000,6 +1105,15 @@ function S.reset()
     forge.hud.set_fade(0)
     forge.hud.set_prompt("")
     if HUM.freight then forge.audio.set_volume(HUM.freight, 0.0) end
+    if HUM.bridge then forge.audio.set_volume(HUM.bridge, 0.0) end
+    if old.bridge and old.bridge.rail then
+        m.bridge.rail = true
+        bridgeRails(false)
+    end
+    bridgeLamp(0)
+    forge.scene.setPosition("Srf Bridge", vec3(BR.x0, -0.3, BR.z))
+    forge.scene.setPosition("Srf Bridge A", vec3(362.7, 0, BR.z))
+    forge.scene.setPosition("Srf Bridge B", vec3(362.8, -0.03, BR.z))
     setLocation("facility", true)
 end
 
