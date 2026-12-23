@@ -70,6 +70,9 @@ chk("a0 Spillway module published, 14 data cores in the run", function()
 chk("a0 six Spillway checkpoints appended after the Surface's", function()
     return SPL.CP.land == SU.CP.belt + 1 and SPL.CP.crest == SPL.CP.land + 5, SPL.CP.land end)
 chk("a0 CROSSING defined and idle", function() return Missions.byId.crossing ~= nil and Missions.status("crossing") == 0 end)
+chk("a0 the tunnel's gate is shut and solid before the signal", function()
+    local id, d = forge.physics.raycast(vec3(422.0, -1.2, 2.0), vec3(1, 0, 0), 4.0)
+    return id and id ~= 0 and forge.scene.bodyName(id) == "Spl Tgate Stop" and d < 1.8, d end)
 tp(404.0, 1.0, 14.0, 0); wait(1.0)
 act(function() Missions.start("signal", true) end)
 for i, c in ipairs({ "Cell A", "Cell B", "Cell C" }) do
@@ -87,11 +90,30 @@ wait(4.0)
 chk("a1 the transmit no longer ends the run", function() return winCalls == 0 and not DBG.isWon(), winCalls end)
 
 -- ======================= B. the rail cart ride =======================
-tp(406.2, 1.4, 4.5, 0); wait(0.5)
+tp(406.2, 1.4, 4.3, 0); wait(0.5)
 chk("b1 E prompt is the rail cart", function() return Interact.cur ~= nil and Interact.cur.id == "spl_cart" end)
 act(function() Interact.press() end)
-untilC("b1 the cart starts (fade)", function() return M().ride.phase == "fade" end, 2)
-untilC("b1 into the rail tunnel", function() return P().x > 640 end, 4)
+local function aboard(cart) -- where the rider is from the cart's middle
+    local c = pos(cart)
+    return P() - c
+end
+local function riding() -- on the valley cart: over its deck (tipped or level)
+    local d = aboard("Spl Cart Body")
+    return math.abs(d.x) < 1.5 and math.abs(d.z) < 1.0 and d.y > 0.6 and d.y < 1.6, fmt(d)
+end
+untilC("b1 the cart starts", function() return M().ride.phase == "go" end, 2)
+untilC("b1 half way down the ramp", function() return M().ride.x >= 419.0 end, 8)
+chk("b1 the rider is still on the cart, below the ground's level",
+    function() return riding() and P().y < 0.6, fmt(P()) end)
+untilC("b1 past the portal", function() return M().ride.x >= 430.0 end, 4)
+chk("b1 behind the portal, still aboard", function() return riding() and P().y < -1.5, fmt(P()) end)
+local before, beforeX = nil, 0
+untilC("b1 into the rail tunnel", function()
+    if M().ride.phase == "go" then before, beforeX = aboard("Spl Cart Body"), M().ride.x return false end
+    return P().x > 640 end, 8)
+chk("b1 the jump was made between the shutters and kept the rider's place", function()
+    local d = aboard("Spl Car Body")
+    return before and beforeX >= 444.0 and near(d, before) < 0.35, before and (fmt(before) .. " -> " .. fmt(d)) end)
 chk("b1 landing on the rail car", function() return P().y > 1.2 and P().y < 3.4 and math.abs(P().z - 31.5) < 2, fmt(P()) end)
 chk("b1 SPARK came along", function() return pos("Drone").x > 640, fmt(pos("Drone")) end)
 untilC("b1 the car reaches the station, the rider still aboard", function()
