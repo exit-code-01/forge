@@ -2296,12 +2296,12 @@ int main() {
                         return static_cast<double>(w.zoneMs[z] / n);
                     };
                     std::snprintf(lines[3], sizeof(lines[3]),
-                                  "gpu  sh %.2f  pre %.2f  ao %.2f  sc %.2f  aa %.2f  bl %.2f  co "
-                                  "%.2f",
+                                  "gpu  sh %.2f  pre %.2f  ao %.2f  sc %.2f  gl %.2f  aa %.2f  "
+                                  "bl %.2f  co %.2f",
                                   zone(forge::kZoneShadow), zone(forge::kZonePrepass),
                                   zone(forge::kZoneAo), zone(forge::kZoneScene),
-                                  zone(forge::kZoneAntiAliasing), zone(forge::kZoneBloom),
-                                  zone(forge::kZoneComposite));
+                                  zone(forge::kZoneBlended), zone(forge::kZoneAntiAliasing),
+                                  zone(forge::kZoneBloom), zone(forge::kZoneComposite));
                     float width = 0.0f;
                     for (const char* l : lines) {
                         width = std::max(width, ImGui::CalcTextSize(l).x);
@@ -3149,20 +3149,19 @@ int main() {
                     FORGE_INFO(
                         "perf: {:.2f} ms avg, {:.2f} max, {} frames, {} uneven | script {:.2f} "
                         "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
-                        "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} aa {:.2f} bl "
-                        "{:.2f} co "
-                        "{:.2f}) | items {} "
+                        "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} gl {:.2f} aa "
+                        "{:.2f} bl {:.2f} co {:.2f}) | items {} "
                         "drawn {} in {} shadow {} in {} {} | at "
                         "({:.0f} {:.0f} {:.0f})",
                         w.frameMs / n, w.maxMs, w.frames, w.uneven, w.scriptMs / n, w.physicsMs / n,
                         w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
                         w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZonePrepass] / n,
                         w.zoneMs[forge::kZoneAo] / n, w.zoneMs[forge::kZoneScene] / n,
-                        w.zoneMs[forge::kZoneAntiAliasing] / n, w.zoneMs[forge::kZoneBloom] / n,
-                        w.zoneMs[forge::kZoneComposite] / n, rs ? rs->items : 0u,
-                        rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u, rs ? rs->shadowDraws : 0u,
-                        rs ? rs->shadowBatches : 0u, renderer ? renderer->presentModeName() : "-",
-                        eye.x, eye.y, eye.z);
+                        w.zoneMs[forge::kZoneBlended] / n, w.zoneMs[forge::kZoneAntiAliasing] / n,
+                        w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
+                        rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u,
+                        rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u,
+                        renderer ? renderer->presentModeName() : "-", eye.x, eye.y, eye.z);
                     perfLogAcc = PerfWindow{};
                     perfLogClock = 0.0f;
                 }

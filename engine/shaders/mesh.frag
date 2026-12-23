@@ -18,11 +18,13 @@
 // Set in the pipeline of materials with an alpha cutoff only: a shader that
 // may discard loses the early depth test.
 layout(constant_id = 0) const bool kAlphaTest = false;
+// See-through surfaces: outColor is laid over what is there already.
+layout(constant_id = 1) const bool kBlend = false;
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vWorldNormal;
 layout(location = 3) in vec4 vWorldTangent;
-layout(location = 6) flat in uint vInstance;
+layout(location = 6) flat in uint vInstance; // low half: the item, high half: its point lights
 layout(location = 7) flat in vec4 vEmissive; // rgb: HDR radiance, a: roughness (< 0 = material's)
 layout(location = 8) flat in vec4 vTint;     // rgb: albedo multiplier, a: metallic (same)
 
@@ -35,6 +37,7 @@ layout(set = 0, binding = 6) uniform sampler2D uAo;
 layout(location = 0) out vec4 outColor; // a: see the end of main
 
 const float kPi = 3.14159265359;
+const float kRimOpacity = 0.6; // of a see-through box's edges
 
 // GGX/Trowbridge-Reitz: how many microfacets point exactly at H.
 float distributionGGX(float NdotH, float roughness) {
@@ -92,6 +95,9 @@ vec3 cascadeCoord(int c, vec3 worldPos, vec3 n) {
 // 3x3 PCF over hardware-compared taps in one cascade layer. Slope-scaled
 // depth bias happened at shadow-RENDER time (rasterizer), per cascade.
 float cascadePcf(int c, vec3 coord) {
+    if (kBlend) { // faint: one tap will do
+        return texture(uShadowMap, vec4(coord.xy, float(c), coord.z));
+    }
     vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0).xy);
     float lit = 0.0;
     for (int y = -1; y <= 1; ++y) {
@@ -158,7 +164,7 @@ float pointAttenuation(float dist, float radius) {
 vec3 mappedNormal(GpuMaterial mat, MapCoord c, vec3 n) {
     vec3 t, b;
     if (c.projected) {
-        mat4 m = instances[vInstance].model; // object axes -> world
+        mat4 m = instances[vInstance & 0xFFFFu].model; // object axes -> world
         t = normalize(m[0].xyz) * c.t.x + normalize(m[1].xyz) * c.t.y +
             normalize(m[2].xyz) * c.t.z;
         t = normalize(t - n * dot(n, t));
@@ -253,6 +259,88 @@ float ambientShare(vec3 p) {
     return share;
 }
 
+// The sun and the point lights on an opaque surface.
+vec3 lightSolid(vec3 n, vec3 geoNormal, vec3 v, float viewDist, vec3 albedo, vec3 f0,
+                float roughness, float metallic) {
+    // Faces turned away from the sun skip the cascade lookups (9-18 compare taps):
+    // they get nothing to shadow.
+    vec3 color = shade(n, v, normalize(frame.lightDirection.xyz), albedo, f0, roughness, metallic,
+                       frame.lightColor.rgb);
+    if (color.r + color.g + color.b > 0.0) {
+        // (The bias uses the real surface: a bumped normal would speckle.)
+        color *= shadowFactor(vWorldPos, geoNormal, viewDist);
+    }
+    for (uint left = vInstance >> 16; left != 0u; left &= left - 1u) {
+        int i = findLSB(left);
+        vec3 toLight = frame.pointPosRadius[i].xyz - vWorldPos;
+        float dist = length(toLight);
+        float radius = frame.pointPosRadius[i].w;
+        if (dist >= radius || dot(n, toLight) <= 0.0) {
+            continue;
+        }
+        vec3 radiance = frame.pointColor[i].rgb * pointAttenuation(dist, radius);
+        color += shade(n, v, toLight / max(dist, 1e-5), albedo, f0, roughness, metallic, radiance);
+    }
+    return color;
+}
+
+// The mirrored part of shade() alone, already times N.L.
+vec3 highlight(vec3 n, vec3 v, vec3 l, vec3 f0, float roughness) {
+    float ndotl = max(dot(n, l), 0.0);
+    float ndotv = max(dot(n, v), 0.0);
+    vec3 h = normalize(v + l);
+    float g = geometrySchlickGGX(ndotv, roughness) * geometrySchlickGGX(ndotl, roughness);
+    return distributionGGX(max(dot(n, h), 0.0), roughness) * g *
+           fresnelSchlick(max(dot(h, v), 0.0), f0) / max(4.0 * ndotv, 0.0001);
+}
+
+// All the light on a see-through surface. Its matte part is faint (albedo comes times
+// the opacity), so what makes shade() and ambientLight() dear is left out: a light
+// costs little more than its distance unless its highlight shows here. mirrored: the
+// share of light from around that the surface sends to the camera.
+vec3 lightPane(vec3 n, vec3 geoNormal, vec3 v, float viewDist, vec3 albedo, vec3 f0,
+               float roughness, vec3 mirrored) {
+    vec3 r = reflect(-v, n);
+    // A highlight counts down to 1/600 of its middle: half vectors within this cosine
+    // of the normal, so lights within twice that angle of the mirrored view.
+    float a2 = roughness * roughness * roughness * roughness;
+    float cos2 = clamp((1.0 - 25.0 * a2) / (1.0 - a2), 0.0, 1.0);
+    float least = 2.0 * cos2 - 1.0;
+
+    vec3 toSun = normalize(frame.lightDirection.xyz);
+    vec3 color = vec3(0.0);
+    float facing = dot(n, toSun);
+    if (facing > 0.0) {
+        vec3 sent = albedo * (facing / kPi);
+        if (dot(r, toSun) > least) {
+            sent += highlight(n, v, toSun, f0, roughness);
+        }
+        color = frame.lightColor.rgb * sent * shadowFactor(vWorldPos, geoNormal, viewDist);
+    }
+    for (uint left = vInstance >> 16; left != 0u; left &= left - 1u) {
+        int i = findLSB(left);
+        vec3 toLight = frame.pointPosRadius[i].xyz - vWorldPos;
+        float dist2 = dot(toLight, toLight);
+        float radius = frame.pointPosRadius[i].w;
+        facing = dot(n, toLight);
+        if (dist2 >= radius * radius || facing <= 0.0) {
+            continue;
+        }
+        float near = inversesqrt(max(dist2, 1e-10));
+        vec3 sent = albedo * (facing * near / kPi);
+        if (dot(r, toLight) * near > least) {
+            sent += highlight(n, v, toLight * near, f0, roughness);
+        }
+        color += frame.pointColor[i].rgb * sent *
+                 pointAttenuation(dist2 * near, radius);
+    }
+    float share = ambientShare(vWorldPos);
+    vec3 received = share * mix(frame.ambientGround.rgb, frame.ambientSky.rgb, n.y * 0.5 + 0.5);
+    float up = clamp(r.y * mix(3.0, 1.0, roughness) * 0.5 + 0.5, 0.0, 1.0);
+    return color + received * albedo * (1.0 - mirrored) +
+           share * mix(frame.ambientGround.rgb, frame.ambientSky.rgb, up) * mirrored;
+}
+
 // What the material's maps say here. Maps it does not have stay 0.
 struct Texels {
     vec4 base; // _SRGB format: the sampler hands us LINEAR colour, no manual pow(2.2)
@@ -304,8 +392,24 @@ float macroShade(GpuMaterial mat) {
     return 1.0 + strengthAndScale.x * (2.0 * n - 1.0);
 }
 
+// See-through boxes with a `rim`: 1 in a band along the edges of the unit cube the
+// instance stretches, 0 on the open pane.
+float rimShare(GpuMaterial mat) {
+    uint id = vInstance & 0xFFFFu;
+    mat4 m = instances[id].model;
+    vec3 size = vec3(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+    // Metres to the box's sides, along its three axes. One is 0 on any face, so the
+    // middle one is the way to the nearest edge.
+    vec3 d = 0.5 * size - abs(vProjPos - instances[id].anchor.xyz);
+    float edge = max(min(d.x, d.y), min(max(d.x, d.y), d.z));
+    float width = uintBitsToFloat(mat.flags.z);
+    float soft = 0.75 * fwidth(edge) + 1.0e-4;
+    return 1.0 - smoothstep(width - soft, width + soft, edge);
+}
+
 void main() {
     GpuMaterial mat = materials[materialIndex()];
+    float rim = kBlend && mat.flags.z != 0u ? rimShare(mat) : 0.0;
     vec3 geoNormal = normalize(vWorldNormal); // the surface's own; n adds the normal map
     Texels texels = Texels(vec4(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
     if ((mat.flags.x & kMatTriplanar) != 0u) {
@@ -320,7 +424,14 @@ void main() {
             }
         }
     } else {
-        readMaps(mat, mapCoord(mat), geoNormal, 1.0, texels);
+        MapCoord c = mapCoord(mat);
+        // The far side of a clear pane adds nothing but its edges. (Projected maps
+        // only: they are read with gradients, which need no neighbours from here on.)
+        if (kBlend && mat.flags.z != 0u && !gl_FrontFacing && rim == 0.0 && c.projected) {
+            outColor = vec4(0.0);
+            return;
+        }
+        readMaps(mat, c, geoNormal, 1.0, texels);
     }
     vec3 albedo = texels.base.rgb * mat.baseColor.rgb * vTint.rgb;
     if ((mat.flags.x & kMatMacro) != 0u) {
@@ -373,27 +484,22 @@ void main() {
     // Metals tint their reflection with albedo; dielectrics reflect ~4% white.
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
 
-    // Key light: the only shadow caster. Faces turned away from it skip the
-    // cascade lookups (9-18 compare taps) — they get nothing to shadow.
-    vec3 color = shade(n, v, normalize(frame.lightDirection.xyz), albedo, f0, roughness,
-                       metallic, frame.lightColor.rgb);
-    if (color.r + color.g + color.b > 0.0) {
-        // (The bias uses the real surface: a bumped normal would speckle.)
-        color *= shadowFactor(vWorldPos, geoNormal, viewDist);
-    }
-
-    // Local lights: same BRDF, no shadows.
-    int pointCount = min(int(frame.counts.x), kMaxPointLights);
-    for (int i = 0; i < pointCount; ++i) {
-        vec3 toLight = frame.pointPosRadius[i].xyz - vWorldPos;
-        float dist = length(toLight);
-        float radius = frame.pointPosRadius[i].w;
-        if (dist >= radius) {
-            continue;
-        }
-        vec3 radiance = frame.pointColor[i].rgb * pointAttenuation(dist, radius);
-        color += shade(n, v, toLight / max(dist, 1e-5), albedo, f0, roughness, metallic,
-                       radiance);
+    // See-through: `opacity` is how much the matte part of the surface hides. Only
+    // that part is scaled by it; what the surface mirrors arrives whole, and takes
+    // the place of as much light from behind (more toward grazing angles).
+    float covered = 1.0;
+    vec3 color = vec3(0.0);
+    if (kBlend) {
+        float opacity = clamp(mat.emissive.a * texels.base.a, 0.0, 1.0);
+        opacity = mix(opacity, max(opacity, kRimOpacity), rim);
+        vec2 env = environmentBrdf(clamp(dot(n, v), 0.0, 1.0), roughness);
+        vec3 mirrored = f0 * env.x + env.y;
+        covered = 1.0 - (1.0 - opacity) * (1.0 - dot(mirrored, vec3(1.0 / 3.0)));
+        covered = min(covered, 0.97); // never all: see the end
+        color = lightPane(n, geoNormal, v, viewDist, albedo * (opacity * (1.0 - metallic)), f0,
+                          roughness, mirrored);
+    } else {
+        color = lightSolid(n, geoNormal, v, viewDist, albedo, f0, roughness, metallic);
     }
 
     // Hemisphere ambient: sky tint from above, ground bounce from below.
@@ -405,22 +511,33 @@ void main() {
         open = textureLod(uAo, gl_FragCoord.xy * frame.screen.xy, 0.0).r;
     }
     if (frame.screen.z > 0.5) { // debug view
-        outColor = vec4(vec3(open), 1.0);
+        outColor = kBlend ? vec4(0.0) : vec4(vec3(open), 1.0);
         return;
     }
     float share = ambientShare(vWorldPos);
-    color += share * ambientLight(n, geoNormal, v, albedo, f0, roughness, metallic,
-                                  min(occlusion, open));
+    if (!kBlend) {
+        color += share * ambientLight(n, geoNormal, v, albedo, f0, roughness, metallic,
+                                      min(occlusion, open));
+    }
 
     // Exponential distance fog, in linear HDR (before any tone mapping).
     float density = frame.fogColor.a;
     float transmittance = exp(-density * viewDist);
-    color = mix(frame.fogColor.rgb * share, color, transmittance); // haze indoors is unlit too
+    color = mix(frame.fogColor.rgb * (share * covered), color, transmittance); // haze indoors is unlit too
 
     // Emissive is added AFTER lighting, shadows and fog. It only fades at
     // half the fog rate: emitters are the game's colour language and must
     // read through haze, while still sinking into it at long range.
     color += emissive * exp(-0.5 * density * viewDist);
+
+    if (kBlend) {
+        // Where the map says there is nothing, nothing shines either. The blending
+        // keeps 1 - a of what is behind, in the target's alpha too: how much of the
+        // pixel is what the depth buffer says it is (taa.comp).
+        float there = clamp(texels.base.a * 16.0, 0.0, 1.0);
+        outColor = vec4(color, covered) * there;
+        return;
+    }
 
     // Alpha: how far the last frames may smooth this pixel (taa.comp).
     outColor = vec4(color, (vMaterial >> 30 & kInstFleeting) == 0u ? 1.0 : 0.0);

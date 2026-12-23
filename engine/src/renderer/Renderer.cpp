@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -105,9 +106,9 @@ constexpr uint32_t kMaxTextures = Renderer::kMaxTextures;
 constexpr uint32_t kMaxInstances = 8192;
 constexpr uint32_t kMaxMaterials = 2 * kMaxTextures; // one per texture, and as many named
 constexpr uint32_t kMaxDrawRefs = 65536;
-static_assert(
-    kMaxDrawRefs >= kMaxInstances * (kShadowCascades + 3),
-    "each cascade, the prepass, the scene and the motion pass may draw every instance once");
+static_assert(kMaxDrawRefs >= kMaxInstances * (kShadowCascades + 4),
+              "each cascade, the prepass, the scene (see-through items twice) and the motion pass "
+              "may draw every instance once");
 
 // Per-frame GPU data (ADR-012). Layout mirrors the std140 block in
 // common/frame.glsl: mat4s then vec4s — nothing that std140 would repack.
@@ -156,15 +157,17 @@ struct GpuInstance {
     glm::vec4 tint;      // rgb: albedo multiplier, a: metallic (< 0 = the material's)
     glm::vec4 anchor;    // xyz: box-projection anchor (DrawItem::anchor)
     glm::uvec4 ids;      // x: material, y: joint offset, z: last frame's joint offset, w: kInst*
+                         // and from bit kInstLightShift on, which point lights reach it
 };
 static_assert(sizeof(GpuInstance) == 192, "must match GpuInstance in common/draw.glsl");
 struct GpuMaterial {
     glm::vec4 baseColor{1.0f, 1.0f, 1.0f, 0.0f}; // rgb: factor, a: alpha cutoff (0 = no test)
-    glm::vec4 params{0.0f};               // roughness, metallic, normal scale, occlusion strength
-    glm::vec4 emissive{0.0f};             // rgb: factor * strength
-    glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f}; // xy: uv multiplier or tiles per metre, zw: offset
+    glm::vec4 params{0.0f}; // roughness, metallic, normal scale, occlusion strength
+    glm::vec4 emissive{0.0f, 0.0f, 0.0f, 1.0f}; // rgb: factor * strength, a: opacity
+    glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f};       // xy: uv multiplier or tiles per metre, zw: offset
     glm::uvec4 tex{0u};   // base colour, normal, ORM, emissive (texture array indices)
-    glm::uvec4 flags{0u}; // x: kMat* bits, y: macro strength, cells per metre (halves)
+    glm::uvec4 flags{0u}; // x: kMat* bits, y: macro strength, cells per metre (halves),
+                          // z: rim width (float bits)
 };
 static_assert(sizeof(GpuMaterial) == 96, "must match GpuMaterial in common/draw.glsl");
 
@@ -180,6 +183,12 @@ constexpr uint32_t kMatNoRepeat = 128;
 // GpuInstance::ids.w, as in common/draw.glsl.
 constexpr uint32_t kInstNoAo = 1;
 constexpr uint32_t kInstFleeting = 2;
+constexpr uint32_t kInstLightShift = 16;
+// See-through items look at this many point lights only: what they add is faint, and
+// each costs as much as on a wall.
+constexpr int kPaneLights = 4;
+static_assert(Renderer::kMaxPointLights <= 16 && kMaxInstances <= 1u << 16,
+              "mesh.frag gets an item's index and its lights as the two halves of one uint");
 
 // The only scene push constant: the cascade the shadow pass is drawing.
 struct ShadowPush {
@@ -395,6 +404,7 @@ struct Renderer::Impl {
     struct MaterialTraits {      // what recording needs to know of a material
         bool glows = false;      // emissive above 1: a light source, casts no shadow
         bool cutout = false;     // has an alpha cutoff: the pipelines that discard
+        bool blended = false;    // see-through: drawn last, over the rest
         bool doubleSided = false;
     };
     std::vector<MaterialTraits> materialTraits;
@@ -497,6 +507,7 @@ struct Renderer::Impl {
     MeshPipelines prepassPipelines{};            // depth-only, the camera's
     MeshPipelines shadowPipelines{};             // depth-only, light's POV
     std::array<VkPipeline, 2> motionPipelines{}; // [1] skinned; for temporal anti-aliasing
+    std::array<VkPipeline, 2> blendPipelines{};  // [1] skinned; see-through surfaces
     VkPipeline skyPipeline = VK_NULL_HANDLE;     // ADR-030: fullscreen, behind all
     VkCommandPool commandPool = VK_NULL_HANDLE;
 
@@ -543,7 +554,8 @@ struct Renderer::Impl {
     std::vector<Caster> casters;
     std::vector<Caster> skinnedCasters;
     std::vector<uint64_t> drawKeys;
-    std::vector<uint64_t> movers; // those of drawKeys that moved by themselves
+    std::vector<uint64_t> movers;                  // those of drawKeys that moved by themselves
+    std::vector<std::pair<float, uint32_t>> panes; // see-through items: distance, index
     // The camera of the last frame drawn, for temporal anti-aliasing. Doubles:
     // the Surface is 400 m from the origin, and a pixel is a fraction of a
     // millimetre close by.
@@ -600,7 +612,7 @@ struct Renderer::Impl {
     void savePipelineCache() const;
     void createDescriptors();
     void createPipelineLayout();
-    enum class MeshPass : uint8_t { Depth, Shaded, Motion };
+    enum class MeshPass : uint8_t { Depth, Shaded, Blended, Motion };
     [[nodiscard]] VkPipeline makeScenePipeline(MeshPass pass, bool skinned, bool cutout) const;
     [[nodiscard]] VkPipeline makeShadowPipeline(bool skinned, bool cutout) const;
     [[nodiscard]] VkPipeline makeSkyPipeline() const;
@@ -639,6 +651,7 @@ struct Renderer::Impl {
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
     void recordBloom(VkCommandBuffer cmd, VkDescriptorSet sceneSet) const;
     class ZoneScope; // per-pass GPU timer (ADR-038)
+    [[nodiscard]] uint32_t strongestLights(uint32_t lit, glm::vec3 point, int most) const;
     void record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
                 std::span<const DrawItem> items, const AmbientOcclusion::View& view,
                 const TemporalAa::View& taaView);
@@ -963,6 +976,7 @@ void Renderer::Impl::writeMaterial(uint32_t index, const GpuMaterial& material, 
     materialTraits.resize(std::max<size_t>(materialTraits.size(), index + 1u));
     materialTraits[index] = {.glows = e.r > 1.0f || e.g > 1.0f || e.b > 1.0f,
                              .cutout = material.baseColor.a > 0.0f,
+                             .blended = e.a < 1.0f,
                              .doubleSided = doubleSided};
     materialCount = std::max(materialCount, index + 1u);
 }
@@ -1029,6 +1043,7 @@ struct VertexInputDesc {
 // pass then only compares with. The SAME vertex shader as Shaded, so both land
 // on the same depth to the last bit (gl_Position is invariant), and no fragment
 // shader unless there are holes to leave out.
+// Blended: see-through surfaces, laid over the finished scene.
 // Motion: once more over the finished depth, for how far each point moved. Its
 // vertex shaders work the position out in the same steps.
 VkPipeline Renderer::Impl::makeScenePipeline(MeshPass pass, bool skinned, bool cutout) const {
@@ -1044,9 +1059,14 @@ VkPipeline Renderer::Impl::makeScenePipeline(MeshPass pass, bool skinned, bool c
     const VkShaderModule frag = depthOnly ? module(shaders::kCutoutFrag)
                                 : motion  ? module(shaders::kMotionFrag)
                                           : module(shaders::kMeshFrag);
-    const VkBool32 alphaTest = cutout ? VK_TRUE : VK_FALSE; // mesh.frag's kAlphaTest
-    const VkSpecializationMapEntry alphaTestEntry{0, 0, sizeof(alphaTest)};
-    const VkSpecializationInfo fragConstants{1, &alphaTestEntry, sizeof(alphaTest), &alphaTest};
+    const bool blended = pass == MeshPass::Blended;
+    // mesh.frag's kAlphaTest and kBlend.
+    const std::array<VkBool32, 2> constants{cutout ? VK_TRUE : VK_FALSE,
+                                            blended ? VK_TRUE : VK_FALSE};
+    constexpr std::array<VkSpecializationMapEntry, 2> kConstantEntries{
+        {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}}};
+    const VkSpecializationInfo fragConstants{2, kConstantEntries.data(), sizeof(constants),
+                                             constants.data()};
 
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1057,7 +1077,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(MeshPass pass, bool skinned, bool c
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = frag;
     stages[1].pName = "main";
-    stages[1].pSpecializationInfo = pass == MeshPass::Shaded ? &fragConstants : nullptr;
+    stages[1].pSpecializationInfo = pass == MeshPass::Shaded || blended ? &fragConstants : nullptr;
 
     // Vertex layout: interleaved position, normal, uv, tangent (forge::Vertex),
     // plus the SkinVertex stream for the skinned variant.
@@ -1104,6 +1124,15 @@ VkPipeline Renderer::Impl::makeScenePipeline(MeshPass pass, bool skinned, bool c
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    if (blended) { // the shader's colour is premultiplied; 1 - a of what is there stays
+        blendAttachment.blendEnable = VK_TRUE;
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blend.attachmentCount = 1;
@@ -1882,6 +1911,26 @@ private:
     uint32_t m_query;
 };
 
+// Of the point lights in `lit`, the `most` that are brightest at `point`.
+uint32_t Renderer::Impl::strongestLights(uint32_t lit, glm::vec3 point, int most) const {
+    while (std::popcount(lit) > most) {
+        uint32_t weakest = 0;
+        float least = std::numeric_limits<float>::max();
+        for (uint32_t l = 0; l < pointLightCount; ++l) {
+            const PointLight& light = pointLights[l];
+            const glm::vec3 away = light.position - point;
+            const float strength = std::max({light.color.r, light.color.g, light.color.b}) /
+                                   (glm::dot(away, away) + 1.0f);
+            if ((lit >> l & 1u) != 0 && strength < least) {
+                least = strength;
+                weakest = l;
+            }
+        }
+        lit &= ~(1u << weakest);
+    }
+    return lit;
+}
+
 void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t frame,
                             std::span<const DrawItem> items, const AmbientOcclusion::View& view,
                             const TemporalAa::View& taaView) {
@@ -1986,9 +2035,18 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         const glm::vec3& e = item.emissive;
         return e.r > 1.0f || e.g > 1.0f || e.b > 1.0f || materialTraits[materialOf(item)].glows;
     };
+    const auto seeThrough = [&](const DrawItem& item) {
+        return materialTraits[materialOf(item)].blended;
+    };
     // Items the scene pass draws with their own depth test, not in the prepass:
     // ambient occlusion then neither sees them nor darkens them.
-    const auto outsideAo = [&](const DrawItem& item) { return item.viewModel || glows(item); };
+    const auto outsideAo = [&](const DrawItem& item) {
+        return item.viewModel || glows(item) || seeThrough(item);
+    };
+
+    const auto instanceFlags = [&](const DrawItem& item) {
+        return (outsideAo(item) ? kInstNoAo : 0u) | (item.fleeting ? kInstFleeting : 0u);
+    };
 
     // A skinned draw whose joints in the last frame are known.
     const auto lastPose = [&](const DrawItem& item) {
@@ -2026,7 +2084,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         const uint32_t ids[4] = {
             materialOf(item), joints,
             lastPose(item) ? Renderer::kMaxJoints + item.previousJointOffset : joints,
-            (outsideAo(item) ? kInstNoAo : 0u) | (item.fleeting ? kInstFleeting : 0u)};
+            instanceFlags(item)}; // (its lights are added when it turns out to be in view)
         const float* before = item.moved ? glm::value_ptr(item.previousModel) : m;
         GpuInstance& out = instances[i];
         std::memcpy(glm::value_ptr(out.model), m, sizeof(out.model));
@@ -2047,8 +2105,8 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     }
 
     // ---- Pass 1: shadow cascades, from the light's point of view (ADR-014,
-    // ADR-033). Casters: everything but bright emitters — laser beams and
-    // light strips ARE light, and a beam casting a shadow line reads as a
+    // ADR-033). Casters: everything but glass and bright emitters — laser beams
+    // and light strips ARE light, and a beam casting a shadow line reads as a
     // bug. Each caster's world bounding sphere (static meshes only: a
     // skinned pose can leave its bind-pose bounds) is culled in light space:
     // first against the light-space box of everything the camera can see
@@ -2061,7 +2119,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     for (size_t i = 0; i < items.size(); ++i) {
         const DrawItem& item = items[i];
         const ItemSphere& sphere = itemSpheres[i];
-        if (sphere.r == -2.0f || !item.castsShadow || glows(item)) {
+        if (sphere.r == -2.0f || !item.castsShadow || glows(item) || seeThrough(item)) {
             continue;
         }
         const uint32_t material = materialOf(item);
@@ -2168,15 +2226,17 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     // against the camera frustum, far plane = Camera::farPlane (the other
     // locations, 400 m off, and everything behind the camera cost nothing).
     // Survivors draw sorted by (pipeline, material, mesh): each such group is
-    // one instanced run. Everything is opaque: order only decides which of two
+    // one instanced run. They are opaque: order only decides which of two
     // exactly coplanar faces wins, and the index tie-break keeps that stable
-    // frame to frame. Key: in the prepass 1 (the others come first in the
-    // scene pass, and hide what is behind them) | cutout 1 | skinned 1 |
-    // material 13 | mesh 24 | item index 24 bits.
+    // frame to frame. See-through items go to `panes` instead, farthest first. Key: in the prepass
+    // 1 (the others come first in the scene pass, and hide what is behind them) | cutout 1 |
+    // skinned 1 | material 13 | mesh 24 | item index 24 bits.
     static_assert(kMaxMaterials <= 1u << 13);
     constexpr uint64_t kInPrepass = 1ull << 63;
     drawKeys.clear();
     movers.clear();
+    panes.clear();
+    const glm::vec3 eye = last.position; // this frame's camera
     for (size_t i = 0; i < items.size(); ++i) {
         const ItemSphere& s = itemSpheres[i];
         if (s.r == -2.0f) {
@@ -2196,6 +2256,29 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         }
         const DrawItem& item = items[i];
         const uint32_t material = materialOf(item);
+        // Which point lights reach it: no fragment then looks at the others.
+        uint32_t lit = (1u << pointLightCount) - 1u;
+        if (s.r >= 0.0f) {
+            lit = 0;
+            for (uint32_t l = 0; l < pointLightCount; ++l) {
+                const PointLight& light = pointLights[l];
+                const float dx = light.position.x - s.x;
+                const float dy = light.position.y - s.y;
+                const float dz = light.position.z - s.z;
+                const float reach = light.radius + s.r;
+                lit |= dx * dx + dy * dy + dz * dz < reach * reach ? 1u << l : 0u;
+            }
+        }
+        if (materialTraits[material].blended) {
+            lit = strongestLights(lit, glm::vec3(s.x, s.y, s.z), kPaneLights);
+        }
+        instances[i].ids.w = instanceFlags(item) | (lit << kInstLightShift);
+        if (materialTraits[material].blended) {
+            const glm::vec3 center =
+                s.r < 0.0f ? glm::vec3(item.model[3]) : glm::vec3(s.x, s.y, s.z);
+            panes.emplace_back(glm::distance(center, eye), static_cast<uint32_t>(i));
+            continue;
+        }
         drawKeys.push_back((outsideAo(item) ? 0u : kInPrepass) |
                            (static_cast<uint64_t>(materialTraits[material].cutout) << 62) |
                            (static_cast<uint64_t>(isSkinned(item)) << 61) |
@@ -2208,7 +2291,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     }
     std::sort(drawKeys.begin(), drawKeys.end());
     std::sort(movers.begin(), movers.end());
-    stats.drawn = static_cast<uint32_t>(drawKeys.size());
+    std::sort(panes.begin(), panes.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    stats.drawn = static_cast<uint32_t>(drawKeys.size() + panes.size());
     // One item of a pass, by its key.
     const auto drawKey = [&](uint64_t key, const MeshPipelines& pipelines) {
         const auto index = static_cast<uint32_t>(key & 0xFFFFFFu);
@@ -2362,6 +2448,27 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         drawKey(key, scenePipelines);
     }
     flushRun();
+    sceneZone.end();
+
+    // See-through surfaces over the finished scene, farthest first. They leave the
+    // depth alone: temporal anti-aliasing follows what is behind them.
+    if (!panes.empty()) {
+        const ZoneScope blendedZone(*this, cmd, frame, kZoneBlended);
+        vkCmdSetDepthWriteEnable(cmd, VK_FALSE);
+        vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_LESS_OR_EQUAL);
+        for (const auto& [distance, index] : panes) {
+            const DrawItem& item = items[index];
+            const uint32_t material = materialOf(item);
+            const bool skinned = isSkinned(item);
+            const VkPipeline pipeline = blendPipelines[skinned ? 1u : 0u];
+            if (materialTraits[material].doubleSided) { // its far side first
+                draw(index, item.mesh.value, skinned, material, pipeline, VK_CULL_MODE_FRONT_BIT);
+                flushRun(); // (the cull mode is no part of a run's key)
+            }
+            draw(index, item.mesh.value, skinned, material, pipeline, VK_CULL_MODE_BACK_BIT);
+            flushRun();
+        }
+    }
     stats.sceneBatches = batches;
     vkCmdEndRendering(cmd);
 
@@ -2370,7 +2477,6 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         cmd, hdrImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, kPostReads, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    sceneZone.end();
 
     // ---- Pass 5: temporal anti-aliasing. First what moved by itself, again, for
     // where it was: over the finished depth, so that it covers the light sources
@@ -2758,6 +2864,8 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
         }
         m_impl->motionPipelines[skinned ? 1u : 0u] =
             m_impl->makeScenePipeline(Impl::MeshPass::Motion, skinned, false);
+        m_impl->blendPipelines[skinned ? 1u : 0u] =
+            m_impl->makeScenePipeline(Impl::MeshPass::Blended, skinned, false);
     }
     m_impl->skyPipeline = m_impl->makeSkyPipeline();
     m_impl->createPostResources();
@@ -2811,8 +2919,10 @@ Renderer::~Renderer() {
                 vkDestroyPipeline(dev, pipeline, nullptr);
             }
         }
-        for (const VkPipeline pipeline : m_impl->motionPipelines) {
-            vkDestroyPipeline(dev, pipeline, nullptr);
+        for (const auto* pipelines : {&m_impl->motionPipelines, &m_impl->blendPipelines}) {
+            for (const VkPipeline pipeline : *pipelines) {
+                vkDestroyPipeline(dev, pipeline, nullptr);
+            }
         }
         vkDestroyPipeline(dev, m_impl->skyPipeline, nullptr);
         m_impl->destroyPostTargets();
@@ -3103,11 +3213,13 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
     constexpr uint32_t kWhite = Renderer::whiteTexture().value;
     GpuMaterial out;
     out.baseColor = glm::vec4(desc.baseColorFactor, 0.0f);
-    if (slot(desc.baseColor) != kWhite) { // without a map there is nothing to test
+    if (slot(desc.baseColor) != kWhite && desc.opacity >= 1.0f) { // (no map: nothing to test)
         out.baseColor.a = std::max(desc.alphaCutoff, 0.0f);
     }
     out.params = glm::vec4(desc.roughness, desc.metallic, desc.normalScale, desc.occlusionStrength);
-    out.emissive = glm::vec4(desc.emissiveFactor, 0.0f);
+    // (At exactly 1 it is opaque, whatever its map's alpha says.)
+    const bool blended = desc.opacity < 1.0f;
+    out.emissive = glm::vec4(desc.emissiveFactor, blended ? std::max(desc.opacity, 0.0f) : 1.0f);
     out.uv = glm::vec4(desc.uvScale, 0.0f, 0.0f);
     out.tex =
         glm::uvec4(slot(desc.baseColor), slot(desc.normal), slot(desc.orm), slot(desc.emissive));
@@ -3125,6 +3237,7 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
     // Light, dark and back is two cells of the noise: cells are half of macroTile.
     out.flags.y = glm::packHalf2x16(
         glm::vec2(std::clamp(desc.macro, 0.0f, 1.0f), 2.0f / std::max(desc.macroTile, 0.1f)));
+    out.flags.z = blended && desc.rim > 0.0f ? std::bit_cast<uint32_t>(desc.rim) : 0u;
     return out;
 }
 
