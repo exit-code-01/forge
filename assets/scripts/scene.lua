@@ -2425,6 +2425,7 @@ forge.include("assets/scripts/reborn.lua") -- REBORN: dying, and the spare bodie
 forge.include("assets/scripts/missions.lua")
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
+forge.include("assets/scripts/ending.lua")    -- the cable station, Bram, the ride out
 FACILITY_DRESS = nil
 forge.include("assets/scripts/facility_dress.lua")
 
