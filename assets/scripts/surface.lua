@@ -752,7 +752,7 @@ Missions.define({
 -- ---- Wren: the quest-giver --------------------------------------------------
 local WREN = vec3(394.5, 0.0, 13.0)
 local OFFER = {}
-for i = 1, 5 do OFFER[i] = VOICE.text("w.o" .. i) end
+for i = 1, 6 do OFFER[i] = VOICE.text("w.o" .. i) end
 local TIPS = { ravine = VOICE.text("w.t1"), shed = VOICE.text("w.t2"), belt = VOICE.text("w.t3") }
 
 local function wrenPlay(clip, loop)
@@ -785,6 +785,14 @@ local function talkNext()
     forge.log("wren: " .. line)
 end
 
+-- What lies about in the valley (pack.lua)
+PACK_SPOTS = PACK_SPOTS or {}
+for _, q in ipairs({ { "v_tent", "scrap", 1, 391.6, 0.0, 16.6 }, { "v_ledge", "wire", 1, 424.0, 4.5, -20.6 }, { "v_mesa", "scrap", 2, 361.2, 4.5, -32.0 },
+                     { "v_shed", "wire", 1, 398.0, 0.0, -26.4 }, { "v_terr", "scrap", 1, 416.6, 2.5, 25.8 }, { "v_shelf", "wire", 1, 438.4, 6.0, 29.4 },
+                     { "v_e1", nil, 0, 401.6, 0.0, 14.2 }, { "v_e2", nil, 0, 383.0, 0.0, -21.0 }, { "v_e3", nil, 0, 412.0, 0.0, -13.0 } }) do
+    PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "valley", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]) }
+end
+
 -- One E press on Wren: start a conversation (or step to the next line).
 function S.talkToWren()
     local m = M()
@@ -792,6 +800,10 @@ function S.talkToWren()
     local st = Missions.status("signal")
     if st == 0 then
         Missions.start("signal")
+        if PACK and PACK.mem and not PACK.mem().map then -- his last line is about it
+            PACK.mem().map = true
+            for z = VAULT.checkpoints[math.min(VAULT.facilityCps, #VAULT.checkpoints)].z - 14, 6, 6 do BOOK.see(BOOK.SHEETS[1], 0, z, 12) end -- (the Vault, as far as he flew with us)
+        end
         startTalk(OFFER, nil)
     elseif st == 1 then
         if m.powered then

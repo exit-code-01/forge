@@ -158,6 +158,14 @@ d.e | It is dark in there. I left it dark for a reason.
 d.k1 | One. You are good at opening things. That is what worried them.
 d.k2 | You are tired, Seven. I remember everything that you have forgotten.
 d.out | Open the gate, then. I am already on the other side.
+@ KEEPER 0.55
+k.gap | 0.58 | It is broken there. Good. Stay on this side, where I can see you.
+k.plan | 0.52 | Put that down, Seven. That was never meant for you.
+k.lock1 | 0.55 | Leave the capsule alone. Please. You do not know what it keeps out.
+k.lock2 | 1.00 | Get out of my line.
+k.lock3 | 0.50 | Oh, Seven. You have no idea what you have just opened.
+k.legs | 0.52 | Take them off. I am asking you. I have never asked you for anything.
+k.cross | 1.00 | Nobody was supposed to walk on those again.
 @ WREN 0
 w.k1 | That was not the caravan. Something just went out through my tower! Seven... what did we let out?
 w.k2 | It went east, over the old dam. And the caravan is right there. The rail cart has power again. Go!
@@ -166,6 +174,7 @@ w.o2 | This is my relay. Well. I look after it. It's how the valley calls the ca
 w.o3 | It's dead, though. Three feeds run into that bench, and each one has lost its power cell.
 w.o4 | Follow the poles. One goes past the ravine. Two goes to the shed up north. Three goes to the ore belt.
 w.o5 | Bring the cells to the bench by the gate. And take your little drone along. He looks clever.
+w.o6 | And let the little one draw you a map. He sees it all from up there. I never could.
 w.t1 | The ravine bridge answers to a pad on the far rock. You can see it from up high.
 w.t2 | The shed opens when the cliff bell rings. And that bell wants a proper hit.
 w.t3 | The belt drops its cell straight into the arcs. Unless somebody is there to catch it.

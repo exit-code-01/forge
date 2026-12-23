@@ -1831,9 +1831,18 @@ end
 -- how: what it was, see REBORN.die; "reset" (R) shows nothing. level: of the water, if it was water
 function respawnPlayer(how, level)
     local from = forge.player.position()
+    local took = how ~= "reset" and PACK and PACK.guard(how)
+    if took then -- something one wore has taken this death
+        forge.player.teleport(PACK.safe or checkpoints[curCp].pos)
+        forge.audio.play("assets/sounds/snap.wav", 1.0, 0.7)
+        forge.camera.shake(0.5)
+        forge.hud.toast(took .. ": used up", 3.0)
+        return
+    end
     -- outdoors one stands before the tube again (R only takes one back to the area's start)
     local tube = how ~= "reset" and REBORN and REBORN.tubeFor(curCp, from) or nil
     local to = tube and tube.stand or checkpoints[curCp].pos
+    if tube and PACK then PACK.died(how, from) end
     forge.player.teleport(to)
     forge.log("respawn at checkpoint " .. curCp)
     if not tube or not REBORN.die(how, from, to, tube, level) then
@@ -2221,6 +2230,10 @@ function saveState()
             out[#out + 1] = "mis_" .. def.id .. "_obj=" .. Missions.bits(def.id)
         end
     end
+    if PACK then
+        out[#out + 1] = "pack=" .. PACK.save()
+        out[#out + 1] = "fog=" .. BOOK.save()
+    end
     out[#out + 1] = "end=1" -- the sentinel: a file cut short has no end line
     return table.concat(out, "\n") .. "\n"
 end
@@ -2308,7 +2321,9 @@ local function applySave(kv)
         Missions.load()
     end
     furthest = asInt(kv.furthest)
+    if PACK then PACK.load(kv.pack) BOOK.load(kv.fog) end -- (an older save has neither: nothing found yet)
     resumeAt(cp)
+    if PACK then CAPSULE.resume() end
     for id in kv.cores:gmatch("%d+") do -- cores already in stay in
         local i = tonumber(id)
         if CORE_POS[i] and not cores.got[i] then
@@ -2427,6 +2442,9 @@ forge.include("assets/scripts/missions.lua")
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
 forge.include("assets/scripts/ending.lua")    -- the cable station, Bram, the ride out
+forge.include("assets/scripts/pack.lua")      -- PACK: what one finds, carries, makes and loses
+forge.include("assets/scripts/book.lua")      -- BOOK: what the map and the other pages say
+forge.include("assets/scripts/capsule.lua")   -- CAPSULE: the lock, stepping into a new body, the legs
 FACILITY_DRESS = nil
 forge.include("assets/scripts/facility_dress.lua")
 
@@ -2482,6 +2500,7 @@ function onStart()
     if SURFACE then SURFACE.onStart() end   -- builds once; re-applies the location mood
     if SPILLWAY then SPILLWAY.onStart() end -- ADR-034: the third location
     forge.log("F: send the drone where you look  Q: call it back")
+    if PACK then PACK.build() CAPSULE.build() end -- (when all ground is there)
 end
 
 -- Continue (week 10): the host calls this with the persisted checkpoint when
@@ -2563,6 +2582,7 @@ end
 -- player, crates, puzzle latches, drone, and re-spawns any shattered glass.
 function resetGame()
     if VOICE then VOICE.reset() TEACH.reset() end
+    if PACK then PACK.reset() BOOK.reset() CAPSULE.reset() end
     droneBack()
     droneMark(nil)
     forge.player.teleport(startPos)
@@ -2668,6 +2688,12 @@ function onUpdate(dt)
 
     -- ---- Checkpoints + void recovery (respawn player and lost crates) ----
     updateRespawn(dt, pp)
+    if PACK then
+        pp = forge.player.position()
+        PACK.update(dt, pp)
+        BOOK.update(dt, pp)
+        CAPSULE.update(dt, pp)
+    end
 
     -- ---- Per-room lighting: ease the key light toward this room's mood so
     -- crossing a doorway fades colour over ~0.4 s instead of snapping. A

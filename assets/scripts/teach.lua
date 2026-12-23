@@ -13,6 +13,9 @@ local LESSONS = {
     { id = "jump",  show = { "jump" }, room = 1, done = function(c) return c.vy > 2.5 end, most = 14 },
     { id = "sprint", show = { "sprint" }, room = 4, done = function(c) return c.speed > 5.6 end, most = 14 },
     { id = "send",  show = { "send" }, room = 5, done = function(c) return c.parked or c.stationed end },
+    { id = "map", show = { "map" }, room = 30, when = function() return PACK and PACK.mem().map end, done = function() return BOOK.seen end, most = 14 },
+    { id = "book", show = { "book" }, room = 30, when = function() return PACK and PACK.mem().plans.strider end, done = function() return BOOK.seen end, most = 12 },
+    { id = "dash", show = { "jump", "dash" }, room = 30, when = function() return PACK and PACK.wears("strider") end, done = function() return (CAPSULE.burst.count or 0) > 1 end, least = 2 },
     { id = "park",  show = { "park" }, room = 5, when = function(c) return c.parked or c.stationed end, done = function(c) return not c.parked and not c.stationed end, most = 9 },
 }
 function T.reset() known, shown, shownT, moved, lastP, calm = {}, nil, 0.0, 0.0, nil, 0.0 forge.hud.teach({}) end
@@ -58,5 +61,7 @@ function T.knownList()
     local list = { "look", "move", "sprint", "jump", "grab", "throw", "drop", "respawn", "pause" }
     if r >= 6 then list[#list + 1] = "send" list[#list + 1] = "park" end -- Room 5
     if r > (VAULT.facilityCps or 18) then list[#list + 1] = "use" end
+    if BOOK and BOOK.may() then list[#list + 1] = "book" if PACK.mem().map then list[#list + 1] = "map" end end
+    if PACK and PACK.mem().made.strider then list[#list + 1] = "dash" end
     return table.concat(list, " ")
 end

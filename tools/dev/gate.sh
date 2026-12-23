@@ -4,7 +4,7 @@
 # build/_cmd.lua, saves and log, a throwaway settings.ini), so the player's
 # settings.ini and saves are never read or written.
 #
-# Usage (Git Bash): tools/dev/gate.sh [suite...]      suites: all surface spillway mesh ending deaths
+# Usage (Git Bash): tools/dev/gate.sh [suite...]      suites: all surface spillway mesh ending deaths pack
 #   FORGE_EXE        exe to test (default build/debug/bin/forge_sandbox.exe;
 #                    validation messages only appear with a debug build)
 #   FORGE_GATE_JOBS  instances at once (default 4; use 2 or 1 if timing checks flake)
@@ -16,13 +16,13 @@ EXE="$(realpath "${FORGE_EXE:-build/debug/bin/forge_sandbox.exe}")"
 [ -x "$EXE" ] || { echo "gate: no exe at $EXE (run tools/dev/build.bat)"; exit 2; }
 JOBS="${FORGE_GATE_JOBS:-4}"
 SUITES=("$@")
-[ ${#SUITES[@]} -gt 0 ] || SUITES=(all surface spillway mesh ending deaths)
+[ ${#SUITES[@]} -gt 0 ] || SUITES=(all surface spillway mesh ending deaths pack)
 
 # One cache of encoded textures for every run folder (ADR-038).
 export FORGE_TEXCACHE="${FORGE_TEXCACHE:-$(cygpath -am "$ROOT/build/_texcache")}"
 
-declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29)
-declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120 [ending]=240 [deaths]=200) # seconds
+declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29 [pack]=40)
+declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120 [ending]=240 [deaths]=200 [pack]=200) # seconds
 declare -A PID START ENDED OUTCOME
 
 # Vulkan may list only the integrated GPU on a hybrid laptop with a stale

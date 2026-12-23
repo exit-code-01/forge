@@ -293,7 +293,11 @@ local function buildGround()
     blk("Spl Cliff E", 872, 890, -4, 14, -200, 62, "concrete", ROCK)
     blk("Spl Cliff E2", 853, 872, -4, 10, -20, 50, "concrete", ROCK)
     -- the dam is spl_dam (tools/blender/build_dam.py), an arch in front of and over this core
-    blk("Spl Dam", 760, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    -- (between x 822 and 830.5 the crest has given way, down into the lake)
+    blk("Spl Dam", 760, 821.8, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Dam E", 830.7, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Dam Low", 821.8, 830.7, -4, 7.2, -34.3, -31.2, "concrete", CONC2)
+    waterSlab("Spl Breach Water", 821.9, 830.6, -33.6, -28.75, 8.6)
     blk("Spl Terrace", 840.5, 864, -4, 8.6, -36, -26, "concrete", ROCK) -- under the rock
     waterSlab("Spl Reservoir", 754, 868, -180, -33.6, 8.6)
     forge.scene.setTint("Spl Reservoir", vec3(0.8, 0.85, 1.0)) -- the water material, a shade deeper
@@ -533,6 +537,7 @@ local WATERS = {
     { id = "c", x0 = 794, x1 = 806, z0 = -15.2, z1 = -6.0, level = function() return WY end, lane = true },
     { id = "e", x0 = 818, x1 = 834, z0 = -23.0, z1 = -11.0, level = function() return WY end },
     { id = "fall", x0 = 787, x1 = 794, z0 = -16.6, z1 = -9.0, level = function() return WY end },
+    { id = "breach", x0 = 822.2, x1 = 830.3, z0 = -36.0, z1 = -28.9, level = function() return 8.6 end },
     { id = "lake", x0 = 754, x1 = 868, z0 = -180.0, z1 = -37.4, level = function() return 8.6 end },
 }
 local function waterAt(p) -- the body whose rectangle holds p, or nil
@@ -552,6 +557,13 @@ local function setLevel(name, y) -- the slab's top surface at y
     local at = forge.scene.getPosition(name)
     forge.scene.setPosition(name, vec3(at.x, y - 0.05, at.z))
     if name == "Spl Water W" then SPILLWAY_WATER.level(y) end
+end
+
+-- Where the water brings ashore what a drowned body had on (pack.lua).
+function Z.bank(p)
+    if p.y > 6.0 or p.z < -30.0 then return vec3(766.6, 9.0, -30.4) end
+    if p.x < 784.0 then return vec3(777.6, 1.0, -5.0) end
+    return p.x < 812.0 and vec3(803.4, 1.0, -4.2) or vec3(823.2, 1.0, -8.2)
 end
 
 local function drown(pp, w)
@@ -1153,6 +1165,18 @@ function Z.onSignal(quiet)
         STORY.escape()
     end
 end
+-- What lies about (pack.lua): what the crew left. kind nil: empty at first, something lost may turn up there.
+if PACK_SPOTS == nil then PACK_SPOTS = {} end
+for _, q in ipairs({
+    { "d_camp", "scrap", 2, 816.6, 1.0, 14.6 }, { "d_boat", "scrap", 2, 789.6, 1.0, 17.2 }, { "d_case", "wire", 1, 832.6, 1.0, 23.6 },
+    { "d_gen", "wire", 2, 812.8, 1.0, 29.6 }, { "d_sign", "scrap", 1, 803.4, 1.0, 27.2 }, { "d_step", "scrap", 1, 765.7, 1.0, 1.8 },
+    { "d_trunk", "wire", 2, 786.8, 1.0, 25.6 }, { "d_lip", "scrap", 1, 807.4, 1.0, -2.6 }, { "d_hall", "wire", 1, 816.0, 1.0, -25.4 },
+    { "d_hall2", "scrap", 2, 836.6, 1.0, -9.4 }, { "d_hoist", "scrap", 2, 779.6, 9.0, -32.7 }, { "d_hoist2", "glass", 1, 792.4, 9.0, -32.7 },
+    { "d_hut", "wire", 1, 805.5, 9.06, -35.9 }, { "d_deck", "scrap", 1, 812.6, 9.0, -30.0 }, { "d_terr", "scrap", 2, 846.0, 9.0, -32.4 }, { "d_terr2", "glass", 1, 857.6, 9.0, -31.4 },
+    { "d_e1", nil, 0, 797.0, 1.0, 20.0 }, { "d_e2", nil, 0, 828.0, 1.0, 5.0 }, { "d_e3", nil, 0, 771.0, 1.0, 22.0 }, { "d_e4", nil, 0, 785.0, 9.0, -29.8 },
+    { "d_e5", nil, 0, 800.0, 9.0, -32.5 }, { "d_e6", nil, 0, 778.0, 1.0, 9.0 },
+}) do PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "dam", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]) } end
+
 function Z.wrenLine() -- what Wren says on the Surface once the signal is sent
     if Missions.status("crossing") == 2 then return "You did it. The valley is open again." end
     return "The caravan is past the old dam. The rail cart by the tower runs on the relay's power. Go on."
@@ -1195,6 +1219,7 @@ local HINTS = { -- [area] = { first (vague), second (plain) }
 local function hintFor(area)
     local m = M()
     if Missions.status("crossing") == 2 then return "The caravan is free." end
+    if area == "crest" and CAPSULE and CAPSULE.hint() then return CAPSULE.hint() end
     if m.crownOpen then return "The crown gate is open - cross the dam" end
     if area and LABEL[area] and not solved(area) then return LABEL[area] end
     if area == "crest" then return LABEL.crest end

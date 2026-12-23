@@ -178,6 +178,37 @@ local function sparks(at, n, colour, spread)
     forge.fx.burst(vec3(at.x + (math.random() - 0.5) * s, at.y + math.random() * s, at.z + (math.random() - 0.5) * s), n, colour)
 end
 
+-- Waking in a tube: a function of 0..1. Eyes open, the glass goes, two steps to where one stands.
+function R.waking(tube, to, ahead, light)
+    local n, T, r = "Tube " .. tube.key, tube.at, math.rad(tube.yaw)
+    local fx, fz = -math.sin(r), -math.cos(r)
+    return function(k)
+        forge.scene.setPosition(n .. " Body", vec3(T.x, -60, T.z))
+        forge.scene.setEmissive(n .. " Ring", tube.ring + light * (0.55 * (1 - 0.6 * k)))
+        forge.render.light("mind", vec3(T.x + fx * 0.2, T.y + 2.1, T.z + fz * 0.2), light * (1 - ease(k)), 4.0)
+        forge.scene.setPosition(n .. " Glass", vec3(T.x, T.y - 2.42 * ease((k - 0.08) / 0.4), T.z))
+        local inside, step = vec3(T.x + fx * 0.05, T.y + 1.6, T.z + fz * 0.05), vec3(T.x + fx, T.y + 1.55, T.z + fz)
+        local stand = vec3(to.x, to.y + 0.65, to.z)
+        local cam = k < 0.62 and mix(inside, step, ease((k - 0.30) / 0.45)) or mix(step, stand, ease((k - 0.62) / 0.38))
+        local out1 = vec3(cam.x + fx * 6, T.y + 1.45, cam.z + fz * 6)
+        forge.camera.shot(cam, mix(out1, stand + ahead * 6, ease((k - 0.55) / 0.45)), 60)
+        forge.hud.set_lids(ease((k - 0.02) / 0.16))
+    end
+end
+function R.woken(tube) -- the tube afterwards, until the next body stands in it
+    local n, T = "Tube " .. tube.key, tube.at
+    forge.hud.set_lids(1.0)
+    forge.render.clear_light("mind")
+    forge.scene.setPosition(n .. " Glass", vec3(T.x, T.y - 2.42, T.z))
+    forge.scene.setPosition(n .. " Body", vec3(T.x, -60, T.z))
+    tube.back = 14.0
+end
+function R.setRing(key, colour)
+    local t = R.tubes[key]
+    t.ring = colour
+    if t.back <= 0 then forge.scene.setEmissive("Tube " .. key .. " Ring", colour) end
+end
+
 -- ---- dying --------------------------------------------------------------------------------------
 -- from: where the body was. to: where the player stands again.
 function R.die(how, from, to, tube, level)
@@ -202,7 +233,6 @@ function R.die(how, from, to, tube, level)
         forge.scene.setEmissive("Dying", none)
         forge.anim.play("Dying", clip, { loop = false, fade = 0, restart = true })
     end
-    local n = "Tube " .. tube.key
     local r = math.rad(tube.yaw)
     local fx, fz = -math.sin(r), -math.cos(r) -- which way it faces
     local T = tube.at
@@ -278,18 +308,7 @@ function R.die(how, from, to, tube, level)
         local drift = eye + vec3(0, how == "void" and (p.y - at.y) * 0.92 or 0.10 * t, 0)
         forge.camera.shot(drift, vec3(p.x, p.y + (how == "void" and 0.95 or 0.65), p.z), 56 - 4 * t)
     end
-    local function wake(k) -- in there, eyes open, the glass goes, two steps
-        forge.scene.setPosition(n .. " Body", vec3(T.x, -60, T.z))
-        forge.scene.setEmissive(n .. " Ring", tube.ring + light * (0.55 * (1 - 0.6 * k)))
-        forge.render.light("mind", vec3(T.x + fx * 0.2, T.y + 2.1, T.z + fz * 0.2), light * (1 - ease(k)), 4.0)
-        forge.scene.setPosition(n .. " Glass", vec3(T.x, T.y - 2.42 * ease((k - 0.08) / 0.4), T.z))
-        local inside, step = vec3(T.x + fx * 0.05, T.y + 1.6, T.z + fz * 0.05), vec3(T.x + fx, T.y + 1.55, T.z + fz)
-        local stand = vec3(to.x, to.y + 0.65, to.z)
-        local cam = k < 0.62 and mix(inside, step, ease((k - 0.30) / 0.45)) or mix(step, stand, ease((k - 0.62) / 0.38))
-        local out1 = vec3(cam.x + fx * 6, T.y + 1.45, cam.z + fz * 6)
-        forge.camera.shot(cam, mix(out1, stand + ahead * 6, ease((k - 0.55) / 0.45)), 60)
-        forge.hud.set_lids(ease((k - 0.02) / 0.16))
-    end
+    local wake = R.waking(tube, to, ahead, light)
 
     local scene = { bars = 0.0,
         shots = { { t = out, from = from, to = from, a = T } },
@@ -332,9 +351,7 @@ function R.die(how, from, to, tube, level)
             if CABLE then CABLE.stop() end
             if forge.render.set_glitch then forge.render.set_glitch(0.0) end
             forge.hud.set_console({})
-            forge.hud.set_lids(1.0)
             forge.render.clear_light("dying")
-            forge.render.clear_light("mind")
             R.sparkAt = nil
             if shown then
                 forge.scene.setPosition("Dying", AWAY)
@@ -347,9 +364,7 @@ function R.die(how, from, to, tube, level)
                 end
             end
             if free then tube.ring = BLUE end -- it is ours now
-            forge.scene.setPosition(n .. " Glass", vec3(T.x, T.y - 2.42, T.z))
-            forge.scene.setPosition(n .. " Body", vec3(T.x, -60, T.z))
-            tube.back = 14.0 -- until the next body stands in it
+            R.woken(tube)
         end }
     CINEMA.play(scene)
     scene.frame(0.0, 0.0) -- at once: the player stands elsewhere already, and one would see it for a frame
