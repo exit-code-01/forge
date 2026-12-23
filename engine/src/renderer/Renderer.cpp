@@ -606,6 +606,7 @@ struct Renderer::Impl {
     glm::vec3 fogColor{0.0f};
     float fogDensity = 0.0f; // per meter; 0 = off
     float exposure = 1.0f;
+    float glitch = 0.0f; // composite.frag: a dying eye, 0..1
     float displayPower = 1.0f; // setBrightness
     float bloomIntensity = 0.6f;
     Sky sky; // ADR-030; defaults = the indoor facility sky
@@ -2715,7 +2716,15 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         // (FXAA reads 8 bits: nothing above white gets that far)
         .display = glm::vec4(
             swapchain->hdr() && !fxaaOn() ? std::max(screen.peak / screen.white, 1.0f) : 1.0f,
-            glm::vec3(0.0f))};
+            glitch,
+            // The glitch's clock: it only steps, so wrapping every ten minutes does not show.
+            glitch > 0.0f
+                ? static_cast<float>(std::fmod(
+                      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+                          .count(),
+                      600.0))
+                : 0.0f,
+            0.0f)};
     const VkExtent2D windowSize = swapchain->extent();
     constexpr VkPipelineStageFlags2 kAttachment = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     if (fxaaOn()) {
@@ -3842,6 +3851,7 @@ void Renderer::setBrightness(float brightness) {
 }
 
 void Renderer::setExposure(float exposure) { m_impl->exposure = std::max(exposure, 0.0f); }
+void Renderer::setGlitch(float amount) { m_impl->glitch = std::clamp(amount, 0.0f, 1.0f); }
 
 void Renderer::setBloom(float intensity) { m_impl->bloomIntensity = std::max(intensity, 0.0f); }
 

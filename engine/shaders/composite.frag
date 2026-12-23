@@ -14,6 +14,7 @@ layout(push_constant) uniform Push {
     vec4 source; // xy: uScene's texel size, z: sharpening, 0..1 (after temporal anti-aliasing),
                  // w: the player's brightness as a power, 1 = as made
     vec4 display;  // x: how much brighter than paper white the screen can go, 1 = not (SDR)
+                   // y: the glitch, 0 = none .. 1 = the picture is gone, z: its clock, seconds
 }
 push;
 
@@ -58,17 +59,17 @@ vec3 unsqueeze(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1.0 / 204
 // The scene, with back what averaging many frames softens: a pixel moves away
 // from its four neighbours, at most as far as all of them stay within 0..1, so
 // edges get no halos (after AMD's RCAS, FidelityFX FSR 1, MIT licence).
-vec3 scene() {
-    vec3 here = texture(uScene, vUv).rgb;
+vec3 scene(vec2 uv) {
+    vec3 here = texture(uScene, uv).rgb;
     if (push.source.z <= 0.0) {
         return here;
     }
     vec2 t = push.source.xy;
     vec3 c = squeeze(here);
-    vec3 n = squeeze(texture(uScene, vUv - vec2(0.0, t.y)).rgb);
-    vec3 s = squeeze(texture(uScene, vUv + vec2(0.0, t.y)).rgb);
-    vec3 w = squeeze(texture(uScene, vUv - vec2(t.x, 0.0)).rgb);
-    vec3 e = squeeze(texture(uScene, vUv + vec2(t.x, 0.0)).rgb);
+    vec3 n = squeeze(texture(uScene, uv - vec2(0.0, t.y)).rgb);
+    vec3 s = squeeze(texture(uScene, uv + vec2(0.0, t.y)).rgb);
+    vec3 w = squeeze(texture(uScene, uv - vec2(t.x, 0.0)).rgb);
+    vec3 e = squeeze(texture(uScene, uv + vec2(t.x, 0.0)).rgb);
     vec3 low = min(min(n, s), min(w, e));
     vec3 high = max(max(n, s), max(w, e));
     vec3 room = max(-min(low, c) / max(4.0 * high, vec3(1e-5)),
@@ -77,29 +78,102 @@ vec3 scene() {
     return unsqueeze(clamp((c + lobe * (n + s + w + e)) / (1.0 + 4.0 * lobe), 0.0, 1.0));
 }
 
-void main() {
-    vec3 hdr = scene();
-    if (push.params.z < 0.0) { // debug views
-        outColor = vec4(hdr, 1.0);
-        return;
-    }
-
+// The scene at `uv` with its bloom.
+vec3 picture(vec2 uv) {
+    vec3 hdr = scene(uv);
     if (push.params.z > 0.0) {
         // Last upsample of the bloom chain (half -> full res) with the same
         // 3x3 tent as bloom_up.frag: plain bilinear here shows as blockiness
         // around thin emitters.
         vec2 t = push.params.xy;
-        vec3 bloom = texture(uBloom, vUv).rgb * 4.0;
-        bloom += texture(uBloom, vUv + vec2(-t.x, 0.0)).rgb * 2.0;
-        bloom += texture(uBloom, vUv + vec2(t.x, 0.0)).rgb * 2.0;
-        bloom += texture(uBloom, vUv + vec2(0.0, -t.y)).rgb * 2.0;
-        bloom += texture(uBloom, vUv + vec2(0.0, t.y)).rgb * 2.0;
-        bloom += texture(uBloom, vUv + vec2(-t.x, -t.y)).rgb;
-        bloom += texture(uBloom, vUv + vec2(t.x, -t.y)).rgb;
-        bloom += texture(uBloom, vUv + vec2(-t.x, t.y)).rgb;
-        bloom += texture(uBloom, vUv + vec2(t.x, t.y)).rgb;
+        vec3 bloom = texture(uBloom, uv).rgb * 4.0;
+        bloom += texture(uBloom, uv + vec2(-t.x, 0.0)).rgb * 2.0;
+        bloom += texture(uBloom, uv + vec2(t.x, 0.0)).rgb * 2.0;
+        bloom += texture(uBloom, uv + vec2(0.0, -t.y)).rgb * 2.0;
+        bloom += texture(uBloom, uv + vec2(0.0, t.y)).rgb * 2.0;
+        bloom += texture(uBloom, uv + vec2(-t.x, -t.y)).rgb;
+        bloom += texture(uBloom, uv + vec2(t.x, -t.y)).rgb;
+        bloom += texture(uBloom, uv + vec2(-t.x, t.y)).rgb;
+        bloom += texture(uBloom, uv + vec2(t.x, t.y)).rgb;
         hdr += bloom * (push.params.z / 16.0);
     }
+    return hdr;
+}
+
+float chance(float a, float b, float c) {
+    return fract(sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453);
+}
+
+// A dying machine eye (push.display.y): bands jump sideways in steps, blocks freeze or repeat
+// what is beside them, the colours part, lines, dropouts, and at the end the picture folds into
+// one bright line and goes out. Everything is re-rolled in steps, not every frame.
+vec3 glitched(float amount) {
+    float time = push.display.z;
+    float tick = floor(time * 15.0);
+    float strength = amount;
+    float fold = clamp((amount - 0.85) / 0.15, 0.0, 1.0);
+    vec2 uv = vUv;
+
+    // The fold: down to a line first, then the line shortens and dies.
+    float tall = max(1.0 - smoothstep(0.0, 0.55, fold), 0.004);
+    uv.y = 0.5 + (uv.y - 0.5) / tall;
+    float wide = max(1.0 - smoothstep(0.55, 1.0, fold), 0.0);
+    bool gone = uv.y < 0.0 || uv.y > 1.0 || abs(vUv.x - 0.5) > 0.5 * wide + 0.002 || fold >= 1.0;
+
+    // Bands of uneven height: a coarse set and a fine one, their edges moving every tick.
+    float shift = 0.0;
+    for (int i = 0; i < 2; ++i) {
+        float rows = i == 0 ? 9.0 : 41.0;
+        float y = uv.y * rows + chance(tick, float(i), 1.0) * 7.0;
+        float band = floor(y + 0.45 * sin(y * 2.3 + tick)); // uneven heights
+        if (chance(band, tick, 2.0 + float(i)) < strength * (i == 0 ? 0.55 : 0.30)) {
+            float jump = chance(band, tick, 4.0 + float(i)) - 0.5;
+            shift += floor(jump * 24.0 + 0.5) / 24.0 * strength * (i == 0 ? 0.22 : 0.09);
+        }
+    }
+    uv.x += shift;
+
+    // Blocks: held longer than the bands. Some smear one row of themselves downward (frozen),
+    // some show the block beside them.
+    vec2 grid = vec2(14.0, 11.0);
+    float hold = floor(time * 6.0);
+    vec2 cell = floor(vUv * grid / vec2(2.0, 1.0));
+    float pick = chance(cell.x, cell.y, hold);
+    if (pick < strength * 0.10) {
+        uv.y = (floor(uv.y * grid.y) + 0.5) / grid.y + (fract(uv.y * grid.y) - 0.5) * 0.04;
+    } else if (pick < strength * 0.19) {
+        uv.x -= (chance(cell.y, hold, 6.0) < 0.5 ? 1.0 : -1.0) / grid.x;
+    }
+
+    vec2 apart = vec2(strength * (0.006 + 0.012 * chance(tick, 3.0, 7.0)) + abs(shift) * 0.12, 0.0);
+    vec3 hdr = picture(uv);
+    hdr.r = picture(uv + apart).r;
+    hdr.b = picture(uv - apart).b;
+
+    // Fine scan lines, and a brighter bar rolling down.
+    hdr *= 1.0 - 0.55 * min(amount * 2.0, 1.0) * step(0.5, fract(gl_FragCoord.y / 3.0));
+    hdr *= 1.0 + 0.7 * amount * smoothstep(0.06, 0.0, abs(fract(vUv.y - time * 0.6) - 0.5));
+    // Torn bands go pale or dim.
+    hdr *= max(1.0 + strength * 1.2 * sign(shift) * step(0.02, abs(shift)), 0.35);
+    // Dropouts: the eye loses the picture for a tick.
+    if (chance(floor(time * 18.0), 8.0, 9.0) < (amount - 0.3) * 0.28) {
+        hdr *= 0.07;
+    }
+    if (fold > 0.0) { // what is left of the picture burns, brightest as a line
+        float line = smoothstep(0.0, 0.55, fold);
+        hdr = mix(hdr, vec3(5.0, 6.0, 7.0), line) * (1.0 + 2.0 * line * (1.0 - fold));
+        float ends = 1.0 - smoothstep(0.3 * wide, 0.5 * wide + 0.002, abs(vUv.x - 0.5));
+        hdr *= mix(1.0, ends, line) * (1.0 - smoothstep(0.8, 1.0, fold));
+    }
+    return gone ? vec3(0.0) : hdr;
+}
+
+void main() {
+    if (push.params.z < 0.0) { // debug views
+        outColor = vec4(scene(vUv), 1.0);
+        return;
+    }
+    vec3 hdr = push.display.y > 0.0 ? glitched(min(push.display.y, 1.0)) : picture(vUv);
 
     vec3 light = max(hdr, vec3(0.0)) * (push.params.w * kAcesPreScale);
     vec3 color = acesFilmic(light);
