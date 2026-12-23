@@ -316,11 +316,13 @@ local function buildRelay()
     blk("Srf Cable In", 405.92, 406.08, 0.0, 0.06, -1.2, 8.8, "metal_dark", nil, false)
     blk("Srf Cable Cross", 401.8, 406.08, 0.0, 0.06, -1.28, -1.12, "metal_dark", nil, false)
     -- Wren's camp, west of the gate
-    prop("Srf Tent", vec3(390.2, 0.95, 15.8), vec3(3.2, 1.9, 3.2), forge.scene.has_model("srf_tent") and "" or "metal", true,
-         forge.scene.has_model("srf_tent") and "srf_tent" or nil)
+    -- the canvas itself is the collider: the tent is open at the front
+    forge.scene.spawn("Srf Tent", vec3(390.2, 0.95, 15.8), vec3(3.2, 1.9, 3.2), vec3(0, 0, 0), "", false, "srf_tent",
+                      { collider = "mesh" })
+    count = count + 1
     prop("Srf Camp Crate 1", vec3(392.6, 0.35, 15.6), vec3(0.7, 0.7, 0.7), "crate", true, "crate")
     prop("Srf Camp Crate 2", vec3(393.2, 0.25, 16.5), vec3(0.5, 0.5, 0.5), "crate", true, "crate")
-    prop("Srf Camp Lamp", vec3(392.6, 0.95, 15.6), vec3(0.3, 0.5, 0.3), "metal_yellow", false, "lamp")
+    prop("Srf Camp Lamp", vec3(392.6, 0.95, 15.6), vec3(0.3, 0.5, 0.3), "metal_yellow", true, "lamp")
     forge.scene.setEmissive("Srf Camp Lamp", vec3(2.0, 1.4, 0.4))
 end
 
@@ -396,7 +398,7 @@ local function buildBelt()
     -- the cradle on the terrace edge (SPARK's deposit point)
     prop("Srf Cradle", vec3(423.5, 2.95, 16.0), vec3(1.0, 0.9, 1.0), "metal_orange", false, "socket")
     for i, c in ipairs({ { 424.8, 7.2 }, { 432.0, 7.2 }, { 432.0, 31.6 }, { 424.8, 27.0 } }) do
-        prop("Srf Tesla " .. i, vec3(c[1], 1.15, c[2]), vec3(0.7, 2.4, 0.7), "metal_white", false, "tesla")
+        prop("Srf Tesla " .. i, vec3(c[1], 1.15, c[2]), vec3(0.7, 2.4, 0.7), "metal_white", true, "tesla")
     end
 end
 

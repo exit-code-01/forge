@@ -53,8 +53,9 @@ function SURFACE_DRESS(K)
         if yaw ~= 0 then forge.scene.setRotation(name, vec3(0, yaw, 0)) end
         if col then
             n = n + 1
+            -- (col.turn: the box is given in the model's own axes and turned with it)
             forge.scene.spawn("Dress Col " .. n, vec3(x, y + col[4], z), vec3(0.001, 0.001, 0.001),
-                              vec3(col[1], col[2], col[3]), "metal", false)
+                              vec3(col[1], col[2], col[3]), "metal", false, nil, col.turn and { yaw = yaw } or nil)
         end
     end
 
@@ -72,35 +73,36 @@ function SURFACE_DRESS(K)
     end
 
     -- ---- trees (trunk colliders where you can walk up to them)
-    local TRUNK = { 0.3, 3.0, 0.3, 3.0 }
+    -- (posts, not boxes the size of the crown: the boughs give way)
+    local TRUNK = { 0.26, 3.0, 0.26, 3.0 }
     for _, t in ipairs({
-        { "srf_tree_pine_b", 384, -40, 0, 1.0, false }, { "srf_tree_pine_a", 391, -41, 40, 1.1, false },
-        { "srf_tree_pine_b", 399, -40.5, 80, 0.9, false }, { "srf_tree_pine_a", 406, -41, 10, 1.0, false },
+        { "srf_tree_pine_b", 384, -40, 0, 1.0, true }, { "srf_tree_pine_a", 391, -41, 40, 1.1, true },
+        { "srf_tree_pine_b", 399, -40.5, 80, 0.9, true }, { "srf_tree_pine_a", 406, -41, 10, 1.0, true },
         { "srf_tree_pine_a", 413, -39.5, 60, 1.2, true },
-        { "srf_tree_pine_b", 358, -14, 0, 1.0, false }, { "srf_tree_pine_a", 361, 4, 30, 1.1, true },
-        { "srf_tree_pine_b", 358, 22, 70, 1.2, false }, { "srf_tree_tall", 362, 36, 0, 1.0, true },
+        { "srf_tree_pine_b", 358, -14, 0, 1.0, true }, { "srf_tree_pine_a", 361, 4, 30, 1.1, true },
+        { "srf_tree_pine_b", 358, 22, 70, 1.2, true }, { "srf_tree_tall", 362, 36, 0, 1.0, true },
         { "srf_tree_oak", 386.5, 9.5, 20, 1.0, true }, { "srf_tree_oak", 383, 27, 110, 1.15, true },
-        { "srf_tree_pine_a", 387, 38, 0, 1.0, true }, { "srf_tree_tall", 381, 34, 45, 0.95, false },
-        { "srf_tree_pine_b", 411, 39, 15, 1.1, true }, { "srf_tree_oak", 418, 41, 200, 1.0, false },
-        { "srf_tree_dead", 427, 2, 30, 1.0, true }, { "srf_tree_dead", 437, 1.5, 140, 0.9, false },
+        { "srf_tree_pine_a", 387, 38, 0, 1.0, true }, { "srf_tree_tall", 381, 34, 45, 0.95, true },
+        { "srf_tree_pine_b", 411, 39, 15, 1.1, true }, { "srf_tree_oak", 418, 41, 200, 1.0, true },
+        { "srf_tree_dead", 427, 2, 30, 1.0, true }, { "srf_tree_dead", 437, 1.5, 140, 0.9, true },
         { "srf_tree_tall", 395, -18, 0, 1.0, true },
     }) do
         put(t[1], t[2], ground(t[2], t[3]) - 0.05, t[3], t[4], t[5], t[6] and TRUNK or nil)
     end
 
     -- ---- rocks: mesh colliders (ADR-032), you bump into the rock you see
-    put("srf_stone_tall_a", 398.5, 0, -33.5, 20, 1.0, "mesh")
-    put("srf_rock_large_a", 382, 0, -37, 0, 1.0, "mesh")
-    put("srf_rock_large_c", 381.5, 0, 12, 0, 1.0, "mesh")
-    put("srf_rock_tall_b", 411.5, 0, 5.5, 30, 1.0, "mesh")
-    put("srf_stone_large_b", 390.5, 0, 31, 0, 1.0, "mesh")
-    put("srf_rock_large_c", 358.5, 0, 12, 90, 1.0, "mesh")
-    put("srf_rock_tall_b", 388.5, 0, -6, 0, 1.0, "mesh")
-    put("srf_stone_tall_a", 440, 4.5, -18, 180, 0.8, nil)       -- on the ledge, past the shed
-    put("srf_rock_tall_b", 360, 4.5, -32.6, 0, 0.6, nil)        -- mesa top, far corner (not in sight of the pad)
-    put("srf_stone_small_c", 384.5, 0, 22, 0, 1.0, nil)
-    put("srf_stone_small_c", 416, 0, 4.5, 50, 1.2, nil)
-    put("srf_stone_small_c", 400, 0, -38, 10, 1.0, nil)
+    put("srf_stone_tall_a", 398.5, ground(398.5, -33.5) - 0.06, -33.5, 20, 1.0, "mesh")
+    put("srf_rock_large_a", 382, ground(382, -37) - 0.06, -37, 0, 1.0, "mesh")
+    put("srf_rock_large_c", 381.5, ground(381.5, 12) - 0.06, 12, 0, 1.0, "mesh")
+    put("srf_rock_tall_b", 411.5, ground(411.5, 5.5) - 0.06, 5.5, 30, 1.0, "mesh")
+    put("srf_stone_large_b", 390.5, ground(390.5, 31) - 0.06, 31, 0, 1.0, "mesh")
+    put("srf_rock_large_c", 358.5, ground(358.5, 12) - 0.06, 12, 90, 1.0, "mesh")
+    put("srf_rock_tall_b", 388.5, ground(388.5, -6) - 0.06, -6, 0, 1.0, "mesh")
+    put("srf_stone_tall_a", 440, 4.5, -18, 180, 0.8, "mesh")       -- on the ledge, past the shed
+    put("srf_rock_tall_b", 360, 4.5, -32.6, 0, 0.6, "mesh")        -- mesa top, far corner (not in sight of the pad)
+    put("srf_stone_small_c", 384.5, ground(384.5, 22) - 0.04, 22, 0, 1.0, "mesh")
+    put("srf_stone_small_c", 416, ground(416, 4.5) - 0.04, 4.5, 50, 1.2, "mesh")
+    put("srf_stone_small_c", 400, ground(400, -38) - 0.04, -38, 10, 1.0, "mesh")
 
     -- ---- inside the head-house: the facility's own panels, floor and lamps (the first room up here)
     local function piece(model, x, y, z, yaw, sx, sy, sz)
@@ -136,25 +138,25 @@ function SURFACE_DRESS(K)
     put("srf_relay_unit", 405.5, 0, -6.4, 180, 0.8, { 1.2, 0.96, 0.8, 0.96 })
     put("srf_dish", 401.4, 24.5, -4.3, 160, 0.55, nil)
     put("srf_generator", 410.8, 0, 13.6, 90, 0.8, { 0.84, 0.64, 1.12, 0.64 })
-    put("srf_barrels", 390.6, 0, 12.4, 30, 1.0, { 0.82, 0.53, 0.74, 0.53 })
+    put("srf_barrels", 390.6, 0, 12.4, 30, 1.0, { 0.76, 0.53, 0.68, 0.53, turn = true })
     put("srf_barrel", 388.8, 0, 13.6, 0, 1.0, { 0.32, 0.47, 0.32, 0.47 })
-    put("srf_sign", 396.2, 0, 18.6, 200, 1.0, nil)
+    put("srf_sign", 396.2, 0, 18.6, 200, 1.0, { 0.59, 0.77, 0.05, 0.77, turn = true })
     put("srf_crate_large", 393.0, 0, 18.4, 90, 1.0, { 0.75, 0.38, 0.38, 0.38 })
-    put("srf_log_large", 385.5, 0, 16.5, 70, 1.0, nil)
-    put("srf_stump_old", 384, 0, 5.5, 0, 1.0, nil)
+    put("srf_log_large", 385.5, ground(385.5, 16.5) - 0.05, 16.5, 70, 1.0, "mesh")
+    put("srf_stump_old", 384, ground(384, 5.5) - 0.06, 5.5, 0, 1.0, "mesh")
     -- the head-house yard: freight pods and a crate stack
     put("srf_container", 407.8, 0, 37.5, 0, 1.0, { 0.88, 1.4, 1.75, 1.4 })
     put("srf_container", 411.2, 0, 34.8, 90, 1.0, { 1.75, 1.4, 0.88, 1.4 })
-    put("srf_crate", 393.2, 0, 34.5, 15, 1.0, { 0.38, 0.38, 0.38, 0.38 })
-    put("srf_crate", 393.0, 0.75, 34.4, 40, 1.0, nil)
-    put("srf_stump_tall", 418.5, 0, 30, 0, 1.0, { 0.54, 1.0, 0.56, 1.0 })
+    put("srf_crate", 393.2, 0, 34.5, 15, 1.0, { 0.38, 0.38, 0.38, 0.38, turn = true })
+    put("srf_crate", 393.0, 0.75, 34.4, 40, 1.0, { 0.38, 0.38, 0.38, 0.38, turn = true })
+    put("srf_stump_tall", 418.5, ground(418.5, 30) - 0.06, 30, 0, 1.0, "mesh")
     -- a fence along the ravine's near edge, either side of the bridge landing
     for _, z in ipairs({ -28.25, -26.75, -25.25, -18.75, -17.25, -15.75 }) do
         put("srf_fence", 378.6, 0, z, 90, 1.0, { 0.1, 0.78, 0.75, 0.78 })
     end
     -- the ore shelf: a mast and a generator up where the belt starts
-    put("srf_mast", 438, 6.0, 30, 0, 1.0, nil)
-    put("srf_generator", 439.5, 6.0, 22, 0, 0.8, nil)
+    put("srf_mast", 438, 6.0, 30, 0, 1.0, { 0.45, 2.5, 0.45, 2.5 })
+    put("srf_generator", 439.5, 6.0, 22, 0, 0.8, { 1.12, 0.64, 0.84, 0.64 })
 
     -- ---- grass (tools/gen_grass.py): a torn turf edge over the paths, and blade patches near the player
     put("srf_terr_fringe", 400, 0, 0, 0, 1)
