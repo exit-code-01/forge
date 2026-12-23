@@ -2011,10 +2011,10 @@ local function updatePit(dt, pp)
     pit.cool = pit.cool - dt
     if pp.y < -0.3 and inPit(pp) and pit.cool <= 0 then
         pit.cool = 1.0
-        forge.audio.play("assets/sounds/zap.wav", 1.0)
-        forge.camera.shake(0.7)
-        forge.fx.burst(pp, 36, ZAP_COL)
-        forge.log("pit: ZAP player")
+        forge.audio.play("assets/sounds/impact_soft.wav", 1.0, 0.7)
+        forge.camera.shake(0.5)
+        forge.fx.burst(pp, 36, vec3(9.0, 3.0, 0.3))
+        forge.log("pit: the melt takes the player")
         respawnPlayer("lava")
     end
     for _, c in ipairs(roomCrates) do

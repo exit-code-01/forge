@@ -160,7 +160,7 @@ vec3 glitched(float amount) {
         hdr *= 0.07;
     }
     if (fold > 0.0) { // what is left of the picture burns, brightest as a line
-        float line = smoothstep(0.0, 0.55, fold);
+        float line = smoothstep(0.30, 0.55, fold); // only once it is thin: no white flash over the whole screen
         hdr = mix(hdr, vec3(5.0, 6.0, 7.0), line) * (1.0 + 2.0 * line * (1.0 - fold));
         float ends = 1.0 - smoothstep(0.3 * wide, 0.5 * wide + 0.002, abs(vUv.x - 0.5));
         hdr *= mix(1.0, ends, line) * (1.0 - smoothstep(0.8, 1.0, fold));
