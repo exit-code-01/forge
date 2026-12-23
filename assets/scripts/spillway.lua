@@ -1001,7 +1001,9 @@ function Z.wrenLine() -- what Wren says on the Surface once the signal is sent
 end
 
 -- ---- Areas, respawn points, hints ----------------------------------------------------------
-local function areaAt(p)
+local function areaAt(p) -- nil: nobody's; one still counts as where one was
+    -- (before the two tubes, reborn.lua: who wakes there goes on with what they died of)
+    if p.z < 1.0 and p.y < 8.0 and (p.x >= 786.0 and p.x < 791.4 or p.x >= 809.4 and p.x < 814.0) then return nil end
     if p.y > 8.0 and p.z < -22.0 then return "crest" end
     if p.x >= 764.5 and p.x < 786.0 and p.z < 6.0 then return "w" end   -- the chamber and the plate
     if p.x >= 786.0 and p.x < 814.0 and p.z < 4.0 then return "c" end   -- the gorge and the lip

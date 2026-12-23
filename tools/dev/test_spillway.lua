@@ -156,8 +156,8 @@ chk("d3 the sluice holds open after the plate is left", function() return M().sl
 act(function() log("INFO sluice hold timer shortened from " .. string.format("%.0f", M().sl.hold) .. " s (the module's own counter)"); M().sl.hold = 0.4 end)
 untilC("d3 the latch lets go", function() return not M().sl.latched end, 3)
 tp(774.6, -0.5 + 0.95, -13.4, 0) -- stand on stone S1 while the water comes back
-untilC("d3 deep water returns the player to the west checkpoint", function()
-    return P().x > 770 and P().x < 782 and P().z > -8 and P().y > 1.5 end, 12)
+untilC("d3 deep water: the player wakes before the west tube, still in the sluice's area", function()
+    return near(P(), REBORN.tubes.dam_w.stand) < 0.4 and M().area == "w" and DBG.cp() == SPL.CP.w end, 12)
 chk("d3 the water is back at rest", function() return M().sl.level > -0.3, M().sl.level end)
 -- player + two crates: also three weights (the other solution)
 put("Spl Crate W1", 770.4, 1.9, -2.0); put("Spl Crate W2", 771.6, 1.9, -2.0); wait(1.0)
