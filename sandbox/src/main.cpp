@@ -2301,6 +2301,9 @@ int main() {
         script.onSetPlayerYaw = [&](float yawDeg, float pitchDeg) {
             player.yaw = yawDeg;
             player.pitch = std::clamp(pitchDeg, -89.0f, 89.0f);
+            if (!unit.acting()) { // turned by a script: the body stands that way as well
+                unit.warp(glm::radians(yawDeg));
+            }
         };
         // The book (map, body, things, store): open over the standing world.
         sandbox::Book book(script, gameUi);

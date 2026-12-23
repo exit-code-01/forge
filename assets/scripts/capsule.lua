@@ -42,6 +42,7 @@ function C.build()
     put("Plan Coil Glow", "itm_heart_legs_glow", C.CASE, { shadow = false })
     forge.scene.spawn("Plan Case Col", vec3(C.CASE.x, C.CASE.y + 0.28, C.CASE.z), vec3(0.001, 0.001, 0.001), vec3(0.56, 0.28, 0.31), "metal", false)
     if forge.scene.has_model("unit_strider") then put("New Body", "unit_strider", vec3(0, -80, 0)) end
+    if forge.scene.has_model("unit_drum") then put("New Body Drum", "unit_drum", vec3(0, -80, 0)) end
     put("Old Body", "kit_unit", vec3(0, -80, 0))
     Interact.add({ id = "plan_case", pos = vec3(C.CASE.x, C.CASE.y + 0.6, C.CASE.z), radius = 2.6, body = "Plan Case Col", prompt = "E  Open the case",
         enabled = function() return not PACK.mem().plans.strider end, use = C.openCase })
@@ -134,7 +135,8 @@ function C.stepIn(key, part)
     local t = REBORN.tubes[key]
     local T, r = t.at, math.rad(t.yaw)
     local fx, fz = -math.sin(r), -math.cos(r)
-    local new = part and forge.scene.exists("New Body") and "New Body" or "Old Body"
+    local new = part == "drum" and "New Body Drum" or part and "New Body" or "Old Body"
+    if not forge.scene.exists(new) then new = "Old Body" end
     local n, to = "Tube " .. key, t.stand
     local pp = forge.player.position()
     local e, look = vec3(pp.x, pp.y + 0.65, pp.z), forge.player.look()

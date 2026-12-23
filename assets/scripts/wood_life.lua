@@ -285,6 +285,12 @@ local S = P.station
 W.BRAM, W.WREN, W.TILL = off(S, -3.4, -4.6), off(S, 5.0, -5.6), off(P.till, 0, 0)
 function W.home(who) return M().home[who] == true end
 function W.lineWhole() return M().stones >= 3 and M().trunk end
+local function gestures() -- who speaks moves
+    local b = speaking and speaking.who == "bram" and "Talk" or "Idle"
+    if b ~= W.bramClip then W.bramClip = b forge.anim.play("Wood Bram", b, { fade = 0.4 }) end
+    local w = speaking and speaking.who == "wren" and "Interact" or "Idle"
+    if w ~= W.wrenClip then W.wrenClip = w forge.anim.play("Wood Wren", w, { fade = 0.3 }) end
+end
 local function onBram()
     local m = M()
     if speaking then return W.next() end
@@ -331,6 +337,8 @@ local function onTill()
 end
 local function updateTill(dt)
     local m = M()
+    local clip = speaking and speaking.who == "till" and "Talk" or m.till == 2 and "Dig" or m.till == 3 and m.clock % 23 < 3 and "Look" or "Idle"
+    if clip ~= W.tillClip and forge.scene.has_model("till_bot") then W.tillClip = clip forge.anim.play("Wood Till", clip, { fade = 0.5, inertial = true, loop = clip ~= "Look" }) end
     if m.till ~= 2 then return end
     W.dig = (W.dig or 0) + dt -- twenty seconds, longer while somebody bites
     local near = 0
@@ -413,7 +421,7 @@ function W.dress()
     talks("w_wren", W.WREN + vec3(0, 1.2, 0), onWren, function() return W.home("wren") and "E  Bench" or "E  Talk" end)
     -- TILL, and the seedling in its grapple
     if put("Wood Till", "till_bot", W.TILL, { yaw = 40 }, "foe_feller") then
-        forge.anim.play("Wood Till", "Idle", { fade = 0 })
+        forge.anim.play("Wood Till", "Idle", { fade = 0 }) -- (Talk, Dig, Look: updateTill)
         put("Wood Seedling", "wood_sapling", off(P.till, 0.9, 1.1, 1.0), {}, "srf_bush_a")
         block("Wood Till Col", W.TILL, 1.4, 2.6, 1.4)
         Interact.add({ id = "w_till", pos = function() return (M().home.till and off(S, -9.5, 3.5) or W.TILL) + vec3(0, 1.4, 0) end, radius = 3.8, prompt = function() return speaking and "E  Next" or "E  Talk" end,
@@ -511,6 +519,7 @@ function W.update(dt, pp)
     updateCamps(dt, pp)
     updateDrops(dt, pp)
     updateTill(dt)
+    gestures()
     if pp.y - 0.9 < D.water - 1.15 and not CINEMA.active then VAULT.respawn("water", D.water) return end -- the lake is deep
     -- the lamps breathe; the one in the hollow turns
     for _, l in ipairs(W.LAMPS) do
