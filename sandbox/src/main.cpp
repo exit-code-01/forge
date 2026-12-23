@@ -1608,6 +1608,11 @@ int main() {
                 renderer->setExposure(exposure);
             }
         };
+        script.onSetGlitch = [&](float amount) {
+            if (renderer) {
+                renderer->setGlitch(amount);
+            }
+        };
         script.onSetBloom = [&](float intensity) {
             if (renderer) {
                 renderer->setBloom(intensity);

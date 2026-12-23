@@ -465,6 +465,12 @@ void ScriptEngine::bindScene() {
             onSetExposure(exposure);
         }
     });
+    // set_glitch(amount 0..1): the player's eyes failing; stays until changed, 0 = off.
+    renderTable.set_function("set_glitch", [this](float amount) {
+        if (onSetGlitch) {
+            onSetGlitch(amount);
+        }
+    });
     renderTable.set_function("set_bloom", [this](float intensity) {
         if (onSetBloom) {
             onSetBloom(intensity);

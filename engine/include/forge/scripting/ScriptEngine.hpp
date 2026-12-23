@@ -173,6 +173,7 @@ public:
     std::function<void(const std::string& id)> onClearLight;
     std::function<void(glm::vec3 color, float density)> onSetFog;
     std::function<void(float exposure)> onSetExposure;
+    std::function<void(float amount)> onSetGlitch; // forge.render.set_glitch
     std::function<void(float intensity)> onSetBloom;
     std::function<void(const SkyOptions& sky)> onSetSky; // ADR-030
     // forge.render.set_ambient (ADR-033): hemisphere ambient, linear HDR;

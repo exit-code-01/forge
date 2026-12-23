@@ -320,6 +320,9 @@ public:
     // The player's screen: 1 = as made, above lifts the dark parts, below sinks them.
     void setBrightness(float brightness);
     void setExposure(float exposure);
+    // A dying machine eye over the finished scene (composite.frag), 0..1: torn bands, parted
+    // colours, lines, dropouts; above 0.85 the picture folds into a line and goes out. 0 = off.
+    void setGlitch(float amount);
     // Bloom strength (0 disables; default ~0.6). Bright pixels (emissive, hot
     // speculars) bleed light — the carrier of VAULT's colour language.
     void setBloom(float intensity);
