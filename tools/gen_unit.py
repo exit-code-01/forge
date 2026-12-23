@@ -12,6 +12,9 @@ Run headless from the repo root:
     ... -- --out file.glb                                                    # write elsewhere
 Blender 4.4+ (written against 5.3). Authored facing -Y (glTF +Z), 1.55 m tall.
 
+The spare body with the legs it is given later (assets/models/unit_strider.glb, and the legs alone as
+strider_legs.glb):    ... -- --strider [--preview out_dir]
+
 Importing it builds nothing: build() returns the joined mesh with one vertex group
 per bone (J, PARENT give the skeleton), which tools/blender/build_deaths.py breaks up.
 """
@@ -96,8 +99,151 @@ def piston(a, b, r=0.012):
 
 
 
-def build():
-    """An empty scene with the robot in it: one joined mesh, rigid vertex groups named after the bones."""
+# ---- the other legs: longer in the shin, the middle joint turned back, of a finer (and a soldier's) make -----
+STRIDER_J = {  # the same hips; the knee stands forward, the hock high behind, the blade comes down and forward
+    "thigh.L": (0.12, 0, 0.68), "shin.L": (0.128, -0.105, 0.500), "foot.L": (0.128, 0.110, 0.245),
+    "thigh.R": (-0.12, 0, 0.68), "shin.R": (-0.128, -0.105, 0.500), "foot.R": (-0.128, 0.110, 0.245),
+}
+CERAMIC, BLACK, AMBER, OLIVE = "unit_ceramic", "pbr_painted_metal.dark", "emit_amber", "pbr_painted_metal.olive"
+kit.MATS.update({CERAMIC: ((0.83, 0.84, 0.82), 0.22, 0.05, 1.7, None), BLACK: ((0.10, 0.115, 0.13), 0.5, 0.2, 1.7, None),
+                 AMBER: ((1.0, 0.6, 0.2), 0.4, 0.0, 1.0, (1.0, 0.45, 0.08)), OLIVE: ((0.30, 0.33, 0.23), 0.55, 0.1, 1.7, None)})
+
+
+def solid(verts, faces, mat, bevel=0.0):
+    """A closed mesh from points, hard where it turns."""
+    import bmesh
+    me = bpy.data.meshes.new("s")
+    me.from_pydata(verts, [], faces)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for e in bm.edges:
+        if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(38):
+            e.smooth = False
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new("s", me)
+    bpy.context.collection.objects.link(ob)
+    bpy.context.view_layer.objects.active = ob
+    return P._finish(ob, mat, bevel, 2)
+
+
+def armour(a, b, out, widths, depths, mat=CERAMIC, thick=0.009, wrap=1.15, n=10):
+    """A plate curved round the axis a-b on the side `out`: half widths and stand-off along it."""
+    a, b = Vector(a), Vector(b)
+    d = (b - a).normalized()
+    out = Vector(out)
+    out = (out - d * out.dot(d)).normalized()
+    side = d.cross(out)
+    rows = len(widths)
+    verts = []
+    for shell, shrink in enumerate((0.0, thick)):
+        for i in range(rows):
+            c = a.lerp(b, i / (rows - 1))
+            for k in range(n + 1):
+                t = (k / n * 2 - 1) * wrap
+                verts.append(c + out * (math.cos(t) * depths[i] - shrink) + side * (math.sin(t) / math.sin(min(wrap, 1.5708)) * (widths[i] - shrink)))
+    m, per = n + 1, rows * (n + 1)
+    faces = []
+    for i in range(rows - 1):
+        for k in range(n):
+            q = i * m + k
+            faces += [(q, q + 1, q + m + 1, q + m), (per + q, per + q + m, per + q + m + 1, per + q + 1)]
+        for k in (0, n):
+            q = i * m + k
+            faces.append((q, q + m, per + q + m, per + q))
+    for i in (0, rows - 1):
+        for k in range(n):
+            q = i * m + k
+            faces.append((q, per + q, per + q + 1, q + 1))
+    solid(verts, faces, mat)
+
+
+def blade(profile, x, thick, mat, bevel=0.004):
+    """A side profile [(y, z)...] cut from plate, `thick` across."""
+    n = len(profile)
+    verts = [Vector((x + s * thick / 2, y, z)) for s in (-1, 1) for y, z in profile]
+    faces = [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)] + [tuple(range(n))[::-1], tuple(range(n, 2 * n))]
+    solid(verts, faces, mat, bevel)
+
+
+def strider_leg(s, side):
+    hip, knee, hock = Vector(STRIDER_J["thigh." + side]), Vector(STRIDER_J["shin." + side]), Vector(STRIDER_J["foot." + side])
+    x = knee.x
+    out = Vector((s, 0, 0))
+    # ---- thigh: a turbine in its housing between hip and knee
+    disc(hip, (1, 0, 0), 0.055, 0.092, BLACK, CERAMIC)
+    d = (knee - hip).normalized()
+    fwd = d.cross(Vector((1, 0, 0))).normalized()
+    if fwd.y > 0:
+        fwd = -fwd
+    a, b = hip + d * 0.040, knee - d * 0.035
+    P.cyl(a, b, 0.040, BLACK, n=20)
+    for k in range(14):  # stator vanes
+        t = 2 * math.pi * k / 14
+        r = fwd * math.cos(t) + out * math.sin(t)
+        P.cyl(a + d * 0.012 + r * 0.049, b - d * 0.012 + r * 0.049, 0.0048, STEEL, n=5)
+    for f, r in ((0.02, 0.058), (0.20, 0.054), (0.80, 0.054), (0.98, 0.058)):
+        P.ring(a.lerp(b, f), d, r - 0.004, 0.0085, BLACK, 24, 6)
+    for k in (-1, 0, 1):  # the slot the light shows through
+        r = fwd * math.cos(k * 0.16) + out * math.sin(k * 0.16)
+        P.cyl(a.lerp(b, 0.27) + r * 0.0555, a.lerp(b, 0.73) + r * 0.0555, 0.0052, AMBER, n=8)
+    for k in (-0.34, 0.34):
+        r = fwd * math.cos(k) + out * math.sin(k)
+        P.cyl(a.lerp(b, 0.22) + r * 0.058, a.lerp(b, 0.78) + r * 0.058, 0.0052, CERAMIC, n=8)
+    armour(hip + d * 0.012, knee - d * 0.030, out, [0.040, 0.062, 0.050, 0.030], [0.062, 0.074, 0.068, 0.056], wrap=1.05)
+    # the soldier's marks: a toothed rail and an olive serial plate with two bars
+    top = hip.lerp(knee, 0.42) + out * 0.077
+    rot = Vector((0, 0, -1)).rotation_difference(d).to_matrix()
+    P.box(top, (0.006, 0.016, 0.092), BLACK, 0.001, 1, rot)
+    for k in range(6):
+        P.box(top + d * (-0.036 + 0.0145 * k) + out * 0.005, (0.006, 0.022, 0.007), BLACK, 0.001, 1, rot)
+    mid = hip.lerp(knee, 0.45) + out * 0.0715 + fwd * 0.030
+    P.box(mid, (0.004, 0.022, 0.040), OLIVE, 0.001, 1, rot)
+    for k in (-1, 1):
+        P.box(mid + d * k * 0.008 + out * 0.0028, (0.002, 0.016, 0.0045), CERAMIC, 0.0, 1, rot)
+    piston(hip + Vector((0, 0.050, -0.005)), knee + Vector((0, 0.045, 0.012)), 0.011)
+    on("thigh." + side)
+    # ---- shin: a slim black member and its piston under a long greave
+    disc(knee, (1, 0, 0), 0.046, 0.084, BLACK, CERAMIC)
+    armour(knee + Vector((0, -0.012, 0.045)), knee + Vector((0, -0.002, -0.040)), (0, -1, 0.1), [0.022, 0.040, 0.030], [0.046, 0.060, 0.054])  # knee cap
+    d = (hock - knee).normalized()
+    front = Vector((0, -d.z, d.y)).normalized()  # square to the shin, up and forward
+    if front.y > 0:
+        front = -front
+    for dx in (-0.020, 0.020):
+        P.cyl(knee + Vector((dx, 0, 0)), hock + Vector((dx, 0, 0)), 0.0125, BLACK, n=12)
+    piston(knee - front * 0.052 + d * 0.035, hock - front * 0.030 - d * 0.030, 0.012)
+    armour(knee + d * 0.042, hock - d * 0.040, front, [0.036, 0.046, 0.040, 0.026, 0.018], [0.030, 0.045, 0.040, 0.030, 0.024], wrap=1.25)
+    for f in (0.33, 0.70):
+        c = knee.lerp(hock, f)
+        P.box(c, (0.062, 0.030, 0.016), BLACK, 0.004, 1, Vector((0, 0, -1)).rotation_difference(d).to_matrix())
+        for dx in (-0.034, 0.034):
+            P.cyl(c + Vector((dx - 0.003, 0, 0)), c + Vector((dx + 0.003, 0, 0)), 0.006, STEEL, n=6)
+    P.cyl(knee + d * 0.06 - front * 0.020 + out * 0.028, hock - d * 0.05 - front * 0.018 + out * 0.026, 0.0045, RUBBER, n=8)
+    on("shin." + side)
+    # ---- foot: the long bone to the ball, a blade ahead of it and a spur behind
+    disc(hock, (1, 0, 0), 0.036, 0.074, BLACK, STEEL)
+    ball = Vector((x, -0.030, 0.050))
+    for dx in (-0.017, 0.017):
+        P.cyl(hock + Vector((dx, 0, 0)), ball + Vector((dx, 0, 0)), 0.0115, BLACK, n=12)
+    d = (ball - hock).normalized()
+    front = Vector((0, -1, 0)) - d * (-d.y)
+    armour(hock + d * 0.040, ball - d * 0.022, front, [0.030, 0.036, 0.024], [0.028, 0.034, 0.024], wrap=1.2)
+    piston(hock + Vector((0, 0.040, -0.020)), Vector((x, 0.045, 0.045)), 0.008)
+    P.cyl(ball - Vector((0.036, 0, 0)), ball + Vector((0.036, 0, 0)), 0.021, BLACK, n=16, bevel=0.004)
+    blade([(-0.010, 0.068), (-0.070, 0.058), (-0.140, 0.032), (-0.190, 0.004), (-0.140, 0.008), (-0.080, 0.016), (-0.030, 0.012), (-0.004, 0.038)], x, 0.052, CERAMIC, 0.006)
+    blade([(-0.182, 0.008), (-0.140, 0.012), (-0.080, 0.020), (-0.032, 0.016), (-0.032, 0.0), (-0.120, 0.0), (-0.168, 0.0)], x, 0.062, RUBBER, 0.003)
+    blade([(-0.012, 0.062), (0.050, 0.046), (0.112, 0.008), (0.128, 0.0), (0.085, 0.0), (0.040, 0.020), (-0.006, 0.030)], x, 0.026, BLACK, 0.003)
+    blade([(0.084, 0.0), (0.128, 0.0), (0.118, 0.010), (0.092, 0.012)], x, 0.040, RUBBER, 0.002)
+    for dx in (-0.030, 0.030):
+        P.cyl(ball + Vector((dx + (0.008 if dx > 0 else -0.008), -0.004, 0)), ball + Vector((dx, -0.004, 0)), 0.009, STEEL, n=6)
+    on("foot." + side)
+
+
+def build(legs="stock", body=True):
+    """An empty scene with the robot in it: one joined mesh, rigid vertex groups named after the bones.
+    legs: "stock", None (no thighs, shins, feet) or "strider"; body=False leaves only the legs."""
     global P
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -105,7 +251,22 @@ def build():
     P = kit.Piece("WrenBot")
     P.hair = 0  # kit_unit.glb predates the kit's anti-flicker offset
     bones.clear()
+    if legs == "strider":
+        J.update(STRIDER_J)
 
+    if body:
+        upper_body(scene)
+    for s, side in ((1, "L"), (-1, "R")):
+        if legs == "stock":
+            stock_leg(s, side)
+        elif legs == "strider":
+            strider_leg(s, side)
+
+    # ---- one mesh, rigid weights ------------------------------------------------
+    return join()
+
+
+def upper_body(scene):
     # hips: a pelvis block between two hip housings, cable loom in front
     P.box((0, 0.005, 0.715), (0.21, 0.20, 0.13), JOINT, 0.025, 2)
     P.box((0, -0.098, 0.715), (0.13, 0.02, 0.10), SHELL, 0.010, 2)
@@ -234,34 +395,38 @@ def build():
         P.box((s * 0.322, -0.058, 0.560), (0.022, 0.026, 0.050), JOINT, 0.006, 1, rx(-24))
         P.box((s * 0.318, -0.070, 0.525), (0.019, 0.019, 0.040), RUBBER, 0.005, 1, rx(6))
         on("forearm." + side)
-        # leg: hip and knee housings, plates over the bone, pistons, a treaded foot
-        x = s * 0.12
-        disc((x, 0, 0.68), (1, 0, 0), 0.062, 0.095, JOINT)
-        P.cyl((x, 0, 0.635), (x, 0, 0.42), 0.032, STEEL, n=20)
-        P.box((x, -0.028, 0.535), (0.105, 0.052, 0.165), PLATE, 0.018, 2)
-        P.box((x + s * 0.050, 0.008, 0.540), (0.018, 0.085, 0.130), SHELL, 0.007, 2)
-        P.box((x, -0.056, 0.535), (0.055, 0.006, 0.085), JOINT, 0.002, 1)
-        piston((x, 0.048, 0.640), (x, 0.044, 0.415), 0.012)
-        on("thigh." + side)
-        disc((x, 0, 0.38), (1, 0, 0), 0.054, 0.090, JOINT)
-        P.box((x, -0.056, 0.385), (0.072, 0.020, 0.072), PLATE, 0.009, 2)
-        P.cyl((x, 0, 0.335), (x, 0, 0.150), 0.050, SHELL, r2=0.070, n=24, bevel=0.008, seg=2)
-        P.box((x, -0.062, 0.240), (0.060, 0.016, 0.125), PLATE, 0.007, 2, rx(-6))
-        P.ring((x, 0, 0.150), (0, 0, 1), 0.066, 0.008, JOINT, 24, 6)
-        for i in range(4):
-            P.box((x, 0.064, 0.205 + i * 0.022), (0.058, 0.010, 0.009), JOINT, 0.0, 1, rx(6))
-        P.cyl((x, 0, 0.155), (x, 0, 0.085), 0.030, STEEL, n=18)
-        on("shin." + side)
-        disc((x, 0, 0.082), (1, 0, 0), 0.036, 0.085, JOINT)
-        P.box((x, -0.045, 0.048), (0.135, 0.235, 0.046), SHELL, 0.018, 2)
-        P.box((x, -0.150, 0.040), (0.128, 0.060, 0.036), PLATE, 0.012, 2)
-        P.box((x, 0.062, 0.050), (0.095, 0.050, 0.055), JOINT, 0.012, 2)
-        P.box((x, -0.045, 0.014), (0.146, 0.262, 0.028), RUBBER, 0.007, 2)
-        for i in range(7):
-            P.box((x, -0.150 + i * 0.036, 0.004), (0.148, 0.014, 0.008), RUBBER, 0.0)
-        on("foot." + side)
 
-    # ---- one mesh, rigid weights ------------------------------------------------
+
+def stock_leg(s, side):
+    # leg: hip and knee housings, plates over the bone, pistons, a treaded foot
+    x = s * 0.12
+    disc((x, 0, 0.68), (1, 0, 0), 0.062, 0.095, JOINT)
+    P.cyl((x, 0, 0.635), (x, 0, 0.42), 0.032, STEEL, n=20)
+    P.box((x, -0.028, 0.535), (0.105, 0.052, 0.165), PLATE, 0.018, 2)
+    P.box((x + s * 0.050, 0.008, 0.540), (0.018, 0.085, 0.130), SHELL, 0.007, 2)
+    P.box((x, -0.056, 0.535), (0.055, 0.006, 0.085), JOINT, 0.002, 1)
+    piston((x, 0.048, 0.640), (x, 0.044, 0.415), 0.012)
+    on("thigh." + side)
+    disc((x, 0, 0.38), (1, 0, 0), 0.054, 0.090, JOINT)
+    P.box((x, -0.056, 0.385), (0.072, 0.020, 0.072), PLATE, 0.009, 2)
+    P.cyl((x, 0, 0.335), (x, 0, 0.150), 0.050, SHELL, r2=0.070, n=24, bevel=0.008, seg=2)
+    P.box((x, -0.062, 0.240), (0.060, 0.016, 0.125), PLATE, 0.007, 2, rx(-6))
+    P.ring((x, 0, 0.150), (0, 0, 1), 0.066, 0.008, JOINT, 24, 6)
+    for i in range(4):
+        P.box((x, 0.064, 0.205 + i * 0.022), (0.058, 0.010, 0.009), JOINT, 0.0, 1, rx(6))
+    P.cyl((x, 0, 0.155), (x, 0, 0.085), 0.030, STEEL, n=18)
+    on("shin." + side)
+    disc((x, 0, 0.082), (1, 0, 0), 0.036, 0.085, JOINT)
+    P.box((x, -0.045, 0.048), (0.135, 0.235, 0.046), SHELL, 0.018, 2)
+    P.box((x, -0.150, 0.040), (0.128, 0.060, 0.036), PLATE, 0.012, 2)
+    P.box((x, 0.062, 0.050), (0.095, 0.050, 0.055), JOINT, 0.012, 2)
+    P.box((x, -0.045, 0.014), (0.146, 0.262, 0.028), RUBBER, 0.007, 2)
+    for i in range(7):
+        P.box((x, -0.150 + i * 0.036, 0.004), (0.148, 0.014, 0.008), RUBBER, 0.0)
+    on("foot." + side)
+
+
+def join():
     dg = bpy.context.evaluated_depsgraph_get()
     for obj, bone in zip(P.parts, bones, strict=True):
         me = bpy.data.meshes.new_from_object(obj.evaluated_get(dg))  # bakes the bevels, keeps their normals
@@ -410,7 +575,24 @@ def export(body, out, preview=None):
     print("UNIT written:", os.path.normpath(out), os.path.getsize(out), "bytes")
 
 
+def strider(out_dir, preview=None):
+    export(build("strider"), os.path.join(out_dir, "unit_strider.glb"), preview)
+    ob = build("strider", body=False)
+    ob.name = ob.data.name = "StriderLegs"
+    ob.vertex_groups.clear()
+    ob.data.calc_loop_triangles()
+    path = os.path.join(out_dir, "strider_legs.glb")
+    bpy.ops.object.select_all(action="DESELECT")
+    ob.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=os.path.normpath(path), export_format="GLB", use_selection=True, export_yup=True,
+                              export_apply=False, export_animations=False, export_tangents=False)
+    print("LEGS triangles:", len(ob.data.loop_triangles), "bytes", os.path.getsize(path))
+
+
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    if "--strider" in args:
+        strider(os.path.dirname(OUT), args[args.index("--preview") + 1] if "--preview" in args else None)
+        sys.exit(0)
     export(build(), os.path.abspath(args[args.index("--out") + 1]) if "--out" in args else OUT,
            args[args.index("--preview") + 1] if "--preview" in args else None)
