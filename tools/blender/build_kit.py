@@ -76,6 +76,8 @@ def box_uv(me):  # projected from the closest axis, in metres per the material's
 
 
 class Piece:
+    hair = 0.00063  # see box(); 0 for a model made before there was one
+
     def __init__(self, name):
         self.name, self.parts = name, []
 
@@ -96,7 +98,7 @@ class Piece:
     def box(self, c, s, mat, bevel=0.006, seg=2, rot=None):
         # Parts often end in the same plane, and two faces in one plane flicker (tools/check_coplanar.py):
         # each part is a hair larger than the one before, 0 to 3.8 mm.
-        hair = 0.00063 * (len(self.parts) % 7)
+        hair = self.hair * (len(self.parts) % 7)
         s = tuple(v + 2 * hair if v > 0 else v for v in s)
         bpy.ops.mesh.primitive_cube_add(size=1)
         ob = bpy.context.active_object

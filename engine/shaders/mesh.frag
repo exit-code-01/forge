@@ -685,7 +685,7 @@ void main() {
         emissive *= texels.emissive;
     }
     if ((mat.flags.x & kMatSheet) == 0u) {
-        emissive += vEmissive.rgb;
+        emissive = max(emissive + vEmissive.rgb, vec3(0.0)); // (below 0 it puts a thing's own lights out)
     }
 
     vec3 toCamera = frame.cameraPos.xyz - vWorldPos;
