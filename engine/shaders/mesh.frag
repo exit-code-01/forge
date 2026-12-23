@@ -564,6 +564,9 @@ void main() {
         opacity = mix(opacity, max(opacity, kRimOpacity), rim);
         vec2 env = environmentBrdf(clamp(dot(n, v), 0.0, 1.0), roughness);
         vec3 mirrored = f0 * env.x + env.y;
+        if (roughness > 0.98) {
+            mirrored = vec3(0.0); // mist mirrors nothing (its card would show)
+        }
         covered = 1.0 - (1.0 - opacity) * (1.0 - dot(mirrored, vec3(1.0 / 3.0)));
         covered = min(covered, 0.97); // never all: see the end
         color = lightPane(n, geoNormal, v, viewDist, albedo * (opacity * (1.0 - metallic)), f0,

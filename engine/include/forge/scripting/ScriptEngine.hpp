@@ -260,6 +260,7 @@ public:
     // Controls to show now, by action ("move", "jump"...): the host draws the keys or
     // buttons of the device in use. Empty: none.
     std::function<void(const std::vector<std::string>& actions)> onTeach;
+    std::function<void(const std::vector<std::string>& lines)> onSetConsole; // in scenes only
     std::function<void(float alpha)> onSetFade;                       // 0..1 black over the scene
     std::function<bool()> onIsDev;                                    // FORGE_DEV set (dev tools)
     std::function<void(float meters)> onSetViewDistance;              // camera far plane

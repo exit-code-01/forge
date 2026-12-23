@@ -20,6 +20,7 @@ import json
 import math
 import os
 import random
+import random
 import struct
 import sys
 import tempfile
@@ -44,6 +45,8 @@ kit.MATS.update({
     DAM: ((0.78, 0.77, 0.73), 0.9, 0.0, 2.5, None),
     "pbr_bark": ((0.30, 0.23, 0.17), 0.95, 0.0, 1.0, None),
     "srf_lamp_blue": ((0.10, 0.28, 1.0), 0.4, 0.0, 1.0, (0.1, 0.35, 1.0)),
+    "pod_glass": ((0.62, 0.74, 0.80), 0.1, 0.0, 1.0, None),
+    "pod_mist": ((0.60, 0.66, 0.70), 1.0, 0.0, 1.0, None),
     "srf_daylight": ((0.85, 0.92, 1.0), 0.6, 0.0, 1.0, (0.8, 0.9, 1.0)),
     "emit_warm": ((1.0, 0.86, 0.66), 0.4, 0.0, 1.0, (1.0, 0.62, 0.28)),
     "pbr_wood_end": ((0.42, 0.33, 0.24), 0.9, 0.0, 0.6, None),
@@ -1942,6 +1945,104 @@ def gantry():  # a beam across the gorge (12.8 m, along x) with hoist and hook, 
     return p.build()
 
 
+POD_SHARDS = 26
+
+
+def arc(p, r, z, a0, a1, w, mat, n=22):  # a flat steel band on a circle; angle 0 is the front (+Y)
+    for k in range(n):
+        u, v = (math.radians(a0 + (a1 - a0) * (k + j) / n) for j in (0, 1))
+        p.beam((r * math.sin(u), r * math.cos(u), z), (r * math.sin(v), r * math.cos(v), z), 0.035, mat, w)
+
+
+def pod():  # a tube one stands in: foot, back, head piece. Front is +Y (engine -Z), the wall is behind
+    p = Prop("kit_pod")
+    p.cyl((0, 0, 0), (0, 0, 0.10), 0.64, DARK, n=44, bevel=0.02, seg=2)
+    p.cyl((0, 0, 0.10), (0, 0, 0.15), 0.56, METAL, n=44, bevel=0.01)
+    p.cyl((0, 0, 0.15), (0, 0, 0.158), 0.42, "pbr_diamond_plate", n=36)
+    p.cyl((0, 0, 2.46), (0, 0, 2.86), 0.62, DARK, n=44, bevel=0.03, seg=2)
+    p.cyl((0, 0, 2.42), (0, 0, 2.46), 0.56, METAL, n=44, bevel=0.01)
+    p.cyl((0, 0, 2.86), (0, 0, 2.98), 0.30, METAL, n=28, bevel=0.02, seg=2)
+    p.box((0, -0.50, 1.28), (0.46, 0.20, 2.30), DARK, 0.03, 2)
+    p.box((0, -0.385, 1.28), (0.26, 0.05, 2.10), METAL, 0.01, 1)
+    for z in (0.55, 0.95, 1.35, 2.05):  # ribs of the back
+        p.box((0, -0.37, z), (0.40, 0.045, 0.055), STEEL, 0.008, 1)
+    p.box((0, -0.335, 1.66), (0.24, 0.06, 0.30), RUBBER, 0.025, 2)
+    for s in (-1, 1):
+        p.cyl((s * 0.545, -0.12, 0.15), (s * 0.545, -0.12, 2.42), 0.032, STEEL, n=14)
+        p.box((s * 0.50, -0.30, 1.28), (0.06, 0.22, 2.26), METAL, 0.012, 1)
+        for z in (0.86, 1.30):  # open clamps
+            for k in range(5):
+                a0, a1 = math.radians(200 + k * 24), math.radians(224 + k * 24)
+                c = Vector((s * 0.20, -0.22, z))
+                e = lambda a: c + Vector((s * 0.10 * math.cos(a), 0.10 * math.sin(a) + 0.02, 0))
+                p.beam(e(a0), e(a1), 0.022, STEEL, 0.05)
+        for k in range(3):  # hoses from the head piece to the wall
+            x = s * (0.18 + 0.13 * k)
+            q = [Vector((x, -0.30, 2.84)), Vector((x, -0.42, 3.02 + 0.03 * k)), Vector((x * 1.04, -0.58, 3.02 + 0.03 * k)), Vector((x * 1.06, -0.66, 2.80))]
+            for a, b in zip(q, q[1:]):
+                p.cyl(a, b, 0.028 - 0.004 * k, RUBBER, n=10)
+    for k in range(10):  # bolts round the foot
+        a = math.radians(36 * k + 18)
+        p.cyl((0.60 * math.sin(a), 0.60 * math.cos(a), 0.10), (0.60 * math.sin(a), 0.60 * math.cos(a), 0.118), 0.018, STEEL, n=6)
+    p.box((0, 0.605, 2.66), (0.30, 0.05, 0.27), METAL, 0.012, 2)  # plate for the number
+    return p.build()
+
+
+def pod_glass():  # the sliding front: 210 degrees of glass between two steel bands
+    p = Prop("kit_pod_glass")
+    n, r = 30, 0.545
+    q = [(r * math.sin(math.radians(-105 + 210 * k / n)), r * math.cos(math.radians(-105 + 210 * k / n))) for k in range(n + 1)]
+    p.mesh([Vector((x, y, z)) for z in (0.20, 2.40) for x, y in q], [(k, k + 1, n + 2 + k, n + 1 + k) for k in range(n)], "pod_glass")
+    for z in (0.19, 2.40):
+        arc(p, r, z, -105, 105, 0.045, STEEL)
+    return p.build()
+
+
+def pod_glass_broken():  # what is left of one
+    p = Prop("kit_pod_glass_broken")
+    rnd, n, r = random.Random(3), POD_SHARDS, 0.545
+    for low in (True, False):
+        for k in range(n):
+            a0, a1 = (math.radians(-105 + 210 * (k + j) / n) for j in (0, 1))
+            mid = abs(k - n * 0.5) / n
+            t0, t1 = (0.10 + rnd.random() * 0.35 + (0.9 if low else 0.6) * mid for _ in (0, 1))
+            z, s = (0.20, 1) if low else (2.40, -1)
+            v = [Vector((r * math.sin(a), r * math.cos(a), h)) for a, h in ((a0, z), (a1, z), (a1, z + s * t1), (a0, z + s * t0))]
+            p.mesh(v, [(0, 1, 2, 3)], "pod_glass")
+    arc(p, r, 0.19, -105, 105, 0.045, STEEL)
+    arc(p, r, 2.40, -105, 105, 0.045, STEEL)
+    return p.build()
+
+
+def pod_mist():  # what stands between the glass and whoever is in there
+    p = Prop("kit_pod_mist")
+    n, r = 28, 0.44
+    q = [(r * math.sin(2 * math.pi * k / n), r * math.cos(2 * math.pi * k / n)) for k in range(n)]
+    p.mesh([Vector((x, y, z)) for z in (0.17, 2.41) for x, y in q], [(k, (k + 1) % n, n + (k + 1) % n, n + k) for k in range(n)], "pod_mist")
+    return p.build()
+
+
+def pod_ring():  # the light round the foot and under the head; its colour is set by the game
+    p = Prop("kit_pod_ring")
+    for z in (0.175, 2.395):
+        arc(p, 0.49, z, -180, 180, 0.02, "pbr_painted_metal.state", 40)
+    return p.build()
+
+
+def pod_number(k):
+    def make():
+        p = Prop("kit_pod_n%d" % k)
+        w, h, y = 0.055, 0.075, 0.634
+        seg = {"a": ((-w, h), (w, h)), "b": ((w, h), (w, 0)), "c": ((w, 0), (w, -h)), "d": ((-w, -h), (w, -h)),
+               "e": ((-w, 0), (-w, -h)), "f": ((-w, h), (-w, 0)), "g": ((-w, 0), (w, 0))}
+        # (seen from the front, +X is on the left)
+        for s in {1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd", 6: "afgedc", 7: "abc"}[k]:
+            (x0, z0), (x1, z1) = seg[s]
+            p.beam((-x0, y, 2.66 + z0), (-x1, y, 2.66 + z1), 0.018, "pbr_painted_metal.white", 0.006)
+        return p.build()
+    return make
+
+
 def dock():  # floating dock 2.6 x 2.2 m, deck at z = 0.15 (the collider is 0.3 thick around 0), sleeves for the guide poles
     p = Prop("spl_dock")
     for y in (-0.74, 0.74):  # steel floats
@@ -2459,6 +2560,8 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
+    "kit_pod": hard(pod), "kit_pod_glass": hard(pod_glass), "kit_pod_glass_broken": hard(pod_glass_broken), "kit_pod_mist": hard(pod_mist), "kit_pod_ring": hard(pod_ring),
+    **{"kit_pod_n%d" % k: hard(pod_number(k)) for k in range(1, 8)},
     "spl_gantry": hard(gantry), "spl_dock": hard(dock), "spl_striker": hard(striker), "spl_tunnel": hard(tunnel), "spl_portal": hard(portal), "spl_railcar": hard(railcar),
     "srf_shaft": hard(lift_shaft), "srf_sheave": hard(sheave), "srf_counterweight": hard(counterweight), "srf_yard_door": hard(yard_door),
     "srf_lamp_lens": hard(lamp_lens), "srf_pole": hard(pole), "srf_feeder": hard(feeder), "srf_bench_frame": hard(bench_frame),

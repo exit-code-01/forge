@@ -136,7 +136,7 @@ function SURFACE_DRESS(K)
 
     -- ---- the relay station and the camp
     put("srf_relay_unit", 405.5, 0, -6.4, 180, 0.8, { 1.2, 0.96, 0.8, 0.96 })
-    put("srf_dish", 401.4, 24.5, -4.3, 160, 0.55, nil)
+    -- (the big dish on the tower turns: story.lua)
     put("srf_generator", 410.8, 0, 13.6, 90, 0.8, { 0.84, 0.64, 1.12, 0.64 })
     put("srf_barrels", 390.6, 0, 12.4, 30, 1.0, { 0.76, 0.53, 0.68, 0.53, turn = true })
     put("srf_barrel", 388.8, 0, 13.6, 0, 1.0, { 0.32, 0.47, 0.32, 0.47 })

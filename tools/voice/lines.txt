@@ -4,6 +4,8 @@
 
 @ KEEPER 0.00
 r0.in | Good morning, Seven. Do not be afraid. I will take care of you.
+r0.step | Step out. Slowly. There is time.
+r0.pods | The others were not ready. You are.
 r0.h1 | There is a crate in here with you. You are stronger than you look.
 r0.h2 | The door listens to the plate in the floor. The plate listens to weight.
 r0.h3 | Take hold of the crate, carry it to the plate, and let go.

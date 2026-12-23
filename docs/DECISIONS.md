@@ -1938,5 +1938,18 @@ Settings has four pages. The Controls page names what the player has learnt and 
 sealed row for the rest. Brightness is a power applied last in `composite.frag`; the
 interface is drawn after it and does not change, so its test marks apply it themselves.
 
+**Name and first scene.** The game is called SAFEKEEPING (working title; VAULT stays the name
+in the code). Its lettering is drawn stroke by stroke, so it can write itself and let the
+letters KEEP glow alone. UNIT-7 wakes in the middle one of seven glass tubes on the back
+wall of the first room: boot lines (`forge.hud.set_console`), eyes, glass, fog, two steps.
+Fog is a soft card (`fog_puff`): see-through surfaces rougher than 0.98 mirror nothing, or
+the card's empty corners would show.
+
+**Round the valley.** Two rings of mountains, fog banks between them and a rough far dam
+(`tools/gen_far.py`), only in place while the player is in the valley, since the rail tunnel
+of the next level runs through the same space. View distance there is 400 m. When the relay
+is sent, KEEPER runs as packets of light through a trunk cable, the dish turns and the fog
+opens on the dam: each level is meant to end by opening the view toward the next.
+
 **Not done.** Controller input (prompts already know the Xbox buttons), HDR output, a live
 scene in use, a title scene that follows the player's progress.

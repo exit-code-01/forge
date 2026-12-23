@@ -2,6 +2,7 @@
 #include "GameUi.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <filesystem>
@@ -276,10 +277,8 @@ void GameUi::missionPanel(ImDrawList* draw, float right, float top, const std::s
 
 void GameUi::subtitle(ImDrawList* draw, ImVec2 display, const std::string& speaker,
                       const std::string& text, float alpha, float size, float lift) const {
-    const ImVec2 ws =
-        speaker.empty() ? ImVec2{0.0f, 0.0f} : measure(m_semibold, size, speaker + "   ");
-    // Broken into rows at words, none wider than 62 % of the screen, all of them level.
-    const float most = display.x * 0.62f - ws.x;
+    // Broken into rows at words, none wider than 56 % of the screen, all about as long.
+    const float most = display.x * 0.56f;
     const float whole = measure(m_regular, size, text).x;
     const float want =
         whole <= most ? most : std::min(most, whole / std::ceil(whole / most) * 1.12f);
@@ -297,19 +296,23 @@ void GameUi::subtitle(ImDrawList* draw, ImVec2 display, const std::string& speak
     for (const std::string& r : rows) {
         widest = std::max(widest, measure(m_regular, size, r).x);
     }
-    const float pitch = size * 1.32f;
-    const float tall = pitch * static_cast<float>(rows.size());
-    const float x = (display.x - ws.x - widest) * 0.5f;
-    float y = display.y - 72.0f - lift - tall;
-    band(draw, display.x * 0.5f, y - 7.0f, {ws.x + widest + 10.0f, tall + 12.0f}, alpha);
+    const float pitch = size * 1.34f;
+    const float head = speaker.empty() ? 0.0f : size * 1.15f;
+    const float tall = pitch * static_cast<float>(rows.size()) + head;
+    float y = display.y - 70.0f - lift - tall;
+    band(draw, display.x * 0.5f, y - 8.0f, {widest + 40.0f, tall + 14.0f}, 0.62f * alpha);
     if (!speaker.empty()) {
         const ImU32 color = speaker == "WREN"    ? rgba(150, 226, 168, alpha)
                             : speaker == "SPARK" ? blue(alpha)
                                                  : amber(alpha);
-        write(draw, m_semibold, size, {x, y}, color, speaker);
+        const float small = size * 0.62f;
+        const float w = measure(m_semibold, small, speaker, 3.4f).x;
+        write(draw, m_semibold, small, {(display.x - w) * 0.5f, y}, color, speaker, 3.4f);
+        y += head;
     }
     for (const std::string& r : rows) {
-        write(draw, m_regular, size, {x + ws.x, y}, white(0.97f * alpha), r);
+        const float w = measure(m_regular, size, r).x;
+        write(draw, m_regular, size, {(display.x - w) * 0.5f, y}, white(0.98f * alpha), r);
         y += pitch;
     }
 }
@@ -332,6 +335,159 @@ float GameUi::toast(ImDrawList* draw, float centreX, float y, const std::string&
                         blue(0.85f * alpha));
     write(draw, m_semibold, 15.0f, {centreX - s.x * 0.5f, y}, blue(alpha), text);
     return s.y + 18.0f;
+}
+
+namespace {
+// The name, drawn as strokes: one list of points per stroke, y down, a letter 1 tall.
+struct Glyph {
+    float width;
+    std::vector<std::vector<ImVec2>> strokes;
+};
+const std::vector<Glyph>& nameGlyphs() {
+    static const Glyph kS{0.56f,
+                          {{{0.56f, 0.0f},
+                            {0.08f, 0.0f},
+                            {0.0f, 0.08f},
+                            {0.0f, 0.42f},
+                            {0.08f, 0.5f},
+                            {0.48f, 0.5f},
+                            {0.56f, 0.58f},
+                            {0.56f, 0.92f},
+                            {0.48f, 1.0f},
+                            {0.0f, 1.0f}}}};
+    static const Glyph kA{
+        0.60f,
+        {{{0.0f, 1.0f}, {0.0f, 0.13f}, {0.13f, 0.0f}, {0.47f, 0.0f}, {0.60f, 0.13f}, {0.60f, 1.0f}},
+         {{0.17f, 0.62f}, {0.43f, 0.62f}}}};
+    static const Glyph kF{0.52f,
+                          {{{0.52f, 0.0f}, {0.10f, 0.0f}, {0.0f, 0.10f}, {0.0f, 1.0f}},
+                           {{0.17f, 0.5f}, {0.42f, 0.5f}}}};
+    static const Glyph kE{
+        0.52f,
+        {{{0.52f, 0.0f}, {0.08f, 0.0f}, {0.0f, 0.08f}, {0.0f, 0.92f}, {0.08f, 1.0f}, {0.52f, 1.0f}},
+         {{0.17f, 0.5f}, {0.42f, 0.5f}}}};
+    static const Glyph kK{
+        0.54f, {{{0.0f, 0.0f}, {0.0f, 1.0f}}, {{0.54f, 0.0f}, {0.16f, 0.5f}, {0.54f, 1.0f}}}};
+    static const Glyph kP{0.56f,
+                          {{{0.0f, 1.0f},
+                            {0.0f, 0.08f},
+                            {0.08f, 0.0f},
+                            {0.48f, 0.0f},
+                            {0.56f, 0.08f},
+                            {0.56f, 0.48f},
+                            {0.48f, 0.56f},
+                            {0.17f, 0.56f}}}};
+    static const Glyph kI{0.0f, {{{0.0f, 0.0f}, {0.0f, 1.0f}}}};
+    static const Glyph kN{0.58f,
+                          {{{0.0f, 1.0f}, {0.0f, 0.0f}},
+                           {{0.14f, 0.12f}, {0.44f, 0.88f}},
+                           {{0.58f, 0.0f}, {0.58f, 1.0f}}}};
+    static const Glyph kG{0.58f,
+                          {{{0.58f, 0.0f},
+                            {0.08f, 0.0f},
+                            {0.0f, 0.08f},
+                            {0.0f, 0.92f},
+                            {0.08f, 1.0f},
+                            {0.50f, 1.0f},
+                            {0.58f, 0.92f},
+                            {0.58f, 0.54f},
+                            {0.30f, 0.54f}}}};
+    static const std::vector<Glyph> kName{kS, kA, kF, kE, kK, kE, kE, kP, kI, kN, kG};
+    return kName; // SAFEKEEPING
+}
+constexpr float kLetterGap = 0.40f;
+} // namespace
+
+float GameUi::nameWidth(float tall) {
+    float w = -kLetterGap;
+    for (const Glyph& g : nameGlyphs()) {
+        w += g.width + kLetterGap;
+    }
+    return w * tall;
+}
+
+void GameUi::name(ImDrawList* draw, ImVec2 at, float tall, float drawn, float keep,
+                  float alpha) const {
+    const auto& name = nameGlyphs();
+    const float thick = std::max(tall * 0.055f, 1.6f);
+    float x = at.x;
+    for (size_t n = 0; n < name.size(); ++n) {
+        const bool inner = n >= 4 && n <= 7;                               // K E E P
+        const float order = std::abs(static_cast<float>(n) - 5.5f) / 5.5f; // from the middle out
+        const float done = std::clamp((drawn * 1.6f - order * 0.6f), 0.0f, 1.0f);
+        const float own = alpha * (inner ? 1.0f : 1.0f - 0.86f * keep);
+        const auto mixed = [&](float a, float b) { return a + (b - a) * (inner ? keep : 0.0f); };
+        for (const auto& stroke : name[n].strokes) {
+            float whole = 0.0f;
+            for (size_t k = 1; k < stroke.size(); ++k) {
+                whole += std::hypot(stroke[k].x - stroke[k - 1].x, stroke[k].y - stroke[k - 1].y);
+            }
+            float left = whole * done;
+            std::vector<ImVec2> line{{x + stroke[0].x * tall, at.y + stroke[0].y * tall}};
+            for (size_t k = 1; k < stroke.size() && left > 0.0f; ++k) {
+                const ImVec2 a = stroke[k - 1];
+                const ImVec2 b = stroke[k];
+                const float len = std::hypot(b.x - a.x, b.y - a.y);
+                const float u = std::min(left / len, 1.0f);
+                line.push_back(
+                    {x + (a.x + (b.x - a.x) * u) * tall, at.y + (a.y + (b.y - a.y) * u) * tall});
+                left -= len;
+            }
+            if (line.size() < 2 || done <= 0.0f) {
+                continue;
+            }
+            const int count = static_cast<int>(line.size());
+            if (inner && keep > 0.01f) {        // the glow
+                for (int g = 12; g >= 1; --g) { // many faint layers: no edge shows
+                    const float far = static_cast<float>(g) / 12.0f;
+                    draw->AddPolyline(line.data(), count,
+                                      amber(0.030f * (1.15f - far) * keep * alpha), 0,
+                                      thick * (1.0f + 9.0f * far));
+                }
+            }
+            draw->AddPolyline(line.data(), count,
+                              rgba(static_cast<int>(mixed(236, 255)),
+                                   static_cast<int>(mixed(240, 186)),
+                                   static_cast<int>(mixed(243, 92)), own),
+                              0, thick);
+        }
+        x += (name[n].width + kLetterGap) * tall;
+    }
+}
+
+void GameUi::titleCard(ImDrawList* draw, ImVec2 display, float seconds) const {
+    const auto ramp = [&](float a, float b) {
+        const float t = std::clamp((seconds - a) / (b - a), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float tall = display.y * 0.105f * (1.0f + 0.012f * seconds); // it comes closer
+    const float w = nameWidth(tall);
+    // Drawn, then KEEP alone in amber, then all of it once more, and gone.
+    const float keep = ramp(2.3f, 2.7f) * (1.0f - ramp(4.0f, 4.6f));
+    const float alpha = 1.0f - ramp(5.2f, 6.0f);
+    name(draw, {(display.x - w) * 0.5f, (display.y - tall) * 0.5f}, tall, ramp(0.2f, 2.2f), keep,
+         alpha);
+}
+
+void GameUi::menuName(float tall) const {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    name(ImGui::GetWindowDrawList(), at, tall, 1.0f, 0.0f, 0.96f);
+    ImGui::Dummy({nameWidth(tall), tall + 30.0f});
+}
+
+void GameUi::console(ImDrawList* draw, ImVec2 display,
+                     const std::vector<std::string>& lines) const {
+    float y = display.y * 0.60f;
+    for (const std::string& l : lines) {
+        const auto bar = l.find('|'); // name|value: two columns
+        write(draw, m_semibold, 13.0f, {display.x * 0.07f, y}, amber(0.88f), l.substr(0, bar), 2.6f,
+              false);
+        if (bar != std::string::npos) {
+            write(draw, m_regular, 13.0f, {display.x * 0.07f + 178.0f, y}, amber(0.70f),
+                  l.substr(bar + 1), 2.6f, false);
+        }
+        y += 21.0f;
+    }
 }
 
 void GameUi::nameCard(ImDrawList* draw, ImVec2 display, float at) const {
@@ -389,6 +545,7 @@ void GameUi::controlList(const std::string& known, bool pad) const {
 }
 
 void GameUi::beginMenuStyle(ImVec2 display, bool bare) const {
+    m_bare = bare;
     ImDrawList* back = ImGui::GetBackgroundDrawList();
     const ImU32 edge = rgba(3, 5, 7, 0.80f);
     const ImU32 mid = rgba(3, 5, 7, 0.42f);
@@ -417,7 +574,7 @@ void GameUi::beginMenuStyle(ImVec2 display, bool bare) const {
     ImGui::PushStyleColor(ImGuiCol_Text, white(0.95f));
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, white(0.46f));
     ImGui::PushStyleColor(ImGuiCol_Button, rgba(255, 255, 255, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, amber(0.075f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, amber(bare ? 0.0f : 0.075f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, amber(0.18f));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, white(0.03f));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, amber(0.075f));
@@ -461,6 +618,19 @@ void GameUi::menuRowText(const std::string& label, bool selected, bool enabled) 
     const std::string first = label.substr(0, newline);
     const auto gap = first.find("    ");
     const std::string left = first.substr(0, gap);
+    if (m_bare) { // the title: capitals, wide apart, nothing else
+        std::string wide = left;
+        std::transform(wide.begin(), wide.end(), wide.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+        const float tall = measure(m_regular, 15.0f, "X").y;
+        write(draw, selected ? m_semibold : m_regular, 15.0f,
+              {a.x + (selected ? 20.0f : 14.0f), (a.y + b.y - tall) * 0.5f},
+              white(!enabled   ? 0.28f
+                    : selected ? 1.0f
+                               : 0.62f),
+              wide, 3.6f);
+        return;
+    }
     const float size = 17.0f;
     const float h = measure(m_regular, size, "X").y;
     const float y = newline == std::string::npos ? (a.y + b.y - h) * 0.5f : a.y + 9.0f;

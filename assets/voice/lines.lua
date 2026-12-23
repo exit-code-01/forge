@@ -1,6 +1,8 @@
 -- Written by tools/voice/record.py from tools/voice/lines.txt. s: speaker, d: seconds, t: text.
 VOICE_LINES = {
   ["r0.in"] = { s = "KEEPER", d = 4.31, t = "Good morning, Seven. Do not be afraid. I will take care of you." },
+  ["r0.step"] = { s = "KEEPER", d = 2.93, t = "Step out. Slowly. There is time." },
+  ["r0.pods"] = { s = "KEEPER", d = 3.05, t = "The others were not ready. You are." },
   ["r0.h1"] = { s = "KEEPER", d = 4.16, t = "There is a crate in here with you. You are stronger than you look." },
   ["r0.h2"] = { s = "KEEPER", d = 4.77, t = "The door listens to the plate in the floor. The plate listens to weight." },
   ["r0.h3"] = { s = "KEEPER", d = 4.0, t = "Take hold of the crate, carry it to the plate, and let go." },

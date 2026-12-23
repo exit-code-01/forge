@@ -608,6 +608,15 @@ void ScriptEngine::bindScene() {
             onSetLids(open);
         }
     });
+    hudTable.set_function("set_console", [this](const sol::table& rows) {
+        std::vector<std::string> lines;
+        for (size_t i = 1; i <= rows.size(); ++i) {
+            lines.push_back(rows.get<std::string>(i));
+        }
+        if (onSetConsole) {
+            onSetConsole(lines);
+        }
+    });
     hudTable.set_function("teach", [this](const sol::table& names) {
         std::vector<std::string> actions;
         for (size_t i = 1; i <= names.size(); ++i) {

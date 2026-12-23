@@ -759,11 +759,12 @@ int main() {
         if (!sizeEnv.empty() && !sized) {
             FORGE_WARN("FORGE_SIZE '{}' is not WIDTHxHEIGHT; ignored", sizeEnv);
         }
-        forge::Window window({.title = envOr("FORGE_TITLE", "Forge Sandbox"),
-                              .width = windowW,
-                              .height = windowH,
-                              .fullscreen = settings.fullscreen && !devMode && !autoPlay && !sized,
-                              .decorated = !sized});
+        forge::Window window(
+            {.title = envOr("FORGE_TITLE", devMode ? "Forge Sandbox" : "Safekeeping"),
+             .width = windowW,
+             .height = windowH,
+             .fullscreen = settings.fullscreen && !devMode && !autoPlay && !sized,
+             .decorated = !sized});
 
         // FORGE_GFX, FORGE_AA and FORGE_SCALE override those settings for this run
         // only, like FORGE_VSYNC; FORGE_GPU picks a GPU by part of its name (ADR-038).
@@ -1184,6 +1185,7 @@ int main() {
             bool on = false;   // this frame's picture is one
             float bars = 0.0f;
             float lids = 1.0f;
+            std::vector<std::string> console; // what UNIT-7 reads inside its eye
         } cinema;
         struct Lesson { // controls shown at the bottom, by action (ADR-039)
             std::vector<std::string> wanted, shown;
@@ -1221,6 +1223,9 @@ int main() {
         };
         // The name card before the title: seconds it has been up, below 0 = over.
         float cardTime = autoPlay ? -1.0f : 0.0f;
+        // Then the name writes itself; below 0 = not yet, above kNameSeconds = over.
+        constexpr float kNameSeconds = 6.2f;
+        float nameTime = autoPlay ? kNameSeconds : -1.0f;
         MenuScreen menuScreen = MenuScreen::Main;
         int menuSel = 0;
         int confirmSlot = -1;  // Save screen: slot awaiting the overwrite yes/no
@@ -1741,6 +1746,9 @@ int main() {
             cinema.shot = true;
         };
         script.onSetLids = [&](float open) { cinema.lids = std::clamp(open, 0.0f, 1.0f); };
+        script.onSetConsole = [&](const std::vector<std::string>& lines) {
+            cinema.console = lines;
+        };
         script.onTeach = [&](const std::vector<std::string>& actions) { lesson.wanted = actions; };
         script.onSetBars = [&](float amount) { cinema.bars = std::clamp(amount, 0.0f, 1.0f); };
         script.onSay = [&](const std::string& speaker, const std::string& text, float seconds,
@@ -2370,6 +2378,7 @@ int main() {
                         const ImVec2 all = io.DisplaySize;
                         draw->AddRectFilled({0.0f, 0.0f}, {all.x, barTall}, IM_COL32(0, 0, 0, 255));
                         draw->AddRectFilled({0.0f, all.y - barTall}, all, IM_COL32(0, 0, 0, 255));
+                        gameUi.console(draw, all, cinema.console);
                         gameUi.legend(
                             draw, {all.x - 104.0f, all.y - std::max(0.5f * barTall, 26.0f) - 8.0f},
                             {{"SPACE", "skip"}});
@@ -2516,7 +2525,31 @@ int main() {
                         openMenu(MenuScreen::SetupPicture);
                     }
                 }
-                if (playMode && gameState == GameState::Title && cardTime >= 0.0f) {
+                const bool writingName =
+                    cardTime < 0.0f && menuScreen == MenuScreen::Main && nameTime < kNameSeconds;
+                if (playMode && gameState == GameState::Title && writingName) {
+                    if (nameTime < 0.0f) {
+                        nameTime = 0.0f;
+                        audio.play("assets/sounds/whine_low.wav", 0.40f, 0.45f);
+                    }
+                    const float before = nameTime;
+                    nameTime += dt;
+                    if (before < 2.4f && nameTime >= 2.4f) { // KEEP
+                        audio.play("assets/sounds/gong.wav", 0.75f, 0.42f);
+                    }
+                    const ImVec2 all = ImGui::GetIO().DisplaySize;
+                    ImDrawList* draw = ImGui::GetForegroundDrawList();
+                    const float dark = std::clamp((kNameSeconds - nameTime) / 1.0f, 0.0f, 1.0f);
+                    draw->AddRectFilled({0.0f, 0.0f}, all,
+                                        IM_COL32(0, 0, 0, static_cast<int>(255.0f * dark)));
+                    gameUi.titleCard(draw, all, nameTime);
+                    if (nameTime > 0.3f && (input.wasKeyPressed(forge::Key::Space) ||
+                                            input.wasKeyPressed(forge::Key::Enter) ||
+                                            input.wasKeyPressed(forge::Key::Escape) ||
+                                            input.wasMousePressed(forge::MouseButton::Left))) {
+                        nameTime = kNameSeconds;
+                    }
+                } else if (playMode && gameState == GameState::Title && cardTime >= 0.0f) {
                     cardTime += dt;
                     constexpr float kCard = 4.2f;
                     const bool skip = input.wasKeyPressed(forge::Key::Space) ||
@@ -2885,7 +2918,7 @@ int main() {
                         gameState == GameState::Title && menuScreen == MenuScreen::Main;
                     gameUi.beginMenuStyle(io.DisplaySize, bareTitle);
                     if (bareTitle) {
-                        width = 360.0f;
+                        width = 420.0f;
                         ImGui::SetNextWindowPos({io.DisplaySize.x * 0.07f, io.DisplaySize.y * 0.5f},
                                                 ImGuiCond_Always, {0.0f, 0.5f});
                     } else {
@@ -2939,7 +2972,7 @@ int main() {
                             ImGui::Spacing();
                         }
                     } else if (gameState == GameState::Title) {
-                        gameUi.menuTitle("VAULT", true);
+                        gameUi.menuName(34.0f);
                     } else if (gameState == GameState::Paused) {
                         gameUi.menuTitle("Paused");
                     } else { // Won

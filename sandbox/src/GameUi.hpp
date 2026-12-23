@@ -54,6 +54,14 @@ public:
     // ---- Menus: style and backdrop around an ordinary ImGui window.
     // bare: no panel, dark only toward the left (the title, over the living picture).
     void beginMenuStyle(ImVec2 display, bool bare) const;
+    // The game's name as drawn strokes. drawn 0..1: how far the strokes have come; keep
+    // 0..1: only the letters KEEP are left, in amber.
+    void name(ImDrawList* draw, ImVec2 at, float tall, float drawn, float keep, float alpha) const;
+    [[nodiscard]] static float nameWidth(float tall);
+    void titleCard(ImDrawList* draw, ImVec2 display, float seconds) const; // about 6 s
+    void menuName(float tall) const;
+    // What UNIT-7 reads inside its own eye: short lines, lower left.
+    void console(ImDrawList* draw, ImVec2 display, const std::vector<std::string>& lines) const;
     // The card before the title; at: 0..1 through its time.
     void nameCard(ImDrawList* draw, ImVec2 display, float at) const;
     // Three marks on black, as dark as the game shows them at this brightness (a power).
@@ -81,6 +89,7 @@ private:
     ImFont* m_regular = nullptr;
     ImFont* m_semibold = nullptr;
     ImFont* m_light = nullptr;
+    mutable bool m_bare = false; // the menu being drawn has no panel
 };
 
 } // namespace sandbox

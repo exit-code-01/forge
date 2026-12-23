@@ -2354,6 +2354,7 @@ function onStart()
     if not roomsBuilt then
         buildRooms()
         dressFacility()
+        STORY.build()
     end
     -- Colour language (week 9): the host spawned the tutorial props before
     -- the law existed — retint them. red = locked, orange = interactable.
@@ -2562,6 +2563,7 @@ function onUpdate(dt)
     VOICE.clock = (VOICE.clock or 0.0) + dt
     VOICE.update(dt)
     CINEMA.update(dt)
+    STORY.update(dt, pp)
 
     -- ---- Checkpoints + void recovery (respawn player and lost crates) ----
     updateRespawn(pp)
@@ -2588,7 +2590,7 @@ function onUpdate(dt)
     else
         -- KEEPER speaks the hints; the written one appears with the last, plain one.
         local room = roomOf(pp.z)
-        VOICE.guide({ dt = dt, at = "r" .. room, solved = roomSolved(room), mark = progressMark(), place = pp })
+        if not CINEMA.active then VOICE.guide({ dt = dt, at = "r" .. room, solved = roomSolved(room), mark = progressMark(), place = pp }) end
         local h = ""
         if room == 18 or VOICE.hintShown == "r" .. room then h = roomHint(pp.z):gsub("^R%d+: ", "") end
         if bellThunks >= 3 and pp.z <= -139.4 and pp.z > -157.4 then

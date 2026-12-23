@@ -53,7 +53,7 @@ local SUR = { -- afternoon valley: sun in the south-east behind the head-house,
     zenith = vec3(0.10, 0.24, 0.72), horizon = vec3(0.46, 0.58, 0.80),
     ground = vec3(0.26, 0.25, 0.22), sunSize = 2.2, sunInt = 3.0, halo = 0.30,
     fog = vec3(0.48, 0.60, 0.80), fogD = 0.0026, exposure = 0.80, bloom = 0.30,
-    key = vec3(5.4, 5.0, 4.3), dir = vec3(0.55, 0.68, 0.46), far = 320,
+    key = vec3(5.4, 5.0, 4.3), dir = vec3(0.55, 0.68, 0.46), far = 400,
     amb = 0.06, music = 0.14, -- the HVAC bed drops to a far-off wind-like hush
     -- hemisphere ambient (ADR-033): blue sky light from above, a warm bounce
     -- off the sunlit valley floor from below. The facility keeps the
