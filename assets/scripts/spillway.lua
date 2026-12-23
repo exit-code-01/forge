@@ -605,7 +605,7 @@ end
 local function plateLoad(pp)
     local n = 0
     for _, c in ipairs(CRATES) do
-        if c.area == "w" and not held(c.name) then
+        if not held(c.name) then -- any crate counts: they all look alike, wherever they came from
             local at = forge.scene.getPosition(c.name)
             if math.abs(at.x - PLATE.x) < 1.6 and math.abs(at.z - PLATE.z) < 1.6 and at.y > 1.0 and at.y < 2.6 then
                 n = n + 1

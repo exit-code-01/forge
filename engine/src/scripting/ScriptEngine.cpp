@@ -15,6 +15,7 @@
 #include <cctype>
 #include <optional>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -70,6 +71,19 @@ ScriptEngine::ScriptEngine() : m_impl(std::make_unique<Impl>()) {
         [](const glm::vec3& a, const glm::vec3& b) { return a - b; },
         sol::meta_function::multiplication, [](const glm::vec3& a, float k) { return a * k; },
         "length", [](const glm::vec3& a) { return glm::length(a); });
+    // sol gives every usertype a __gc. Scripts make hundreds of vec3 per frame,
+    // and Lua needs two whole collections to free an object that has one: the
+    // garbage of each cycle counted as alive, so the heap DOUBLED every cycle
+    // (minutes in, hundreds of MB) and running the finalizers froze a frame for
+    // up to 0.4 s. A vec3 has nothing to destroy, so it needs none. (Lua looks
+    // for __gc when an object gets its metatable: none exists yet here.)
+    static_assert(std::is_trivially_destructible_v<glm::vec3>);
+    if (luaL_getmetatable(lua, sol::usertype_traits<glm::vec3>::metatable().c_str()) ==
+        LUA_TTABLE) {
+        lua_pushnil(lua);
+        lua_setfield(lua, -2, "__gc");
+    }
+    lua_pop(lua, 1);
 
     sol::table forge = lua.create_named_table("forge");
     forge.set_function("log", [](const std::string& message) { FORGE_INFO("[lua] {}", message); });

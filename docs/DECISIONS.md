@@ -1733,3 +1733,20 @@ read, but this setting in it had no effect, so the check recorded under R5 prove
 `VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1` and
 `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`. With them a
 barrier removed on purpose is reported, and all passes, R5's included, run clean.
+
+### Script memory: vec3 without a finalizer
+
+**Context.** In a 21-minute play session the game froze seven times, for 65 ms at first
+and up to 415 ms later, at moments when nothing happened. Lua's heap doubled with every
+collection (20, 39, 78, 154, 252 MB in seven simulated minutes); with the collector
+stopped the freezes were gone.
+
+**Decision.** sol2 gives every usertype a `__gc`. Lua frees an object with a finalizer
+only in the collection after the one that ran it, so each cycle's garbage (hundreds of
+`vec3` per frame) counted as alive and the next cycle started at twice the size, with all
+those finalizers called at once. `ScriptEngine` removes `__gc` from `vec3`'s metatable:
+the type is trivially destructible. A new value type that scripts create per frame needs
+the same.
+
+**Consequences.** The same seven minutes: heap at most 2 MB, worst frame 18 ms, no freeze.
+The bug is older than the graphics upgrade (vec3 has been a usertype since ADR-018).
