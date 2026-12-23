@@ -370,11 +370,14 @@ local function buildRelayRing()
     box("Door 9", vec3(0, 1.25, -119.4), vec3(2.2, 2.5, 0.32), "metal_red", true, false, "door")
     -- centre block seals the east side: the path is S lane -> W lane -> N lane
     box("R9 Block", vec3(2.4, 1.6, -112.4), vec3(8.8, 3.6, 4.0), "concrete", true)
+    -- up to the ceiling: a crate thrown over the block onto r3 opened the exit without the ring
+    box("R9 Block Up", vec3(2.4, 4.0, -112.4), vec3(8.8, 1.2, 4.0), "concrete", true)
     for gi, gz in ipairs({ -110.4, -114.4 }) do -- gated dividers across the W lane
         local id = "R9 Div" .. gi
         box(id .. " W", vec3(-6.0, 1.6, gz), vec3(1.6, 3.6, 0.4), "concrete", true)
         box(id .. " E", vec3(-2.8, 1.6, gz), vec3(1.6, 3.6, 0.4), "concrete", true)
         box(id .. " Top", vec3(-4.4, 3.0, gz), vec3(1.6, 0.8, 0.4), "concrete", true)
+        box(id .. " Up", vec3(-4.4, 4.0, gz), vec3(4.8, 1.2, 0.4), "concrete", true)
         box("Gate 9" .. (gi == 1 and "a" or "b"), vec3(-4.4, 1.25, gz), vec3(1.6, 2.5, 0.32),
             "metal_red", true, false, "door")
     end
@@ -947,6 +950,19 @@ local crateTrack = {} -- name -> {id, px..pz cur, qx..qz prev, vx..vz, ox..oz pr
 -- another location and its per-frame systems idle (state kept as it was).
 local ELSEWHERE_X = 150
 local TICK = 1.0 / 60.0 -- one physics step
+-- Outside every room and corridor? (A pit is inside: only the sides and the roof count.)
+local function outOfBounds(p)
+    if p.x > 200 or not FACILITY_ROOMS then return false end
+    for i, b in ipairs(FACILITY_ROOMS) do
+        if p.x > b[1] - 0.45 and p.x < b[2] + 0.45 and p.z > b[3] - 0.45 and p.z < b[4] + 0.45 and p.y < b[5] + 0.5 then return false end
+        local mid = i >= 16 and X or 0 -- the corridor to the next room
+        if math.abs(p.x - mid) < 1.9 and p.z <= b[3] + 0.5 and p.z > b[3] - 3.2 and p.y < 4.2 then return false end
+        if i == 15 and p.x > -9 and p.x < 6 and p.z <= b[3] + 0.5 and p.z > b[3] - 5.0 and p.y < 5.0 then return false end -- (the passage to R15 is offset)
+    end
+    return p.z > -272 -- (the lift and its shaft)
+end
+local outFor = {} -- crate -> seconds outside
+
 local function updateCrateTracking(dt)
     local ppx = forge.player.position().x
     local heldName = forge.player.holding()
@@ -968,6 +984,16 @@ local function updateCrateTracking(dt)
             if bid ~= 0 then tr.id = bid end -- 0 = unknown (not spawned yet)
         end
         tr.sfxT = math.max((tr.sfxT or 0) - dt, 0)
+        if heldName ~= c.name and drone.carrying ~= c.name and outOfBounds(at) then
+            outFor[c.name] = (outFor[c.name] or 0) + dt
+            if outFor[c.name] > 0.4 then
+                outFor[c.name] = nil
+                forge.log(string.format("crate %s left the building at (%.1f %.1f %.1f): sent home", c.name, at.x, at.y, at.z))
+                VAULT.sendHome(c)
+            end
+        else
+            outFor[c.name] = nil
+        end
         local elsewhere = math.abs(at.x - ppx) > ELSEWHERE_X
         local live = tr.id and drone.carrying ~= c.name and not elsewhere
         local v = live and forge.physics.velocity(tr.id) or nil

@@ -188,6 +188,10 @@ BodyId PhysicsWorld::addBox(const BoxDesc& desc) {
     JPH::BodyCreationSettings settings(
         shape, JPH::RVec3(desc.position.x, desc.position.y, desc.position.z), rotation, motion,
         isStatic ? layers::kNonMoving : layers::kMoving);
+    if (motion == JPH::EMotionType::Dynamic) {
+        // Swept, not stepped: a thrown crate covers 0.4 m a tick, as much as a wall is thick.
+        settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
+    }
     settings.mRestitution = desc.restitution;
     settings.mFriction = desc.friction;
     if (desc.lockRotation) {

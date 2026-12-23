@@ -109,7 +109,9 @@ function V.guide(s)
         if not s.solved then V.say(s.at .. ".in", { p = 2, once = true, after = first and 1.2 or 0.7 }) end
         return
     end
-    if s.solved and not g.solved then
+    -- (open for a second: a crate that only rolls over a plate opens nothing for good)
+    g.openFor = s.solved and (g.openFor or 0.0) + s.dt or 0.0
+    if s.solved and not g.solved and g.openFor > 1.0 then
         g.solved = true
         for i = #waiting, 1, -1 do if waiting[i].id:find(s.at .. ".h", 1, true) == 1 then table.remove(waiting, i) end end
         if now and now.id:find(s.at .. ".h", 1, true) == 1 then V.clear(0.15) end

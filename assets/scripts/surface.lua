@@ -643,16 +643,18 @@ end
 
 local function pinCell(cellName, quiet)
     local s = cellAtSeat(cellName)
-    if not s then -- restored from a save: take the first free seat
-        for _, cand in ipairs(SEATS) do
-            local taken = false
-            for _, seat in pairs(M().pinned) do if seat == cand.id then taken = true end end
-            if not taken then s = cand break end
-        end
-    end
+    -- Every cell belongs to the seat with its own number: put into another one, it slides over.
+    local put = s
+    for k, c in ipairs(CELLS) do if c.name == cellName then s = SEATS[k] end end
     if not s then return end
     M().pinned[cellName] = s.id
-    forge.scene.setPosition(cellName, s.seat)
+    M().glide = M().glide or {}
+    if put and put ~= s and not quiet then
+        M().glide[cellName] = { from = put.seat, t = 0.0 }
+        forge.audio.play_at("assets/sounds/whine_mid.wav", s.seat, 0.5, 1.2)
+    else
+        forge.scene.setPosition(cellName, s.seat)
+    end
     local i = tonumber(s.id:sub(-1))
     forge.scene.setEmissive("Srf Cable " .. i, vec3(1.4, 1.1, 0.15))
     if not quiet then
@@ -686,7 +688,14 @@ local function updatePins(dt)
     m.lockBeepT = math.max(m.lockBeepT - dt, 0)
     for name, sid in pairs(m.pinned) do
         local s = seatOf(sid)
-        if forge.player.holding() == name then
+        local gl = m.glide and m.glide[name]
+        if gl then
+            gl.t = gl.t + dt
+            local k = math.min(gl.t / 0.7, 1.0)
+            local e = k * k * (3 - 2 * k)
+            forge.scene.setPosition(name, vec3(gl.from.x + (s.seat.x - gl.from.x) * e, s.seat.y + 0.32 * math.sin(math.pi * k), gl.from.z + (s.seat.z - gl.from.z) * e))
+            if k >= 1.0 then m.glide[name] = nil forge.audio.play_at("assets/sounds/clunk.wav", s.seat, 1.0, 0.9) end
+        elseif forge.player.holding() == name then
             forge.player.drop()
             if m.lockBeepT <= 0 then
                 m.lockBeepT = 1.0
@@ -696,7 +705,7 @@ local function updatePins(dt)
         end
         local at = forge.scene.getPosition(name)
         local dx, dy, dz = at.x - s.seat.x, at.y - s.seat.y, at.z - s.seat.z
-        if dx * dx + dy * dy + dz * dz > 0.0004 then
+        if not gl and dx * dx + dy * dy + dz * dz > 0.0004 then
             forge.scene.setPosition(name, s.seat)
             local id = forge.scene.bodyId(name)
             if id ~= 0 then forge.physics.set_velocity(id, vec3(0, 0, 0)) end

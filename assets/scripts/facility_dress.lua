@@ -21,6 +21,8 @@ local ROOMS = {
     { -8.8, 2.8, -249.2, -231.6, 6.6 }, { -9.8, 3.8, -267.2, -251.6, 6.6 },
 }
 
+FACILITY_ROOMS = ROOMS -- (scene.lua: what lies outside all of them has left the building)
+
 -- Bottomless in the grey box: inner x0, x1, z0, z1. They get a lined shaft and a lit bottom, out of reach.
 local PITS = { { -4.8, 4.8, -169.4, -164.4 }, { -5.8, 5.8, -186.4, -179.4 } }
 local PIT_BOTTOM = -7
