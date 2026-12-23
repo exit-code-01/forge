@@ -114,6 +114,9 @@ chk("the followed places are on the map and compass", function()
     local found = false
     for _, m in ipairs(BOOK.view("map").map.marks) do found = found or (m.kind == "goal" and m.label == "Here") end
     S.open_lands.vault = true
+    local goals = 0
+    for _, m in ipairs(S.compassMarks(me())) do goals = goals + (m.kind == "goal" and 1 or 0) end
+    found = found and goals == 1
     return found and forge.hud.set_compass ~= nil and forge.hud.compass_marks ~= nil, found
 end)
 wait(1.0)

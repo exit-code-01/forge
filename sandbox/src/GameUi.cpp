@@ -288,10 +288,10 @@ void GameUi::compass(ImDrawList* draw, float centreX, float y, float yawDeg,
         return std::clamp((kSpan - std::abs(rel)) / 22.0f, 0.0f, 1.0f);
     };
     // a faint dark band so that it reads against sky
-    const ImU32 none = rgba(3, 4, 6, 0.0f), dark = rgba(3, 4, 6, 0.30f);
-    draw->AddRectFilledMultiColor({centreX - kHalf, y}, {centreX, y + 24.0f}, none, dark, dark,
+    const ImU32 none = rgba(3, 4, 6, 0.0f), dark = rgba(3, 4, 6, 0.42f);
+    draw->AddRectFilledMultiColor({centreX - kHalf, y}, {centreX, y + 38.0f}, none, dark, dark,
                                   none);
-    draw->AddRectFilledMultiColor({centreX, y}, {centreX + kHalf, y + 24.0f}, dark, none, none,
+    draw->AddRectFilledMultiColor({centreX, y}, {centreX + kHalf, y + 38.0f}, dark, none, none,
                                   dark);
     for (int bearing = 0; bearing < 360; bearing += 15) {
         const float rel = around(static_cast<float>(bearing) - yawDeg);
@@ -303,11 +303,11 @@ void GameUi::compass(ImDrawList* draw, float centreX, float y, float yawDeg,
         if (bearing % 90 == 0) {
             const char* letter = bearing == 0 ? "N" : bearing == 90 ? "E" : bearing == 180 ? "S" : "W";
             const ImVec2 s = measure(m_semibold, 13.0f, letter);
-            write(draw, m_semibold, 13.0f, {x - s.x * 0.5f, y + 4.0f}, white(0.62f * a), letter);
+            write(draw, m_semibold, 13.0f, {x - s.x * 0.5f, y + 4.0f}, white(0.75f * a), letter);
         } else {
             const float tall = bearing % 45 == 0 ? 8.0f : 5.0f;
             draw->AddLine({x, y + 12.0f - tall * 0.5f}, {x, y + 12.0f + tall * 0.5f},
-                          white(0.40f * a), 1.0f);
+                          white(0.50f * a), 1.0f);
         }
     }
     // the middle: where one looks

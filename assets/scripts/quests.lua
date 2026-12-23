@@ -433,6 +433,17 @@ local function push(pp)
     end
 end
 
+-- What the map marks, but of the places to go only the nearest: that one keeps to the compass's edge.
+function Q.compassMarks(pp)
+    local marks = {}
+    for _, k in ipairs(BOOK and BOOK.marksAt and BOOK.marksAt(pp) or {}) do
+        if k.kind ~= "goal" then marks[#marks + 1] = k end
+    end
+    local g = Q.goal(pp)
+    if g then marks[#marks + 1] = { kind = "goal", x = g.x, z = g.z, label = g.text } end
+    return marks
+end
+
 -- The host's compass, where it has one.
 local function compass(pp)
     if not forge.hud.set_compass then return end
@@ -442,12 +453,7 @@ local function compass(pp)
         forge.hud.set_compass(want)
     end
     if not want then return end
-    local marks = BOOK and BOOK.marksAt and BOOK.marksAt(pp) or nil
-    if not marks then
-        marks = {}
-        for _, q in ipairs(Q.places()) do marks[#marks + 1] = { kind = "goal", x = q.x, z = q.z, label = q.text } end
-    end
-    forge.hud.compass_marks(marks)
+    forge.hud.compass_marks(Q.compassMarks(pp))
 end
 
 local slow = 0

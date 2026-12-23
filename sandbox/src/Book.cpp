@@ -113,6 +113,11 @@ bool Book::refresh() {
                                        [&](const auto& r) { return r.id == id; });
         if (!there) {
             id = m_view.rows.empty() ? std::string{} : m_view.rows.front().id;
+            for (const auto& r : m_view.rows) { // the journal opens at what is followed
+                if (m_page == "journal" && r.mark == "blue") {
+                    id = r.id;
+                }
+            }
         }
     }
     return true;
