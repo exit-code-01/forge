@@ -1854,6 +1854,8 @@ Of the last, 0.22 is the blending of the pane's two sides alone.
 - 16 lamps with 4 samples cost about 1.7 ms in the scene pass on the RTX 3050. Now: 6
   lamps, 2 samples turned per pixel and frame (TAA evens them out; 9 fixed ones without
   TAA), and no lookup where a lamp adds less than 0.02, with a fade up to 0.05.
+  Measured at 1080p, RTX 3050, full clock: R2 5.79 -> 6.47 ms, R7 6.09 -> 6.90, R14 5.60
+  -> 6.19, plus 0.35 to 0.5 ms of CPU. Not measured on the AMD GPU.
 - Nothing within 0.35 m of a lamp casts: its own housing threw a blob on the wall.
 - What one sees: crates, posts and pipes stand on the floor in rooms the sun does not
   reach. Rooms get slightly darker, since light no longer passes through walls.
