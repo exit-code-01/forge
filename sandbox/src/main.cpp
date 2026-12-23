@@ -40,6 +40,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <exception>
 #include <filesystem>
@@ -259,6 +260,10 @@ struct MeshRendererC {
     glm::vec3 anchor{0.0f};    // box projection origin, fixed at spawn
     float drawDistance = 0.0f; // metres; 0 = no limit
     bool castsShadow = true;
+    // Where it was drawn last, for temporal anti-aliasing (ADR-038).
+    glm::mat4 lastModel{1.0f};
+    uint32_t lastJointOffset = forge::DrawItem::kNoJoints;
+    uint32_t lastDrawn = 0; // which frame that was (frameNumber)
 
     void wear(const sandbox::Surface& surface) {
         texture = surface.texture;
@@ -432,7 +437,11 @@ struct GameSettings {
     bool showFps = false;     // ADR-036: the F3 frame-time overlay
     std::string gfx = "auto"; // ADR-038: auto | low | medium | high
     bool ao = true;           // ADR-038: ambient occlusion; off only by hand in the file
-    int savedCheckpoint = 1;  // legacy Continue (pre save slots): >1 and no save file
+    std::string aa = "auto";  // ADR-038: anti-aliasing: auto | off | fxaa | taa
+    // ADR-038: the scene's size in percent of the window's, or auto. Auto: as the
+    // graphics tier has it, for both.
+    std::string scale = "auto";
+    int savedCheckpoint = 1; // legacy Continue (pre save slots): >1 and no save file
     // Script-owned numbers (best time, data cores...) via forge.game.save.
     std::map<std::string, double> values;
 };
@@ -442,8 +451,20 @@ constexpr const char* kSettingsPath = "settings.ini";
 // ---- Graphics tiers (ADR-038): the setting's values, in menu order.
 constexpr std::array<const char*, 4> kGfxNames{"auto", "low", "medium", "high"};
 
-bool validGfx(const std::string& name) {
-    return std::find(kGfxNames.begin(), kGfxNames.end(), name) != kGfxNames.end();
+constexpr std::array<const char*, 4> kAaNames{"auto", "off", "fxaa", "taa"};
+constexpr std::array<const char*, 5> kScaleNames{"auto", "50", "67", "80", "100"};
+
+template <size_t N> bool oneOf(const std::array<const char*, N>& names, const std::string& name) {
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+// The value `dir` places on from `name`, around the end.
+template <size_t N>
+std::string stepName(const std::array<const char*, N>& names, const std::string& name, int dir) {
+    const int size = static_cast<int>(N);
+    const int at =
+        static_cast<int>(std::find(names.begin(), names.end(), name) - names.begin()) % size;
+    return names[static_cast<size_t>((at + (dir < 0 ? size - 1 : 1)) % size)];
 }
 
 forge::GraphicsTier gfxTier(const std::string& name, forge::GraphicsTier recommended) {
@@ -497,11 +518,19 @@ GameSettings loadSettings(const char* path) {
             } else if (key == "show_fps") {
                 s.showFps = value == "1";
             } else if (key == "gfx") {
-                if (validGfx(value)) {
+                if (oneOf(kGfxNames, value)) {
                     s.gfx = value;
                 }
             } else if (key == "ao") {
                 s.ao = value == "1";
+            } else if (key == "aa") {
+                if (oneOf(kAaNames, value)) {
+                    s.aa = value;
+                }
+            } else if (key == "scale") {
+                if (oneOf(kScaleNames, value)) {
+                    s.scale = value;
+                }
             } else if (key == "checkpoint") {
                 s.savedCheckpoint = std::max(1, std::stoi(value));
             } else if (!key.empty()) {
@@ -524,6 +553,8 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
         << "gfx=" << s.gfx << "\n"
         << "ao=" << (s.ao ? 1 : 0) << "\n"
+        << "aa=" << s.aa << "\n"
+        << "scale=" << s.scale << "\n"
         << "checkpoint=" << s.savedCheckpoint << "\n";
     for (const auto& [key, value] : s.values) {
         out << key << "=" << value << "\n";
@@ -711,16 +742,20 @@ int main() {
                               .fullscreen = settings.fullscreen && !devMode && !autoPlay && !sized,
                               .decorated = !sized});
 
-        // FORGE_GFX overrides the graphics setting for this run only, like
-        // FORGE_VSYNC; FORGE_GPU picks a GPU by part of its name (ADR-038).
-        std::string sessionGfx = settings.gfx;
-        if (const std::string gfxEnv = envOr("FORGE_GFX", ""); !gfxEnv.empty()) {
-            if (validGfx(gfxEnv)) {
-                sessionGfx = gfxEnv;
-            } else {
-                FORGE_WARN("FORGE_GFX '{}' is not auto|low|medium|high; ignored", gfxEnv);
+        // FORGE_GFX, FORGE_AA and FORGE_SCALE override those settings for this run
+        // only, like FORGE_VSYNC; FORGE_GPU picks a GPU by part of its name (ADR-038).
+        const auto sessionOf = [](const std::string& setting, const char* variable,
+                                  const auto& names) {
+            const std::string wanted = envOr(variable, "");
+            if (wanted.empty() || oneOf(names, wanted)) {
+                return wanted.empty() ? setting : wanted;
             }
-        }
+            FORGE_WARN("{} '{}' is not a value of that setting; ignored", variable, wanted);
+            return setting;
+        };
+        std::string sessionGfx = sessionOf(settings.gfx, "FORGE_GFX", kGfxNames);
+        std::string sessionAa = sessionOf(settings.aa, "FORGE_AA", kAaNames);
+        std::string sessionScale = sessionOf(settings.scale, "FORGE_SCALE", kScaleNames);
 
         // FORGE_AO=0|1 overrides ambient occlusion for this run; FORGE_AO=only
         // shows nothing else (a debug view).
@@ -741,6 +776,14 @@ int main() {
                 wanted.aoSlices = 0;
             }
             wanted.showAo = aoEnv == "only";
+            if (sessionAa != "auto") {
+                wanted.antiAliasing = sessionAa == "taa"    ? forge::AntiAliasing::Taa
+                                      : sessionAa == "fxaa" ? forge::AntiAliasing::Fxaa
+                                                            : forge::AntiAliasing::Off;
+            }
+            if (sessionScale != "auto") {
+                wanted.renderScale = std::stof(sessionScale) * 0.01f;
+            }
             return wanted;
         };
         try {
@@ -1444,7 +1487,8 @@ int main() {
             // Reserved keys belong to the host's own settings.
             if (key == "sensitivity" || key == "invert_y" || key == "volume" ||
                 key == "fullscreen" || key == "checkpoint" || key == "vsync" || key == "show_fps" ||
-                key == "gfx" || key == "ao" || key.find('=') != std::string::npos) {
+                key == "gfx" || key == "ao" || key == "aa" || key == "scale" ||
+                key.find('=') != std::string::npos) {
                 return;
             }
             const auto it = settings.values.find(key);
@@ -1684,6 +1728,7 @@ int main() {
         // Reused every frame (capacity kept: no per-frame allocation).
         std::vector<forge::DrawItem> frameItems;
         std::vector<glm::mat4> frameJoints;
+        uint32_t frameNumber = 1; // counts drawn frames (MeshRendererC::lastDrawn)
         std::vector<forge::PointLight> frameLights;
         auto& input = window.input();
         auto capDeadline = lastTime; // ADR-037 menu/unfocused pacing (end of loop)
@@ -2225,10 +2270,12 @@ int main() {
                         return static_cast<double>(w.zoneMs[z] / n);
                     };
                     std::snprintf(lines[3], sizeof(lines[3]),
-                                  "gpu  sh %.2f  pre %.2f  ao %.2f  sc %.2f  bl %.2f  co %.2f",
+                                  "gpu  sh %.2f  pre %.2f  ao %.2f  sc %.2f  aa %.2f  bl %.2f  co "
+                                  "%.2f",
                                   zone(forge::kZoneShadow), zone(forge::kZonePrepass),
                                   zone(forge::kZoneAo), zone(forge::kZoneScene),
-                                  zone(forge::kZoneBloom), zone(forge::kZoneComposite));
+                                  zone(forge::kZoneAntiAliasing), zone(forge::kZoneBloom),
+                                  zone(forge::kZoneComposite));
                     float width = 0.0f;
                     for (const char* l : lines) {
                         width = std::max(width, ImGui::CalcTextSize(l).x);
@@ -2402,19 +2449,27 @@ int main() {
                         row(std::string("Show FPS    ") + (settings.showFps ? "On" : "Off"),
                             toggleFps)
                             .adjust = [toggleFps](int) { toggleFps(); };
-                        // ADR-038: cycles auto -> low -> medium -> high.
-                        const auto stepGfx = [&](int dir) {
-                            const auto it =
-                                std::find(kGfxNames.begin(), kGfxNames.end(), sessionGfx);
-                            const int size = static_cast<int>(kGfxNames.size());
-                            const int at = static_cast<int>(it - kGfxNames.begin());
-                            sessionGfx = kGfxNames[static_cast<size_t>(
-                                ((at + (dir < 0 ? -1 : 1)) % size + size) % size)];
-                            settings.gfx = sessionGfx; // the player's choice is what persists
+                        // ADR-038: each cycles through its values.
+                        const auto applyGraphics = [&]() {
                             if (renderer) {
                                 renderer->setRenderSettings(renderSettings());
                             }
                             saveSettings(kSettingsPath, settings);
+                        };
+                        const auto stepGfx = [&, applyGraphics](int dir) {
+                            sessionGfx = stepName(kGfxNames, sessionGfx, dir);
+                            settings.gfx = sessionGfx; // the player's choice is what persists
+                            applyGraphics();
+                        };
+                        const auto stepAa = [&, applyGraphics](int dir) {
+                            sessionAa = stepName(kAaNames, sessionAa, dir);
+                            settings.aa = sessionAa;
+                            applyGraphics();
+                        };
+                        const auto stepScale = [&, applyGraphics](int dir) {
+                            sessionScale = stepName(kScaleNames, sessionScale, dir);
+                            settings.scale = sessionScale;
+                            applyGraphics();
                         };
                         std::string gfxLabel = "Graphics    ";
                         if (sessionGfx == "auto") {
@@ -2427,6 +2482,26 @@ int main() {
                                                                  : "High";
                         }
                         row(gfxLabel, [stepGfx]() { stepGfx(1); }).adjust = stepGfx;
+                        if (renderer) { // Auto: what the graphics tier has
+                            const forge::RenderSettings live = renderSettings();
+                            std::string aaLabel =
+                                live.antiAliasing == forge::AntiAliasing::Taa    ? "TAA"
+                                : live.antiAliasing == forge::AntiAliasing::Fxaa ? "FXAA"
+                                                                                 : "Off";
+                            std::string scaleLabel =
+                                std::to_string(std::lround(live.renderScale * 100.0f)) + " %";
+                            if (sessionAa == "auto") {
+                                aaLabel = "Auto (" + aaLabel + ")";
+                            }
+                            if (sessionScale == "auto") {
+                                scaleLabel = "Auto (" + scaleLabel + ")";
+                            }
+                            row("Anti-aliasing    " + aaLabel, [stepAa]() { stepAa(1); }).adjust =
+                                stepAa;
+                            row("Render scale    " + scaleLabel, [stepScale]() {
+                                stepScale(1);
+                            }).adjust = stepScale;
+                        }
                         row("Back", back);
                     } else if (gameState == GameState::Title) {
                         if (newest >= 0) {
@@ -2847,6 +2922,7 @@ int main() {
                 // leave its bind-pose bounds).
                 frameItems.clear();
                 frameJoints.clear();
+                ++frameNumber;
                 const glm::vec3 camPos = camera.position;
                 const float farPlane = camera.farPlane;
                 glm::vec3 camFwd = camera.target - camera.position;
@@ -2957,7 +3033,18 @@ int main() {
                     if (e == aimEntity) {
                         look.highlight = {0.30f, 0.19f, 0.05f}; // "the glove will grab"
                     }
+                    // Moved since the last frame, if it was drawn in that one.
+                    const bool drawnBefore = mr.lastDrawn + 1 == frameNumber;
+                    if (drawnBefore && std::memcmp(&model, &mr.lastModel, sizeof(model)) != 0) {
+                        look.previousWorld = &mr.lastModel;
+                    }
+                    if (drawnBefore) {
+                        look.previousJointOffset = mr.lastJointOffset;
+                    }
                     forge::appendModelDraws(frameItems, m, model, look, jointOffset);
+                    mr.lastModel = model;
+                    mr.lastJointOffset = jointOffset;
+                    mr.lastDrawn = frameNumber;
                 });
                 // Local lights: nearest-first to the camera, capped.
                 frameLights.clear();
@@ -3033,7 +3120,8 @@ int main() {
                     const glm::vec3 eye = camera.position;
                     FORGE_INFO("perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
                                "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
-                               "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} bl {:.2f} co "
+                               "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} aa {:.2f} bl "
+                               "{:.2f} co "
                                "{:.2f}) | items {} "
                                "drawn {} in {} shadow {} in {} {} | at "
                                "({:.0f} {:.0f} {:.0f})",
@@ -3041,6 +3129,7 @@ int main() {
                                w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
                                w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZonePrepass] / n,
                                w.zoneMs[forge::kZoneAo] / n, w.zoneMs[forge::kZoneScene] / n,
+                               w.zoneMs[forge::kZoneAntiAliasing] / n,
                                w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
                                rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u,
                                rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u,

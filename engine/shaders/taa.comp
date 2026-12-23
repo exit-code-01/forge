@@ -1,0 +1,218 @@
+#version 450
+// Temporal anti-aliasing and upscaling (ADR-038, R8). Every frame is drawn
+// shifted by a different fraction of a pixel; this adds each one to the picture
+// built up from the frames before it, so that a pixel becomes the average of
+// many points inside it. The history is as large as the window while the scene
+// may be smaller: the shifts then also fill in the pixels between the scene's.
+//
+// After Karis 2014 (High-Quality Temporal Supersampling) and Salvi 2016
+// (variance clipping).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uScene;   // linear HDR; a: 0 = do not smooth
+layout(set = 0, binding = 1) uniform sampler2D uDepth;   // the finished scene's
+layout(set = 0, binding = 2) uniform sampler2D uMotion;  // motion.frag, or kNoMotion
+layout(set = 0, binding = 3) uniform sampler2D uHistory; // the last result; a: see packHistory
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uResult;
+
+layout(push_constant) uniform Push {
+    mat4 reproject;  // this frame's clip space -> the last one's, both without jitter
+    vec2 jitter;     // how far this frame's picture is shifted, in its pixels
+    vec2 depthTerms; // view depth = x / (y - depth); y is also the depth of the sky
+    ivec2 sceneSize;
+    ivec2 size;      // of the result and the history
+    float exposure;
+    float history;   // 0: there is none, start again from this frame
+}
+push;
+
+const float kNoMotion = 500.0; // above: nothing that moves by itself was drawn here
+
+// Colours are compared and averaged as they will look: brightness squeezed into
+// 0..1, or one very bright sample would outweigh all the others in its pixel.
+// x: brightness, yz: colour (YCoCg), all divided by 1 + brightness.
+vec3 squeeze(vec3 rgb) {
+    vec3 c = clamp(rgb * push.exposure, 0.0, 6.0e4);
+    vec3 y = vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b),
+                  dot(c, vec3(-0.25, 0.5, -0.25)));
+    return y / (1.0 + y.x);
+}
+vec3 unsqueeze(vec3 y) {
+    y /= max(1.0 - y.x, 1.0 / 2048.0);
+    return max(vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z), 0.0) / push.exposure;
+}
+
+// The history between its pixels, with a Catmull-Rom filter: bilinear would blur
+// it a little more in every frame of a moving picture. Five bilinear taps; the
+// four corners weigh next to nothing (Jimenez 2016).
+vec3 readHistory(vec2 uv) {
+    vec2 size = vec2(push.size);
+    vec2 at = uv * size;
+    vec2 center = floor(at - 0.5) + 0.5;
+    vec2 f = at - center;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 p0 = (center - 1.0) / size;
+    vec2 p3 = (center + 2.0) / size;
+    vec2 p12 = (center + w2 / w12) / size;
+    vec4 sum = vec4(textureLod(uHistory, p12, 0.0).rgb, 1.0) * (w12.x * w12.y);
+    sum += vec4(textureLod(uHistory, vec2(p12.x, p0.y), 0.0).rgb, 1.0) * (w12.x * w0.y);
+    sum += vec4(textureLod(uHistory, vec2(p0.x, p12.y), 0.0).rgb, 1.0) * (w0.x * w12.y);
+    sum += vec4(textureLod(uHistory, vec2(p3.x, p12.y), 0.0).rgb, 1.0) * (w3.x * w12.y);
+    sum += vec4(textureLod(uHistory, vec2(p12.x, p3.y), 0.0).rgb, 1.0) * (w12.x * w3.y);
+    return max(sum.rgb / sum.a, 0.0);
+}
+
+// The history's alpha holds two things: how far away what it shows is (a whole
+// number, 2 % apart), and in quarters for how many frames it has been building up
+// (0 to 3 = three or more). 0: sparks were there, forget it. Never filter it.
+float encodeDepth(float viewDepth) { return 30.0 * log2(1.0 + max(viewDepth, 0.0)); }
+float packHistory(float viewDepth, float age) {
+    return clamp(floor(encodeDepth(viewDepth)), 1.0, 500.0) + 0.25 * age;
+}
+
+struct Past {
+    int hidden; // how much of it belongs to something nearer than `depth`, which hid
+                // what is here now: 0 none, 1 it lies along that thing's edge, 2 all
+    float age;  // 0 to 3
+};
+
+// A thin wire hides nothing, for this frame's samples may just have missed it:
+// along an axis through it, both sides or neither are near.
+Past pastAt(vec2 uv, float depth) {
+    float limit = encodeDepth(depth * 0.9 - 0.1) - 1.0;
+    vec4 here = textureGather(uHistory, uv, 3); // the texels a colour is read from
+    vec4 far = floor(here);
+    float nearest = min(min(far.x, far.y), min(far.z, far.w));
+    Past past = Past(0, dot(here - far, vec4(1.0)));
+    if (nearest >= limit || nearest == 0.0) {
+        past.hidden = nearest == 0.0 ? 2 : 0;
+        return past;
+    }
+    ivec2 p = ivec2(uv * vec2(push.size));
+    ivec2 last = push.size - 1;
+    bvec4 near = lessThan(vec4(texelFetch(uHistory, min(p + ivec2(4, 0), last), 0).a,
+                               texelFetch(uHistory, max(p - ivec2(4, 0), 0), 0).a,
+                               texelFetch(uHistory, min(p + ivec2(0, 4), last), 0).a,
+                               texelFetch(uHistory, max(p - ivec2(0, 4), 0), 0).a),
+                          vec4(limit));
+    past.hidden = all(near) ? 2 : near.x != near.y || near.z != near.w ? 1 : 0;
+    return past;
+}
+
+// Looks for a depth below `depth` in the 2x2 texels from `corner` on.
+void nearer(ivec2 corner, inout float depth, inout ivec2 front) {
+    vec4 z = textureGather(uDepth, (vec2(corner) + 1.0) / vec2(push.sceneSize));
+    float least = min(min(z.x, z.y), min(z.z, z.w));
+    if (least < depth) {
+        depth = least;
+        front = corner + (z.w == least   ? ivec2(0, 0)
+                          : z.z == least ? ivec2(1, 0)
+                          : z.x == least ? ivec2(0, 1)
+                                         : ivec2(1, 1));
+    }
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, push.size))) {
+        return;
+    }
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(push.size);
+    // Where that place lies in this frame's shifted picture.
+    vec2 at = uv * vec2(push.sceneSize) + push.jitter;
+    ivec2 center = ivec2(floor(at));
+    ivec2 last = push.sceneSize - 1;
+
+    // This frame around it, twice: as sharp as the window (weights about a
+    // Blackman-Harris window, in window pixels), and soft for want of a history.
+    vec2 zoom = vec2(push.size) / vec2(push.sceneSize);
+    vec2 d = vec2(center) + 0.5 - at;
+    vec3 dx = vec3(d.x - 1.0, d.x, d.x + 1.0);
+    vec3 dy = vec3(d.y - 1.0, d.y, d.y + 1.0);
+    vec3 wx = exp(-2.29 * zoom.x * zoom.x * dx * dx);
+    vec3 wy = exp(-2.29 * zoom.y * zoom.y * dy * dy);
+    vec3 softX = exp(-1.2 * dx * dx);
+    vec3 softY = exp(-1.2 * dy * dy);
+    float closest = max(wx.x, max(wx.y, wx.z)) * max(wy.x, max(wy.y, wy.z));
+    vec3 mean = vec3(0.0);
+    vec3 square = vec3(0.0);
+    vec3 now = vec3(0.0);
+    vec3 soft = vec3(0.0);
+    float smoothing = 1.0;
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            ivec2 p = clamp(center + ivec2(x, y) - 1, ivec2(0), last);
+            vec4 texel = texelFetch(uScene, p, 0);
+            vec3 c = squeeze(texel.rgb);
+            smoothing = min(smoothing, texel.a);
+            mean += c;
+            square += c * c;
+            now += c * (wx[x] * wy[y]);
+            soft += c * (softX[x] * softY[y]);
+        }
+    }
+    now /= dot(wx, vec3(1.0)) * dot(wy, vec3(1.0));
+    soft /= dot(softX, vec3(1.0)) * dot(softY, vec3(1.0));
+    mean /= 9.0;
+    vec3 spread = sqrt(max(square / 9.0 - mean * mean, 0.0));
+
+    // Edges move with what is in front: take the motion of the nearest surface
+    // around, or the edge would stay behind without its smoothing.
+    float depth = 2.0;
+    ivec2 front = center;
+    nearer(center - 1, depth, front);
+    nearer(center + ivec2(0, -1), depth, front);
+    nearer(center + ivec2(-1, 0), depth, front);
+    nearer(center, depth, front);
+    front = clamp(front, ivec2(0), last);
+
+    // Where that surface was in the last frame.
+    bool sky = depth >= 1.0;
+    depth = sky ? push.depthTerms.y : depth; // infinitely far: turns, but never shifts
+    vec2 frontUv = (vec2(front) + 0.5 - push.jitter) / vec2(push.sceneSize);
+    vec4 before = push.reproject * vec4(frontUv * 2.0 - 1.0, depth, 1.0); // w: over the depth now
+    vec2 motion = texelFetch(uMotion, front, 0).rg;
+    bool moves = motion.x < kNoMotion;
+    if (!moves) {
+        motion = before.w > 0.0 ? frontUv - (before.xy / before.w * 0.5 + 0.5) : vec2(100.0);
+    }
+    vec2 from = uv - motion;
+    float viewDepth = sky ? 6.0e4 : push.depthTerms.x / (push.depthTerms.y - depth);
+
+    vec3 result = soft; // (without a history: not a jagged picture at least)
+    bool onScreen = all(greaterThanEqual(from, vec2(0.0))) && all(lessThanEqual(from, vec2(1.0)));
+    // (What moves by itself: about as far away as it is now.)
+    float depthBefore = sky || moves ? viewDepth : before.w * viewDepth;
+    float speed = length(motion * vec2(push.size)); // window pixels per frame
+    Past past = push.history > 0.5 && onScreen ? pastAt(from, depthBefore) : Past(2, 0.0);
+    bool edge = past.hidden == 1;
+    float age = 0.0;
+    if (past.hidden == 0 || (edge && speed < 1.0)) {
+        vec3 old = squeeze(readHistory(from));
+        // Keep of the history what this frame's surroundings could look like.
+        // Without motion more is let through, and not all of the rest is dropped at
+        // once: a line thinner than a pixel is missing from some frames, and would
+        // flicker.
+        float moving = edge ? 1.0 : clamp(speed, 0.0, 1.0);
+        vec3 box = spread * mix(2.0, 1.0, moving) + 1.0e-4;
+        vec3 off = old - mean;
+        vec3 outside = abs(off) / box;
+        vec3 likely = mean + off / max(max(outside.x, max(outside.y, outside.z)), 1.0);
+        old = mix(old, likely, edge ? 1.0 : mix(0.3, 0.7, moving));
+        // The nearer this frame's sample is to the pixel's centre, the more it
+        // counts; and a young history is still as rough as the frames in it.
+        float weight = (edge ? 0.4 : 0.14) * closest;
+        weight = past.age < 2.5 ? max(weight, 1.0 / (past.age + 2.0)) : weight;
+        result = mix(old, now, mix(0.8, weight, smoothing));
+        age = min(floor(past.age + 0.5) + 1.0, 3.0);
+    }
+    if (any(isnan(result)) || any(isinf(result))) {
+        result = vec3(0.0); // (it would stay in the history for good)
+    }
+    imageStore(uResult, pixel,
+               vec4(unsqueeze(result), smoothing > 0.0 ? packHistory(viewDepth, age) : 0.0));
+}

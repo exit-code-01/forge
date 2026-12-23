@@ -21,6 +21,7 @@ layout(push_constant) uniform Push {
     float power;     // contrast of the result
     float farDepth;  // view depth of the far plane
     int finish;      // gtao_blur.comp: 1 = the last pass, make the result
+    float phase;     // gtao.comp: 0..1, moves the noise pattern on every frame (0 = fixed)
 }
 pc;
 

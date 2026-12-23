@@ -28,5 +28,8 @@ layout(set = 0, binding = 0) uniform FrameData {
     vec4 cascadeTexel;   // xyz: world size of one shadow texel per cascade
     vec4 shadowParams;   // x: fade start (m), y: fade end (m), z: blend band (uv), w: normal offset (texels)
     vec4 screen;         // xy: 1 / the scene's size in pixels, z: 1 = show ambient occlusion
+    // Temporal anti-aliasing (R8). viewProj and invViewProj include the jitter.
+    mat4 prevViewProj;   // world -> clip in the last frame, without its jitter
+    vec4 jitter;         // xy: how far this frame's picture is shifted, in pixels
 }
 frame;

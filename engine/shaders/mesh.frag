@@ -32,7 +32,7 @@ layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadowMap;
 // Ambient occlusion of the pixel (R5): 1 = open. Plain white while it is off.
 layout(set = 0, binding = 6) uniform sampler2D uAo;
 
-layout(location = 0) out vec4 outColor;
+layout(location = 0) out vec4 outColor; // a: see the end of main
 
 const float kPi = 3.14159265359;
 
@@ -388,7 +388,7 @@ void main() {
     // interiors their form. Only here does ambient occlusion count: the
     // material's own (cracks in its map) or the scene's, whichever is darker.
     float open = 1.0;
-    if ((vMaterial >> 31) == 0u) {
+    if ((vMaterial >> 30 & kInstNoAo) == 0u) {
         open = textureLod(uAo, gl_FragCoord.xy * frame.screen.xy, 0.0).r;
     }
     if (frame.screen.z > 0.5) { // debug view
@@ -407,5 +407,6 @@ void main() {
     // read through haze, while still sinking into it at long range.
     color += emissive * exp(-0.5 * density * viewDist);
 
-    outColor = vec4(color, 1.0);
+    // Alpha: how far the last frames may smooth this pixel (taa.comp).
+    outColor = vec4(color, (vMaterial >> 30 & kInstFleeting) == 0u ? 1.0 : 0.0);
 }

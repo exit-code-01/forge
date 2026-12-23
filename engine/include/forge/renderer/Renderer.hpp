@@ -133,6 +133,15 @@ struct DrawItem {
     // Off: in no shadow map (grass, small clutter). It still receives shadows.
     // Light sources never cast one, whatever this says.
     bool castsShadow = true;
+    // Temporal anti-aliasing must know what moved by itself since the last frame,
+    // or it leaves a trail: set `moved` and give the model matrix of the last
+    // frame. For a skinned draw, also where its joints were in that frame's
+    // palette. (The camera's own motion is the renderer's business.)
+    bool moved = false;
+    // Too quick and small to be followed (sparks): not smoothed over time.
+    bool fleeting = false;
+    uint32_t previousJointOffset = kNoJoints;
+    glm::mat4 previousModel{1.0f};
 };
 
 // A local omni light: inverse-square-ish falloff windowed to zero at `radius`.
@@ -169,6 +178,11 @@ struct Sky {
 // after taking it.
 enum class GraphicsTier : uint8_t { Low, Medium, High };
 
+// Fxaa smooths the edges it finds in the finished picture. Taa averages many
+// frames, each drawn a fraction of a pixel off, so thin and distant things hold
+// still too, and a scene smaller than the window comes out at the window's size.
+enum class AntiAliasing : uint8_t { Off, Fxaa, Taa };
+
 struct RenderSettings {
     GraphicsTier tier = GraphicsTier::High;
     float anisotropy = 16.0f;      // clamped to the device limit; 1 = off
@@ -179,6 +193,10 @@ struct RenderSettings {
     uint32_t aoSteps = 4;
     bool aoHalfSize = false;
     bool showAo = false; // debug view: the occlusion alone, white = open
+    AntiAliasing antiAliasing = AntiAliasing::Taa;
+    // The scene's size as a share of the window's, along each side: 0.5 to 1. The
+    // UI always has the window's.
+    float renderScale = 1.0f;
     [[nodiscard]] static RenderSettings preset(GraphicsTier tier);
 };
 
@@ -196,6 +214,7 @@ enum GpuZone : uint32_t {
     kZonePrepass, // depth of the scene, before it is shaded
     kZoneAo,      // ambient occlusion from that depth
     kZoneScene,
+    kZoneAntiAliasing, // temporal only; FXAA counts as composite
     kZoneBloom,
     kZoneComposite,
     kZoneCount
@@ -311,7 +330,8 @@ public:
 
     // Renders and presents one frame: shadow pass (3 cascades, each drawing
     // the items whose bounds reach it, ADR-033), the scene's depth, ambient
-    // occlusion from it, then the lit scene (then the UI hook, if set). Safe
+    // occlusion from it, the lit scene, anti-aliasing, bloom and tone mapping
+    // (then the UI hook, if set). Safe
     // to call when minimized (no-op) or with an empty span. `joints` is this
     // frame's skinning palette (model-space matrices) that
     // DrawItem::jointOffset indexes.
@@ -328,7 +348,7 @@ public:
         float gpuMs = -1.0f;
         // Per-pass GPU time, indexed by GpuZone, from the same frame as gpuMs;
         // -1 = not measured.
-        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
         uint32_t items = 0;         // DrawItems handed in
         uint32_t drawn = 0;         // ...that survived the camera frustum
         uint32_t sceneBatches = 0;  // instanced draw calls those took (ADR-038)

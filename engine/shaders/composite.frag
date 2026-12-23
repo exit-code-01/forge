@@ -2,14 +2,16 @@
 // Final composite: linear HDR scene (+ bloom) -> exposure -> ACES filmic
 // tone map -> swapchain. The swapchain is an _SRGB format, so this shader
 // writes LINEAR display-referred values and the hardware applies the sRGB
-// encode — no pow(1/2.2) here, ever (that would double-gamma).
+// encode — no pow(1/2.2) here, ever (that would double-gamma). With FXAA the
+// target is an _SRGB image of the scene's size instead, which fxaa.frag reads.
 
 layout(location = 0) in vec2 vUv;
-layout(set = 0, binding = 0) uniform sampler2D uScene; // RGBA16F, full res
+layout(set = 0, binding = 0) uniform sampler2D uScene; // RGBA16F
 layout(set = 0, binding = 1) uniform sampler2D uBloom; // RGBA16F, half res (chain mip 0)
 
 layout(push_constant) uniform Push {
     vec4 params; // xy: bloom texel size, z: bloom strength (0 = off, < 0 = show uScene as it is), w: exposure
+    vec4 source; // xy: uScene's texel size, z: sharpening, 0..1 (after temporal anti-aliasing)
 }
 push;
 
@@ -47,8 +49,34 @@ const float kAcesPreScale = 1.25;
 // dither below never shimmers frame to frame.
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
+// Brightness squeezed into 0..1 for the sharpening, and back.
+vec3 squeeze(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 unsqueeze(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1.0 / 2048.0); }
+
+// The scene, with back what averaging many frames softens: a pixel moves away
+// from its four neighbours, at most as far as all of them stay within 0..1, so
+// edges get no halos (after AMD's RCAS, FidelityFX FSR 1, MIT licence).
+vec3 scene() {
+    vec3 here = texture(uScene, vUv).rgb;
+    if (push.source.z <= 0.0) {
+        return here;
+    }
+    vec2 t = push.source.xy;
+    vec3 c = squeeze(here);
+    vec3 n = squeeze(texture(uScene, vUv - vec2(0.0, t.y)).rgb);
+    vec3 s = squeeze(texture(uScene, vUv + vec2(0.0, t.y)).rgb);
+    vec3 w = squeeze(texture(uScene, vUv - vec2(t.x, 0.0)).rgb);
+    vec3 e = squeeze(texture(uScene, vUv + vec2(t.x, 0.0)).rgb);
+    vec3 low = min(min(n, s), min(w, e));
+    vec3 high = max(max(n, s), max(w, e));
+    vec3 room = max(-min(low, c) / max(4.0 * high, vec3(1e-5)),
+                    (1.0 - max(high, c)) / min(4.0 * low - 4.0, vec3(-1e-5)));
+    float lobe = clamp(max(room.r, max(room.g, room.b)), -0.1875, 0.0) * push.source.z;
+    return unsqueeze(clamp((c + lobe * (n + s + w + e)) / (1.0 + 4.0 * lobe), 0.0, 1.0));
+}
+
 void main() {
-    vec3 hdr = texture(uScene, vUv).rgb;
+    vec3 hdr = scene();
     if (push.params.z < 0.0) { // debug views
         outColor = vec4(hdr, 1.0);
         return;
@@ -78,5 +106,7 @@ void main() {
     float noise = ign(gl_FragCoord.xy) - 0.5;
     color += noise * (1.0 / 255.0) * (2.0 * sqrt(max(color, vec3(0.0))) + 0.02);
 
-    outColor = vec4(max(color, vec3(0.0)), 1.0);
+    // Alpha: the brightness as the eye sees it, for fxaa.frag. The window ignores it.
+    color = max(color, vec3(0.0));
+    outColor = vec4(color, sqrt(dot(color, vec3(0.2126, 0.7152, 0.0722))));
 }
