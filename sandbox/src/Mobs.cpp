@@ -433,7 +433,7 @@ void Mobs::update(float dt, const glm::vec3& playerFeet) {
         std::erase_if(m.struckBy, [](const auto& s) { return s.second <= 0.0f; });
         const glm::vec3 middle = m.feet + glm::vec3(0.0f, 0.55f * m.height, 0.0f);
         const forge::BodyId held = m_host.held();
-        for (const forge::BodyId id : m_physics.fastBodiesNear(middle, m.radius + 0.30f, 4.0f)) {
+        for (const forge::BodyId id : m_physics.fastBodiesNear(middle, m.radius + 1.8f, 4.0f)) {
             const bool known = std::any_of(m.struckBy.begin(), m.struckBy.end(),
                                            [&](const auto& s) { return s.first == id.value; });
             if (known || id.value == held.value) {
@@ -441,8 +441,16 @@ void Mobs::update(float dt, const glm::vec3& playerFeet) {
             }
             const glm::vec3 v = m_physics.linearVelocity(id);
             const glm::vec3 at(m_physics.bodyTransform(id)[3]);
-            if (glm::dot(v - m.velocity, middle - at) <= 0.0f) {
-                continue; // on its way out
+            // Will it be here before the next look? At 25 frames a second a crate flies in, strikes
+            // and lies still between two of them.
+            const glm::vec3 gap = middle - at;
+            const float far = glm::length(gap);
+            const float closing = glm::dot(v - m.velocity, gap) / std::max(far, 0.01f);
+            const float reach = m.radius + 0.28f;
+            const glm::vec3 passes = gap - v * (glm::dot(gap, v) / std::max(glm::dot(v, v), 0.01f));
+            if (closing <= 0.0f || far - reach > closing * std::max(dt, 1.0f / 60.0f) * 1.4f + 0.05f ||
+                glm::length(passes) > reach + 0.5f * m.height) {
+                continue; // on its way out, not here yet, or past it
             }
             m.struckBy.emplace_back(id.value, 0.5f);
             m_events.push_back({"struck", m.name, at, v,

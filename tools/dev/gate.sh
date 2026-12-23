@@ -16,13 +16,13 @@ EXE="$(realpath "${FORGE_EXE:-build/debug/bin/forge_sandbox.exe}")"
 [ -x "$EXE" ] || { echo "gate: no exe at $EXE (run tools/dev/build.bat)"; exit 2; }
 JOBS="${FORGE_GATE_JOBS:-4}"
 SUITES=("$@")
-[ ${#SUITES[@]} -gt 0 ] || SUITES=(all surface spillway mesh ending deaths pack book nav quests combat)
+[ ${#SUITES[@]} -gt 0 ] || SUITES=(all surface spillway mesh ending deaths pack book nav quests combat wood)
 
 # One cache of encoded textures for every run folder (ADR-038).
 export FORGE_TEXCACHE="${FORGE_TEXCACHE:-$(cygpath -am "$ROOT/build/_texcache")}"
 
-declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29 [pack]=38 [book]=22 [nav]=28 [quests]=34 [combat]=17)
-declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120 [ending]=240 [deaths]=200 [pack]=200 [book]=120 [nav]=120 [quests]=120 [combat]=120) # seconds
+declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29 [pack]=38 [book]=22 [nav]=28 [quests]=34 [combat]=25 [wood]=32)
+declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120 [ending]=240 [deaths]=200 [pack]=200 [book]=120 [nav]=120 [quests]=120 [combat]=120 [wood]=150) # seconds
 declare -A PID START ENDED OUTCOME
 
 # Vulkan may list only the integrated GPU on a hybrid laptop with a stale

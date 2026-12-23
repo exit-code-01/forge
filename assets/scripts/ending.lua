@@ -532,6 +532,16 @@ local function update(dt, pp)
             forge.audio.play("assets/sounds/gong.wav", 0.7, 0.5)
             forge.hud.say("", "S A F E K E E P I N G", 2.6)
         end
+        if WOOD and not E.stop then -- the line goes on: behind the card the wood is made ready
+            if m.t > 1.2 and not m.made then m.made = true WOOD.build() end
+            if m.t > 3.6 or (m.t > 1.6 and forge.input.pressed("space")) then
+                go("won") -- (this ride is over)
+                forge.hud.set_bars(0.0)
+                if HUM.end_line then forge.audio.set_volume(HUM.end_line, 0) end
+                WOOD.arrive()
+            end
+            return
+        end
         if m.t > 3.5 and not m.carded2 then m.carded2 = true forge.hud.say("", "TO BE CONTINUED", 3.8) end
         if m.t > 7.6 or (m.t > 2.6 and forge.input.pressed("space")) then
             go("won")

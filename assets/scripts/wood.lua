@@ -63,7 +63,6 @@ function W.y(x, z) return forge.world.height(x, z) or 0 end
 function W.stand(p, up) return vec3(p.x, W.y(p.x, p.z) + (up or 1.0), p.z) end
 
 -- ---- light and mist: a pale autumn morning; the mist goes with the lamps ------------------------------------
-WOOD_MEM = WOOD_MEM or { lamps = {} }
 local shown = nil
 function W.dark() local n = 0 for _ in pairs(WOOD_MEM.lamps) do n = n + 1 end return n end
 local function mood(k) -- k: 0 all lamps burn .. 1 all dark
@@ -71,7 +70,8 @@ local function mood(k) -- k: 0 all lamps burn .. 1 all dark
     forge.render.set_sky({ zenith = vec3(0.20, 0.28, 0.42), horizon = vec3(0.70, 0.68, 0.62), ground = vec3(0.10, 0.11, 0.09), sun_size = 1.6, sun_intensity = 5.0, sun_halo = 0.5 })
     forge.render.set_ambient(vec3(0.36, 0.42, 0.48), vec3(0.10, 0.10, 0.07))
     forge.render.set_fog(vec3(0.46, 0.49, 0.50), 0.0075 - 0.0035 * k)
-    forge.render.set_mist(0.050 * (1 - k) + 0.004, -4.0, 0.16)
+    local mine = PACK and PACK.wears("lantern") and 0.5 or 1.0 -- (it keeps off whoever carries one)
+    forge.render.set_mist((0.050 * (1 - k) + 0.004) * mine, -4.0, 0.16)
     forge.render.set_view_distance(340 + 160 * k)
 end
 
@@ -93,7 +93,8 @@ LAND.define({ id = "wood",
         FOES.clear() COMBAT.leave()
         if W.leave then W.leave() end
     end,
-    reset = function() WOOD_MEM = { lamps = {} } end,
+    reset = function() if W.reset then W.reset() end end,
+    tube = function() return W.tube and W.tube() end,
     update = function(dt, pp)
         local want = W.dark() / 3
         if math.abs(want - shown) > 0.001 then
@@ -102,6 +103,8 @@ LAND.define({ id = "wood",
         end
         if W.update then W.update(dt, pp) end
     end })
+
+forge.include("assets/scripts/wood_life.lua") -- lamps, machines, people
 
 function W.open(place) -- from the title's test places
     W.build()

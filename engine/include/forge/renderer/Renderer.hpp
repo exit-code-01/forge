@@ -21,6 +21,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace forge::assets {
 struct ImageData; // forge/assets/Assets.hpp
@@ -253,6 +254,13 @@ public:
     // Blocking uploads to GPU-local memory (staging copy). Load-time API.
     [[nodiscard]] MeshHandle addMesh(std::span<const Vertex> vertices,
                                      std::span<const uint32_t> indices);
+    // Many static meshes in one upload and one pair of buffers (a landscape's tiles): one by one
+    // each costs a trip to the GPU and memory blocks of its own, of which some drivers allow 4096.
+    struct MeshData {
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
+    };
+    [[nodiscard]] std::vector<MeshHandle> addMeshes(std::span<const MeshData> meshes);
     // Same plus the skinning stream (one SkinVertex per vertex). Drawn with
     // the skinned pipelines when a DrawItem gives it a jointOffset.
     [[nodiscard]] MeshHandle addSkinnedMesh(std::span<const Vertex> vertices,

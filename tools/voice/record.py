@@ -141,7 +141,18 @@ def bram(k, text, _):
     return hall(low(y, 5200), 0.30, 0.07, 3000)
 
 
-VOICES = {"KEEPER": keeper, "WREN": wren, "BRAM": bram}
+def till(k, text, _):
+    """A felling machine that has put its saw down: huge, very careful, out of a hollow chest."""
+    style = 0.7 * k.get_voice_style("bm_daniel") + 0.3 * k.get_voice_style("bf_emma")
+    x = trim(np.asarray(k.create(text, voice=style, speed=0.76, lang="en-gb")[0], np.float64))
+    x = shift(x, -5.5)
+    t = np.arange(len(x)) / SR
+    hollow = band(chorus(x, 23, 1.6, 0.17), 110, 640)  # the housing it sounds in
+    y = 0.72 * low(x, 4200) + 0.60 * hollow + 0.30 * low(shift(x, -12), 420) * (1 + 0.25 * np.sin(2 * np.pi * 5.3 * t))
+    return hall(np.tanh(1.2 * y), 0.55, 0.12, 2600)
+
+
+VOICES = {"KEEPER": keeper, "WREN": wren, "BRAM": bram, "TILL": till}
 
 
 def read_lines():

@@ -440,7 +440,7 @@ function S.updateDam(dt, pp)
     local m = SPILLWAY.mem()
     if m.ride and m.ride.phase and m.ride.phase ~= "idle" and m.ride.phase ~= "done" then return end
     local say = function(id, after) return VOICE.say(id, { p = 2, once = true, after = after or 0.6, ttl = 25.0 }) end
-    if pp.x > 780 then say("d.in", 2.5) end
+    if pp.x > 780 and not (LAND and LAND.at(pp)) then say("d.in", 2.5) end
     if m.sl and m.sl.latched then say("d.w", 1.0) end
     if SPILLWAY.lodgedCount() >= 1 then say("d.c", 1.4) end
     dam.hallT = (m.hallK or 0) > 0.8 and dam.hallT + dt or 0.0

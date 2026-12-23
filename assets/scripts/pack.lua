@@ -16,11 +16,17 @@ P.PLANS = {
     collar = { name = "Cork collar", place = "gear", guards = "water", cost = { scrap = 3, wire = 1, glass = 0 }, maker = "maker: somebody at the dam",
         text = "Floats and a cartridge. It takes one drowning for you and brings you back to where you last stood. Then it is scrap." },
 }
-P.ORDER = { "strider", "collar" }
-P.HEARTS = { coil = { name = "Drive coil", text = "Heavy for its size, and warm. There is only this one." } }
+P.PLANS.drum = { land = "wood", name = "Drum legs", place = "legs", great = true, heart = "winch", cost = { scrap = 5, wire = 6, glass = 0 }, maker = "maker: Bram, ferryman",
+    text = "Short, wide, and a drum of cable in each. They throw a hook at a ring and pull. They were somebody's, and they fit." }
+P.PLANS.plate = { land = "wood", name = "Fall plate", place = "gear", guards = "broken", cost = { scrap = 4, wire = 1, glass = 0 }, maker = "maker: Wren",
+    text = "A plate that gives way before one's own shell does. It takes one beating, and is scrap." }
+P.PLANS.lantern = { land = "wood", name = "Lantern", place = "gear", cost = { scrap = 2, wire = 2, glass = 1 }, maker = "maker: a night shift", text = "It warms the air round it a little. Mist keeps off." }
+P.ORDER = { "strider", "drum", "collar", "plate", "lantern" }
+P.HEARTS = { coil = { name = "Drive coil", text = "Heavy for its size, and warm. There is only this one." },
+             winch = { name = "Winch heart", text = "Two small drums on one axle, worn bright by a great many trips." } }
 
 -- What becomes of what one had on: "left" lies there, "bank" the water carries it ashore, else it is gone.
-local FATE = { hit = "gone", void = "gone", lava = "gone", scorch = "gone", short = "left", water = "bank", stuck = "keep" }
+local FATE = { hit = "gone", void = "gone", lava = "gone", scorch = "gone", short = "left", water = "bank", stuck = "keep", broken = "left" }
 
 local function none() return { scrap = 0, wire = 0, glass = 0 } end
 local function fresh()
@@ -46,15 +52,18 @@ local function lies(s)
 end
 P.lies = lies
 function P.land() -- where the player is: things elsewhere are out of reach
-    local x = forge.player.position().x
+    local p = forge.player.position()
+    local d = LAND and LAND.at(p)
+    if d then return d.id end
+    local x = p.x
     return x < 200 and "vault" or x < 600 and "valley" or "dam"
 end
 
 -- ---- the ledger ---------------------------------------------------------------------------------
 function P.need() -- all that every plan still open costs
-    local n = none()
-    for id, p in pairs(P.PLANS) do
-        if not (p.great and M().made[id]) and not (M().gear[id] or M().stored[id]) then
+    local n, land = none(), P.land()
+    for id, p in pairs(P.PLANS) do -- (a plan of one land counts there only)
+        if (not p.land or p.land == land) and not (p.great and M().made[id]) and not (M().gear[id] or M().stored[id]) then
             for k, v in pairs(p.cost) do n[k] = n[k] + v end
         end
     end

@@ -2183,7 +2183,7 @@ local PLACE_NAMES = { -- module checkpoint areas, as the slot list shows them
     arrival = "The Surface - head-house", relay = "The Surface - relay yard",
     ravine = "The Surface - ravine", ledge = "The Surface - ledge", belt = "The Surface - ore belt",
     land = "The Spillway - landing", plaza = "The Spillway - plaza", w = "The Spillway - sluice",
-    c = "The Spillway - current", e = "The Spillway - turbine hall", crest = "The Spillway - dam crest",
+    c = "The Spillway - current", e = "The Spillway - turbine hall", crest = "The Spillway - dam crest", wood = "The Hollow Wood",
 }
 local function placeName(cp)
     if cp <= 1 then return "Facility - entrance" end
@@ -2235,6 +2235,7 @@ function saveState()
         out[#out + 1] = "fog=" .. BOOK.save()
     end
     if QUESTS then out[#out + 1] = "quests=" .. QUESTS.save() end
+    if WOOD then out[#out + 1] = "wood=" .. WOOD.save() end
     out[#out + 1] = "end=1" -- the sentinel: a file cut short has no end line
     return table.concat(out, "\n") .. "\n"
 end
@@ -2324,6 +2325,7 @@ local function applySave(kv)
     furthest = asInt(kv.furthest)
     if PACK then PACK.load(kv.pack) BOOK.load(kv.fog) end -- (an older save has neither: nothing found yet)
     if QUESTS then QUESTS.load(kv.quests) end
+    if WOOD then WOOD.load(kv.wood) end
     resumeAt(cp)
     if PACK then CAPSULE.resume() end
     for id in kv.cores:gmatch("%d+") do -- cores already in stay in
@@ -2455,6 +2457,7 @@ forge.include("assets/scripts/land.lua")      -- LAND: places beyond the first t
 forge.include("assets/scripts/combat.lua")    -- COMBAT: strikes, guard, stepping aside, being hit
 forge.include("assets/scripts/foe_parts.lua")  -- FOE_PARTS: what each forester breaks into (generated)
 forge.include("assets/scripts/foes.lua")      -- FOES: KEEPER's foresters
+forge.include("assets/scripts/hook.lua")      -- HOOK: the drum legs; the body wears what one wears
 forge.include("assets/scripts/yard.lua")      -- YARD: a plain place to try fighting
 WOOD = nil
 forge.include("assets/scripts/wood.lua")      -- WOOD: the Hollow Wood
@@ -2529,7 +2532,11 @@ function resumeAt(cp)
     forge.player.teleport(checkpoints[curCp].pos)
     forge.audio.play("assets/sounds/chime.wav", 0.6)
     run.eligible = false -- a warped run never sets a best time
-    if curCp > FACILITY_CPS and SURFACE then SURFACE.resume(curCp) end
+    if WOOD and curCp == WOOD.CP then
+        WOOD.resume()
+    elseif curCp > FACILITY_CPS and SURFACE then
+        SURFACE.resume(curCp)
+    end
     if Missions then Missions.refresh() end
     forge.log("continue: resumed at checkpoint " .. curCp)
 end
@@ -2676,6 +2683,7 @@ function resetGame()
     -- mission layer reset with the run.
     if SURFACE then SURFACE.reset() end
     if SPILLWAY then SPILLWAY.reset() end
+    LAND.reset()
     if Missions then Missions.reset() end
     forge.log("*** game reset ***")
 end
@@ -2709,6 +2717,7 @@ function onUpdate(dt)
         CAPSULE.update(dt, pp)
     end
     LAND.update(dt, pp)
+    if PACK then HOOK.dress() HOOK.update(dt, forge.player.position()) end
     if LAND.now then
         COMBAT.update(dt, forge.player.position())
         FOES.update(dt, forge.player.position())
@@ -2934,8 +2943,10 @@ function onUpdate(dt)
     -- ---- ADR-031: location layer (the lift ride, the Surface), missions,
     -- and the interact verb. The run's finish line (winRun) now lives on the
     -- Surface: the mission that ends the game calls it.
-    if SURFACE then SURFACE.update(dt, pp) end
-    if SPILLWAY then SPILLWAY.update(dt, pp) end
+    if not LAND.now then -- (a land beyond them has its own rules)
+        if SURFACE then SURFACE.update(dt, pp) end
+        if SPILLWAY then SPILLWAY.update(dt, pp) end
+    end
     if QUESTS then QUESTS.update(dt, pp) end
     if Missions then Missions.update(dt) end
     local usedE = false

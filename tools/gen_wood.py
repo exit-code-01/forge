@@ -92,7 +92,7 @@ PATHS = {
     "hollow_gate": [(312, 294), (322, 262), (308, 234), (320, 204), (322, 184)],
     "gate_mast": [(322, 176), (324, 150), (326, 120), (330, 98)],
 }
-STREAM = [(212, 96), (232, 150), (252, 196), (262, 236), (286, 270), (300, 288), (296, 324), (276, 358), (258, 396), (262, 436), (246, 478), (232, 520), (226, 560), (222, 600)]
+STREAM = [(246, 189), (252, 200), (262, 236), (286, 270), (300, 288), (296, 324), (276, 358), (258, 396), (262, 436), (246, 478), (232, 520), (226, 560), (222, 600)]
 
 
 def nearest(points, reach):
@@ -139,6 +139,11 @@ lake = smooth((V - 548 + 0.18 * (U - 300) + 16 * fbm(U, V, 70, 31, 2)) / 42) * s
 H = H * (1 - lake) + (-12.0) * lake
 WATER = -6.6
 
+# cliffs: one below the ridge, broken only by the gate; one all round, where the walk ends
+edge = 5 * fbm(U, V, 38, 71, 2) + 1.5 * fbm(U, V, 9, 73, 2)
+notch = smooth((14.5 - np.abs(U - 322)) / 5.0)
+H += (9.0 + 2.0 * fbm(U, V, 50, 75, 2)) * smooth((178 + edge * (1 - notch) - V) / 4.5) * (1 - notch) * smooth((V - 70) / 30)
+H += 10.0 * smooth((rim - 12 - edge) / 5.0) * (1 - lake)
 stream = curve(STREAM)
 sd, salong = nearest(stream, 40)
 bed_h = blur(H, 10)
@@ -182,6 +187,7 @@ slope = np.hypot(gu, gv)
 
 # ---- what covers it -------------------------------------------------------------------------------------
 patch = fbm(U, V, 26, 41, 3)
+inner_ground = rim < 6
 light = np.zeros((N, N))  # clearings
 for name, r in (("station", 30), ("mill", 30), ("nursery", 40), ("yard", 26), ("lookout", 14), ("till", 15), ("gate", 14), ("mast", 14), ("boot", 4), ("cabin_lake", 12), ("cabin_wood", 10), ("moth", 12), ("hollow", 13)):
     u, v = P[name][:2]
@@ -235,9 +241,9 @@ hollow = np.exp(-(((U - 305) / 70) ** 2 + ((V - 300) / 55) ** 2))
 sow("dead", 11.0, np.clip(clear * (0.04 + 0.75 * hollow), 0, 1) * inner, (0.8, 1.35), 0.2)
 near = inner * dry * smooth((pd - 1.6) / 0.8) * smooth((sd - 2.4) / 1.0)
 sow("fern", 2.6, near * np.clip(0.42 * (1 - light) + 0.10, 0, 1) * smooth((patch + 0.35) / 0.4) * (slope < 0.8), (0.8, 1.7), 0.02)
-sow("bush", 7.5, near * (0.16 + 0.25 * smooth(light * (1 - light) * 4)), (0.7, 1.5), 0.05)
-sow("weed", 5.0, near * 0.35 * smooth((moss - 0.3) / 0.3), (0.8, 1.6), 0.0)
-sow("grass", 1.55, near * np.clip(0.95 * smooth((r_moss - 0.35) / 0.3) * (0.35 + 0.65 * light) + 0.02, 0, 1) * smooth((0.75 - flat) / 0.4), (0.9, 1.7), 0.02)
+sow("bush", 6.8, near * (0.18 + 0.25 * smooth(light * (1 - light) * 4)), (0.7, 1.5), 0.05)
+sow("weed", 4.2, near * 0.45 * smooth((moss - 0.15) / 0.3), (0.8, 1.6), 0.0)
+sow("grass", 1.5, near * np.clip(0.95 * smooth((r_moss - 0.25) / 0.3) * (0.35 + 0.65 * light) + 0.10 * light + 0.02, 0, 1) * smooth((0.75 - flat) / 0.4), (0.9, 1.7), 0.02)
 sow("rock_big", 21.0, np.clip(inner * dry * smooth((pd - 3.5) / 2) * (0.10 + 0.8 * rock + 0.35 * smooth((9 - sd) / 5)) * (1 - 0.8 * flat), 0, 1), (0.7, 2.0), 0.35)
 sow("rock_small", 8.0, np.clip(inner * (0.05 + 0.9 * smooth((3.6 - sd) / 2) + 0.4 * rock) * (1 - 0.8 * flat) + 0.9 * ford, 0, 1), (0.6, 1.5), 0.10)
 sow("stump", 17.0, near * np.clip(0.10 + 0.55 * smooth((60 - np.hypot(U - 142, V - 338)) / 30), 0, 1) * smooth((pd - 3) / 1.5) * smooth((0.6 - flat) / 0.4), (0.8, 1.4), 0.08)

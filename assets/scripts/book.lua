@@ -11,6 +11,7 @@ B.SHEETS = {
     { id = "vault", name = "THE VAULT", x0 = -10, z0 = -270, x1 = 10, z1 = 8, cell = 4, sight = 7 },
     { id = "valley", name = "THE VALLEY", x0 = 333, z0 = -67, x1 = 467, z1 = 67, cell = 6, sight = 17 },
     { id = "dam", name = "THE DAM", x0 = 740, z0 = -190, x1 = 872, z1 = 62, cell = 6, sight = 20 },
+    { id = "wood", name = "THE HOLLOW WOOD", x0 = 2070, z0 = -250, x1 = 2570, z1 = 262, cell = 14, sight = 36 },
     { id = "lands", name = "THE LANDS", x0 = 0, z0 = 0, x1 = 24, z1 = 10, cell = 1 },
 }
 for _, s in ipairs(B.SHEETS) do
@@ -51,7 +52,7 @@ function B.update(dt, pp) -- he has seen it, whether one has the map yet or not
         local dr = forge.scene.getPosition(VAULT.drone.name)
         if B.sheetAt(dr) == s then B.see(s, dr.x, dr.z, s.sight * 0.8) end
         local lands = sheet("lands")
-        local x = ({ vault = 2, valley = 5.4, dam = 8.8 })[s.id]
+        local x = ({ vault = 2, valley = 5.4, dam = 8.8, wood = 12.0 })[s.id]
         B.see(lands, x, 5, 2.6)
     end
 end
@@ -101,6 +102,7 @@ local function detailOf(id)
     if m.made[id] and m.legs == id then d.costs, d.blocked = {}, "worn"
     elseif m.made[id] then d.costs = {} if B.at then d.action = "Put it on" else d.blocked = "at a capsule" end
     elseif not B.at then d.blocked = "at an open capsule"
+    elseif p.great and B.at == "bench" then d.blocked = "at a capsule"
     else
         local ok, why = PACK.can(id)
         if ok then d.action = p.great and "Print it, and step in" or "Make it" else d.blocked = why end
@@ -162,7 +164,36 @@ local function storePage()
     return rows, details
 end
 
-local TITLES = { map = "THE MAP", body = "THE BODY", things = "THINGS", journal = "JOURNAL", store = "THE STORE" }
+-- Wren's bench: what he takes for what. Always the same, so that one can reckon with it.
+B.DEALS = { { id = "t_wire", give = { "scrap", 2 }, get = { "wire", 1 } }, { id = "t_scrap", give = { "wire", 1 }, get = { "scrap", 1 } },
+            { id = "t_glass", give = { "scrap", 4 }, get = { "glass", 1 } }, { id = "t_melt", give = { "glass", 1 }, get = { "scrap", 3 } } }
+local function tradePage()
+    local rows, details, m = {}, {}, PACK.mem()
+    for _, t in ipairs(B.DEALS) do
+        local ok = m.have[t.give[1]] >= t.give[2] and m.have[t.get[1]] + t.get[2] <= PACK.MOST[t.get[1]]
+        rows[#rows + 1] = { id = t.id, label = t.get[2] .. " " .. PACK.WORD[t.get[1]], group = "WREN'S BENCH", value = "for " .. t.give[2] .. " " .. PACK.WORD[t.give[1]], dim = not ok }
+        details[t.id] = { title = PACK.WORD[t.get[1]], text = "He weighs it in his hand, and nods.", costs = { { PACK.WORD[t.give[1]], m.have[t.give[1]], t.give[2] } }, action = ok and "Trade" or nil, blocked = not ok and "not enough" or nil }
+    end
+    for _, id in ipairs(PACK.ORDER) do
+        local p = PACK.PLANS[id]
+        if p.place == "gear" and m.plans[id] then rows[#rows + 1] = { id = id, label = p.name, group = "HE CAN MAKE", value = m.gear[id] and "WORN" or "PLAN" } details[id] = detailOf(id) end
+    end
+    return rows, details
+end
+local function trade(id)
+    for _, t in ipairs(B.DEALS) do
+        if t.id == id then
+            local h = PACK.mem().have
+            if h[t.give[1]] >= t.give[2] and h[t.get[1]] + t.get[2] <= PACK.MOST[t.get[1]] then
+                h[t.give[1]], h[t.get[1]] = h[t.give[1]] - t.give[2], h[t.get[1]] + t.get[2]
+                forge.audio.play("assets/sounds/thunk.wav", 0.6, 1.3)
+            end
+            return true
+        end
+    end
+end
+
+local TITLES = { trade = "THE BENCH", map = "THE MAP", body = "THE BODY", things = "THINGS", journal = "JOURNAL", store = "THE STORE" }
 function B.may() return not (CINEMA.active or VAULT.isWon()) and (QUESTS and QUESTS.any() or PACK.mem().map or next(PACK.mem().plans) ~= nil or PACK.mem().have.scrap + PACK.mem().have.wire + PACK.mem().have.glass > 0) end
 function B.view(page)
     local m, pages = PACK.mem(), {}
@@ -171,13 +202,16 @@ function B.view(page)
     pages[#pages + 1] = "body"
     pages[#pages + 1] = "things"
     if QUESTS then pages[#pages + 1] = "journal" end
+    if B.at == "bench" then pages[#pages + 1] = "trade" end
     if B.at then pages[#pages + 1] = "store" end
+    if page == "trade" and B.at ~= "bench" then page = "things" end
     if page == "map" and not m.map or page == "store" and not B.at then page = "things" end
     local v = { title = TITLES[page], page = page, pages = pages, wallet = {}, rows = {}, details = {}, empty = "Nothing yet." }
     for _, k in ipairs(PACK.KINDS) do v.wallet[#v.wallet + 1] = { PACK.WORD[k], m.have[k], PACK.MOST[k] } end
     if page == "map" then v.map = mapPage()
     elseif page == "body" then v.rows, v.details = bodyPage()
     elseif page == "things" then v.rows, v.details = thingsPage()
+    elseif page == "trade" then v.rows, v.details = tradePage()
     elseif page == "journal" then v.rows, v.details = QUESTS.journal()
     else v.rows, v.details = storePage() end
     return v
@@ -205,10 +239,11 @@ function B.act(action, id)
         a[kind], b[kind] = a[kind] - n, b[kind] + n
         return
     end
+    if B.at == "bench" and trade(id) then return end
     if not B.at then return end
     if id == "plain" then m.legs = nil CAPSULE.stepIn(B.at) return "close" end
     local p = PACK.PLANS[id]
-    if not p then return end
+    if not p or p.great and B.at == "bench" then return end
     if not (p.great and m.made[id]) and not PACK.make(id) then return end
     if p.great then PACK.wear(id) CAPSULE.stepIn(B.at, id) return "close" end
     forge.audio.play("assets/sounds/clunk.wav", 0.8, 1.1)

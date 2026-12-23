@@ -86,7 +86,10 @@ function R.build()
 end
 
 -- The tube the mind goes to: the room's own, the valley's one, the nearest on the dam's plaza.
+R.add = build -- a land beyond the dam builds its own: key, x, y, z, yaw, ring, stand
 function R.tubeFor(cp, from)
+    local land = LAND and LAND.at(from)
+    if land then return land.tube and land.tube(from) or nil end
     if R.tubes[cp] then return R.tubes[cp] end
     if cp <= VAULT.facilityCps then return nil end
     if from.x < 560 then return R.tubes.valley end
@@ -105,12 +108,15 @@ local CAUSES = {
     water = { clip = "Short", secs = 2.3, far = 2.8, high = 1.0, key = 0.0, dim = 1.3, off = 1.35 },
     scorch = { clip = "Scorch", secs = 3.0, far = 2.7, high = 1.1, key = 0.0, dim = 0.75, off = 0.80 },
     stuck = { secs = 0.5 },
+    broken = { clip = "HitFlat", secs = 2.0, far = 3.0, high = 1.4, key = 0.10, stays = true, dim = 1.1 }, -- by machines
 }
 local HOT, ARC = vec3(9.0, 3.0, 0.3), vec3(1.6, 3.2, 9.0)
 local LINES = { -- by place, then by cause; said in turn. The very first death of a run has a line of its own.
     vault = { hit = { "x.hit.1", "x.hit.2", "fall.2" }, void = { "x.void.1", "fall.3", "x.void.2" }, lava = { "x.lava.1", "x.lava.2" } },
     valley = { short = { "v.short.1", "v.short.2" }, scorch = { "v.short.1", "v.short.2" }, void = { "v.void.1", "v.void.2" }, stuck = { "v.void.2" } },
     dam = { water = { "s.water.1", "s.water.2", "s.water.3" }, void = { "s.void.1" } },
+    wood = { broken = { "h.broken.1", "h.broken.2", "h.broken.3" } },
+    yard = {},
 }
 local turn, bodies, lastDeath, lastWord = {}, 30, -1000.0, -1000.0
 
@@ -145,7 +151,7 @@ local function lay(how, c, from, level)
         end
         return feet, "HitFlat", bodies * 97 % 360
     end
-    return feet, c.clip, bodies * 97 % 360
+    return feet, c.clip, bodies * 97 % 360 -- (broken by a machine: where it stood)
 end
 
 local function viewFrom(at, c, from) -- a side with nothing in the way; best the one we were looking from
@@ -214,7 +220,8 @@ end
 function R.die(how, from, to, tube, level)
     local c = CAUSES[how]
     if not c or not tube or CINEMA.active then return false end
-    local place = from.x < 200 and "vault" or from.x < 560 and "valley" or "dam"
+    local land = LAND and LAND.at(from)
+    local place = land and land.id or from.x < 200 and "vault" or from.x < 560 and "valley" or "dam"
     local free = SURFACE and SURFACE.mem and SURFACE.mem().transmitted
     local light = free and vec3(2.0, 5.5, 14.0) or vec3(12.0, 5.2, 0.9)
     local soon = now() - lastDeath < 75.0 -- a moment ago already: shorter
@@ -238,7 +245,7 @@ function R.die(how, from, to, tube, level)
     local T = tube.at
     -- where one looks in the end, and the player with it: ahead, at the dam back to where it happened
     local ahead = vec3(0, 0, -1)
-    if place == "dam" then
+    if place == "dam" or land then
         local d = vec3(from.x - to.x, 0, from.z - to.z)
         if d:length() > 1.0 then ahead = d * (1 / d:length()) end
     end
@@ -364,8 +371,10 @@ function R.die(how, from, to, tube, level)
                 end
             end
             if free then tube.ring = BLUE end -- it is ours now
+            if forge.body then forge.body.hide(false) end
             R.woken(tube)
         end }
+    if forge.body then forge.body.hide(true) forge.view.mood({}) end
     CINEMA.play(scene)
     scene.frame(0.0, 0.0) -- at once: the player stands elsewhere already, and one would see it for a frame
     return true

@@ -51,6 +51,7 @@ bool Ground::load(const Desc& desc, Renderer* renderer, PhysicsWorld& physics) {
     m_tiles.clear();
     const int tiles = (m_count - 1) / kTile;
     size_t points = 0;
+    std::vector<Renderer::MeshData> meshes; // four a tile
     for (int tz = 0; tz < tiles; ++tz) {
         for (int tx = 0; tx < tiles; ++tx) {
             Tile tile;
@@ -120,13 +121,17 @@ bool Ground::load(const Desc& desc, Renderer* renderer, PhysicsWorld& physics) {
                 skirt([&](int i) { return std::array<int, 2>{0, i}; }, true);
                 skirt([&](int i) { return std::array<int, 2>{side - 1, i}; }, false);
                 points += vertices.size();
-                if (renderer != nullptr) {
-                    tile.mesh[level] = renderer->addMesh(vertices, indices);
-                }
+                meshes.push_back({std::move(vertices), std::move(indices)});
             }
             tile.center = 0.5f * (lo + hi);
             tile.radius = 0.5f * glm::length(hi - lo);
             m_tiles.push_back(tile);
+        }
+    }
+    if (renderer != nullptr) {
+        const std::vector<MeshHandle> handles = renderer->addMeshes(meshes);
+        for (size_t i = 0; i < handles.size(); ++i) {
+            m_tiles[i / 4].mesh[i % 4] = handles[i];
         }
     }
     FORGE_INFO("ground: {} x {} samples, {} tiles, {} points", m_count, m_count, m_tiles.size(),

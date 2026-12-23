@@ -1204,6 +1204,7 @@ int main() {
         float gloveClipTime = 0.0f;
         float gloveClipAmp = 1.0f; // week 12: recoil scales with charge
         float gloveSwayTime = 0.0f;
+        float gloveUp = 0.0f, gloveBack = 0.0f; // guarding; holding back a blow
         float sprintLean = 0.0f; // week 12 juice: the glove leans into a sprint
 
         // ---- The player: capsule controller + first-person camera.
@@ -1406,8 +1407,11 @@ int main() {
         script.bindAudio(audio);
         script.bindFx(sparks);
         // Rays see only the level: the player's capsule is not a body.
-        script.bindNav(navGrid, [&physics](float x, float z, float top,
-                                           float bottom) -> std::optional<float> {
+        script.bindNav(navGrid, [&physics, &ground](float x, float z, float top,
+                                                    float bottom) -> std::optional<float> {
+            if (const auto h = ground.height(x, z)) { // open country knows itself, no ray needed
+                return h;
+            }
             const auto hit =
                 physics.raycast({x, top, z}, {0.0f, -1.0f, 0.0f}, top - bottom, true);
             return hit ? std::optional<float>(top - hit->distance) : std::nullopt;
@@ -1972,10 +1976,31 @@ int main() {
                 unit.warp(glm::radians(player.yaw)); // it stood idle while nobody saw it
             }
             const bool ok = unit.act(act, *an);
+            if (ok && !sight.third && !act.loop) { // through the eyes only the glove tells of it
+                const bool blow = !act.over && act.clip.find("Dodge") == std::string::npos;
+                gloveClip = blow ? &gloveThrowClip : &gloveGrabClip;
+                gloveClipTime = 0.0f;
+                gloveClipAmp = blow ? 1.7f : 1.0f;
+            }
             if (!ok) {
                 FORGE_WARN("body.play: no clip '{}'", act.clip);
             }
             return ok;
+        });
+        script.expose("body.model", [&](const Args& a) -> Value { // other legs, the same clips
+            const auto it = modelByName.find(a[0].text());
+            if (!scene.alive(unitEntity) || it == modelByName.end() || !models[it->second].skeleton) {
+                return false;
+            }
+            auto& mr = scene.get<MeshRendererC>(unitEntity);
+            if (mr.model != it->second) {
+                mr.model = it->second;
+                scene.get<AnimatorC>(unitEntity).animator =
+                    forge::anim::Animator(models[it->second].skeleton, models[it->second].clips);
+                unit.unbind();
+                unit.warp(glm::radians(player.yaw));
+            }
+            return true;
         });
         script.expose("body.stop", [&](const Args& a) -> Value {
             if (auto* an = unitAnimator()) {
@@ -2561,9 +2586,10 @@ int main() {
                     if (level > 0.3f) {
                         const float by = 1.0f - std::exp2(-dtReal / 0.07f);
                         const float yaw = glm::degrees(std::atan2(to.x, -to.z));
-                        const float pitch = std::clamp(
-                            glm::degrees(std::atan2(to.y, level)) - (sight.third ? 7.0f : 0.0f),
-                            -50.0f, 40.0f);
+                        // From behind the shoulder one looks over both, not down on the nearer one.
+                        const float slope = glm::degrees(std::atan2(to.y, level));
+                        const float pitch = sight.third ? std::clamp(0.35f * slope - 6.0f, -20.0f, 14.0f)
+                                                        : std::clamp(slope, -50.0f, 40.0f);
                         player.yaw += std::remainder(yaw - player.yaw, 360.0f) * by;
                         player.pitch += (pitch - player.pitch) * by;
                     }
@@ -2720,8 +2746,11 @@ int main() {
                             in.landing = sight.landing;
                             in.lookYaw = py;
                             in.lookPitch = pp;
+                            in.fights = sight.fights;
+                            // (in a fight one who stands still looks where the trouble is)
                             in.faces = sight.aims || sight.faces || sight.lock.has_value() ||
-                                       player.holding;
+                                       player.holding ||
+                                       (sight.fights && move == glm::vec3(0.0f));
                             in.carries = player.holding;
                             if (player.holding) {
                                 in.carried = glm::vec3(physics.renderTransform(player.held)[3]);
@@ -2950,10 +2979,17 @@ int main() {
                         off.x += std::sin(gloveSwayTime * 90.0f) * 0.002f;
                         off.y += std::cos(gloveSwayTime * 73.0f) * 0.002f;
                     }
-                    glm::vec3 clipEuler{0.0f};
+                    // Guarding or holding back a blow (seen through the eyes): the glove comes up
+                    // before the face, or back to the shoulder.
+                    gloveUp += ((sight.faces && !sight.aims ? 1.0f : 0.0f) - gloveUp) *
+                               std::min(dt * 14.0f, 1.0f);
+                    gloveBack += ((sight.aims ? 1.0f : 0.0f) - gloveBack) * std::min(dt * 9.0f, 1.0f);
+                    off += glm::vec3(-0.17f, 0.13f, -0.06f) * gloveUp +
+                           glm::vec3(0.05f, 0.05f, -0.16f) * gloveBack;
+                    glm::vec3 clipEuler{38.0f * gloveUp + 14.0f * gloveBack, 22.0f * gloveUp, 0.0f};
                     if (gloveClip != nullptr) {
                         off += gloveClip->samplePosition(gloveClipTime, false) * gloveClipAmp;
-                        clipEuler = gloveClip->sampleEuler(gloveClipTime, false) * gloveClipAmp;
+                        clipEuler += gloveClip->sampleEuler(gloveClipTime, false) * gloveClipAmp;
                         if (gloveClipTime >= gloveClip->duration()) {
                             gloveClip = nullptr; // clips end at zero == idle pose
                             gloveClipAmp = 1.0f;

@@ -31,6 +31,7 @@ struct BodyInput {
     float lookYaw = 0.0f;   // radians, 0 = -z, as the player's
     float lookPitch = 0.0f; // radians, up is positive
     bool faces = false;     // turn to where one looks (aiming, guarding), not to where one goes
+    bool fights = false; // stands ready instead of at ease
     bool carries = false;
     glm::vec3 carried{0.0f}; // what the glove holds
 };
@@ -41,6 +42,7 @@ public:
 
     void setClips(const forge::Table& clips); // assets/scripts/body_clips.lua
     void update(const BodyInput& in, forge::anim::Animator& a);
+    void unbind() { m_bound = false; } // the animator is another one now
     void warp(float lookYaw); // after a jump of the player elsewhere: nothing to ease
 
     // One action. `over`: on the upper body only, the legs go on. Otherwise it takes the
@@ -110,6 +112,7 @@ private:
     bool m_flying = false;
     float m_carry = 0.0f;
     float m_lastPhase = 0.0f;
+    bool m_ready = false; // the fighting stance is the one in the gait
     int m_steps = 0;
 
     Action m_action;

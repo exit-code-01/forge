@@ -427,12 +427,17 @@ struct Renderer::Impl {
         GpuBuffer indexBuffer;
         GpuBuffer skinBuffer; // SkinVertex stream; empty for static meshes
         uint32_t indexCount = 0;
+        // A mesh of addMeshes: its part of a shared pair of buffers (sharedMeshes).
+        uint32_t shared = 0; // 1-based pair, 0 = its own buffers above
+        uint32_t firstIndex = 0;
+        int32_t firstVertex = 0;
         uint32_t jointSpan = 0; // highest joint index referenced + 1 (skinned only)
         // Model-space bounding sphere (xyz centre, w radius) of the vertices,
         // for per-cascade caster culling (ADR-033). w < 0 = never culled.
         glm::vec4 bounds{0.0f, 0.0f, 0.0f, -1.0f};
     };
     std::vector<MeshEntry> meshes;
+    std::vector<std::pair<GpuBuffer, GpuBuffer>> sharedMeshes; // vertices, indices
     struct TextureEntry {
         std::unique_ptr<VulkanTexture> texture;
         uint32_t material = 0; // its implicit material: this texture, default surface
@@ -2016,7 +2021,9 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     const auto flushRun = [&] {
         if (refCount > runFirst) {
             const uint32_t mesh = static_cast<uint32_t>(runKey & 0xFFFFFFFFu);
-            vkCmdDrawIndexed(cmd, meshes[mesh].indexCount, refCount - runFirst, 0, 0, runFirst);
+            const MeshEntry& entry = meshes[mesh];
+            vkCmdDrawIndexed(cmd, entry.indexCount, refCount - runFirst, entry.firstIndex,
+                             entry.firstVertex, runFirst);
             ++batches;
         }
         runFirst = refCount;
@@ -2044,11 +2051,16 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
             if (meshKey != boundMesh) {
                 boundMesh = meshKey;
                 const MeshEntry& entry = meshes[mesh];
-                const VkBuffer vbs[2] = {entry.vertexBuffer.handle(),
+                const auto* const shared =
+                    entry.shared > 0 ? &sharedMeshes[entry.shared - 1] : nullptr;
+                const VkBuffer vbs[2] = {shared ? shared->first.handle()
+                                                : entry.vertexBuffer.handle(),
                                          skinned ? entry.skinBuffer.handle() : VK_NULL_HANDLE};
                 constexpr VkDeviceSize kOffsets[2] = {0, 0};
                 vkCmdBindVertexBuffers(cmd, 0, skinned ? 2u : 1u, vbs, kOffsets);
-                vkCmdBindIndexBuffer(cmd, entry.indexBuffer.handle(), 0, VK_INDEX_TYPE_UINT32);
+                vkCmdBindIndexBuffer(
+                    cmd, shared ? shared->second.handle() : entry.indexBuffer.handle(), 0,
+                    VK_INDEX_TYPE_UINT32);
             }
         }
         refs[refCount++] = itemIndex;
@@ -3139,6 +3151,7 @@ Renderer::~Renderer() {
         m_impl->savePipelineCache();
         vkDestroyPipelineCache(dev, m_impl->pipelineCache, nullptr);
         m_impl->textures.clear(); // VulkanTextures need the device alive
+        m_impl->sharedMeshes.clear();
         m_impl->meshes.clear();   // ditto for their GpuBuffers
         for (auto& ubo : m_impl->frameUbos) {
             ubo = GpuBuffer{};
@@ -3161,6 +3174,29 @@ Renderer::~Renderer() {
 
 // Shared by addMesh and updateMesh: build buffers via staging, in GPU-local
 // memory while it lasts.
+namespace {
+// Bounding sphere for shadow-caster culling (ADR-033): the AABB's centre and the farthest
+// vertex from it - loose but cheap, and conservative.
+glm::vec4 boundsOf(std::span<const Vertex> vertices) {
+    if (vertices.empty()) {
+        return {0.0f, 0.0f, 0.0f, -1.0f};
+    }
+    glm::vec3 lo = vertices.front().position;
+    glm::vec3 hi = lo;
+    for (const Vertex& v : vertices) {
+        lo = glm::min(lo, v.position);
+        hi = glm::max(hi, v.position);
+    }
+    const glm::vec3 center = 0.5f * (lo + hi);
+    float radiusSq = 0.0f;
+    for (const Vertex& v : vertices) {
+        const glm::vec3 d = v.position - center;
+        radiusSq = std::max(radiusSq, glm::dot(d, d));
+    }
+    return {center, std::sqrt(radiusSq)};
+}
+} // namespace
+
 void Renderer::Impl::buildMeshEntry(std::span<const Vertex> vertices,
                                     std::span<const uint32_t> indices,
                                     std::span<const SkinVertex> skin, MeshEntry& out) const {
@@ -3175,24 +3211,7 @@ void Renderer::Impl::buildMeshEntry(std::span<const Vertex> vertices,
     uploadToBuffer(*device, commandPool, out.vertexBuffer.handle(), vertices.data(), vertexBytes);
     uploadToBuffer(*device, commandPool, out.indexBuffer.handle(), indices.data(), indexBytes);
     out.indexCount = static_cast<uint32_t>(indices.size());
-    // Bounding sphere for shadow-caster culling (ADR-033): the AABB's centre
-    // and the farthest vertex from it — loose but cheap, and conservative.
-    out.bounds = glm::vec4(0.0f, 0.0f, 0.0f, -1.0f);
-    if (!vertices.empty()) {
-        glm::vec3 lo = vertices.front().position;
-        glm::vec3 hi = lo;
-        for (const Vertex& v : vertices) {
-            lo = glm::min(lo, v.position);
-            hi = glm::max(hi, v.position);
-        }
-        const glm::vec3 center = 0.5f * (lo + hi);
-        float radiusSq = 0.0f;
-        for (const Vertex& v : vertices) {
-            const glm::vec3 d = v.position - center;
-            radiusSq = std::max(radiusSq, glm::dot(d, d));
-        }
-        out.bounds = glm::vec4(center, std::sqrt(radiusSq));
-    }
+    out.bounds = boundsOf(vertices);
     out.skinBuffer = GpuBuffer{};
     out.jointSpan = 0;
     if (!skin.empty()) {
@@ -3223,6 +3242,43 @@ MeshHandle Renderer::addMesh(std::span<const Vertex> vertices, std::span<const u
                vertices.size(), indices.size(),
                (vertices.size_bytes() + indices.size_bytes() + 1023) / 1024);
     return {handle};
+}
+
+std::vector<MeshHandle> Renderer::addMeshes(std::span<const MeshData> meshes) {
+    Impl& impl = *m_impl;
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+    std::vector<MeshHandle> handles;
+    for (const MeshData& mesh : meshes) {
+        Impl::MeshEntry entry;
+        entry.shared = static_cast<uint32_t>(impl.sharedMeshes.size()) + 1;
+        entry.firstIndex = static_cast<uint32_t>(indices.size());
+        entry.firstVertex = static_cast<int32_t>(vertices.size());
+        entry.indexCount = static_cast<uint32_t>(mesh.indices.size());
+        entry.bounds = boundsOf(mesh.vertices);
+        vertices.insert(vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+        indices.insert(indices.end(), mesh.indices.begin(), mesh.indices.end());
+        impl.meshes.push_back(std::move(entry));
+        handles.push_back({static_cast<uint32_t>(impl.meshes.size() - 1)});
+    }
+    const VkDeviceSize vertexBytes = vertices.size() * sizeof(Vertex);
+    const VkDeviceSize indexBytes = indices.size() * sizeof(uint32_t);
+    if (vertexBytes == 0 || indexBytes == 0) {
+        return handles;
+    }
+    auto& [vertexBuffer, indexBuffer] = impl.sharedMeshes.emplace_back();
+    vertexBuffer = GpuBuffer(*impl.device, vertexBytes,
+                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0,
+                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    indexBuffer = GpuBuffer(*impl.device, indexBytes,
+                            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 0,
+                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    uploadToBuffer(*impl.device, impl.commandPool, vertexBuffer.handle(), vertices.data(),
+                   vertexBytes);
+    uploadToBuffer(*impl.device, impl.commandPool, indexBuffer.handle(), indices.data(), indexBytes);
+    FORGE_INFO("{} meshes uploaded together: {} vertices, {} indices ({} MiB on GPU)", meshes.size(),
+               vertices.size(), indices.size(), (vertexBytes + indexBytes) >> 20);
+    return handles;
 }
 
 MeshHandle Renderer::addSkinnedMesh(std::span<const Vertex> vertices,

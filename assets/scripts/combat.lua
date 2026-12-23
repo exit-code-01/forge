@@ -35,6 +35,8 @@ local lastHand = nil
 local arc = 0.0            -- how visible the hull is
 local mendT = nil          -- repairing since
 C.locked = nil
+C.count = {}               -- what one has done so far (the lessons ask)
+local function did(k) C.count[k] = (C.count[k] or 0) + 1 end
 C.fake = {}                -- tests press keys here: { lmb = true, ... }
 
 local function flat(v) return vec3(v.x, 0, v.z) end
@@ -126,6 +128,7 @@ function C.strike(running)
     end
     if start("strike", name, o) then
         act.info, act.target = t, id
+        did("strike")
         sound("throw", 0.35, 1.25 - 0.12 * chain)
     end
 end
@@ -184,6 +187,7 @@ function C.pulse(k)
     if id then way = unit(flat(FOES.get(id).at - C.feet())) end
     if not start("pulse", "Pulse", { fade = 0.05, aim = 0.06, turn = yawOf(way) }) then return end
     act.power, act.way = k, way
+    did("pulse")
 end
 local function pulseFrame()
     if act.done or act.t < act.c.hit[1] then return end
@@ -195,6 +199,7 @@ local function pulseFrame()
     forge.render.light("pulse", at, vec3(4, 11, 26), 7.0) C.flash = 0.18
     forge.view.kick(act.way * -1.6)
     forge.camera.shake(0.5)
+    if C.onPulse then C.onPulse(at + act.way * 1.2, act.way, act.power) end
     for id, f in pairs(FOES and FOES.all() or {}) do
         local d, l = unit(flat(f.at - feet))
         if FOES.alive(id) and l - f.radius < T.pulse.reach and dot(d, act.way) > 0.45 then
@@ -222,6 +227,7 @@ function C.dodge()
         name = math.abs(along) > math.abs(side) and (along > 0 and "DodgeF" or "DodgeB") or side > 0 and "DodgeR" or "DodgeL"
     end
     if start("dodge", name, o) then
+        did("dodge")
         safe, dodgeWait, chain, chainT = T.dodge.safe, T.dodge.wait, 0, 0
         sound("throw", 0.4, 0.8)
     end
@@ -333,6 +339,7 @@ function C.update(dt, pp)
     local g = down("rmb") and not holding and (not act or act.kind == "charge") and rearm <= 0
     if g and not guard then
         guard, guardT = true, 0.0
+        did("guard")
         if act then act = nil forge.body.stop(0.1) end
         forge.body.play({ clip = "Guard", over = true, loop = true, fade = 0.08 })
         sound("grab", 0.4, 1.3)
@@ -347,7 +354,9 @@ function C.update(dt, pp)
         act.t = act.t + dt
         local k, c, t = act.kind, act.c, act.t
         if k == "strike" then
-            if hold and hold > 0.16 and t > c.hit[1] - 0.05 and t < c.hit[1] then -- held back: it becomes a charge
+            local ready = not act.past and t > c.hit[1] - 0.05 -- (once, at the first look after it: frames may be long)
+            act.past = act.past or ready
+            if ready and hold and hold > 0.10 then -- held back: it becomes a charge
                 act = { kind = "charge", t = 0.0, len = 99, c = c, hits = {} }
                 forge.body.stop(0.10)
                 forge.body.play({ clip = "PulseCharge", over = true, loop = true, fade = 0.10 })
@@ -358,7 +367,7 @@ function C.update(dt, pp)
                 if t > cut then
                     chainT = 0.45
                     if wants.dodge or wants.strike then act = nil
-                    elseif wish() and t > cut + 0.08 then act = nil forge.body.stop(0.2) end
+                    elseif wish() and t > cut + 0.08 then act = nil forge.body.stop(0.2) end -- (walking on cuts the rest short)
                 end
             end
         elseif k == "charge" then
@@ -409,6 +418,7 @@ function C.update(dt, pp)
         elseif mendT >= T.repair.secs then
             mendT = nil
             PACK.mem().have.scrap = PACK.mem().have.scrap - 1
+            did("mend")
             C.heal() sound("thunk", 0.8, 1.2) forge.body.stop(0.2)
         end
     end

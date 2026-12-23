@@ -2132,3 +2132,56 @@ in a capsule by the stairs, once KEEPER's lock on it is broken (`capsule.lua`). 
 A save from before all this that is past the crossing is given the legs.
 
 Named materials: 3,072 now (the table was full at 1,024: each part of a model takes one).
+
+## ADR-046: UNIT-7 from outside, fights, and machines that step
+
+**One controller, two views.** The character controller is the same in first and third person (V).
+`sandbox/src/Body.*` turns what it does into a body: loops of one gait family share one phase, their
+speed follows the ground covered, the hips sink to the lower foot, soles turn to the slope, the whole
+body leans into changes of speed. `ChaseCamera.*` hangs behind it: a ball is cast to the shoulder and
+back, in at once and out slowly; a thin thing that only passes by is let pass. In third person the
+player's speed has a body's inertia (21 m/s^2 instead of 60), in first person nothing changed.
+
+**No pops.** `anim::Animator` got inertial changes (what the old movement had left, in place and
+speed, dies away under the new clip), blends at one phase, a clip on the upper body only, travel of
+the root handed to the caller, springs for blows and two-bone IK. All of it costs nothing unless used.
+
+**Blows.** Lua says what and when (`combat.lua`, numbers in COMBAT.TUNE; clip times in the generated
+`body_clips.lua`), C++ moves. In the wind-up the body slides and turns to whom it means, so that fists
+meet metal; a hit stops the world for 0.05 to 0.11 s and kicks the camera along the blow.
+
+**Machines** (`foes.lua`, `sandbox/src/Mobs.*`) have clips for head and tools only. Their legs step:
+each foot stands where it was put until the body leaves it behind. Never more than two attack at once.
+Broken, they fall into loose bodies (`foe_parts.lua`). What flies at them is noticed one frame ahead,
+or a crate could strike and lie still between two frames.
+
+**Verbs from the host.** `ScriptEngine::expose("mob.go", fn)` gives scripts a function with plain values
+(`scripting/Value.hpp`). New systems of the game use it instead of one hook per verb.
+
+**A place to try it:** title menu, "Test Places". Suite `combat` (25).
+
+## ADR-047: Open country, and the Hollow Wood
+
+**Ground and plants are no entities.** `engine/world`: one height map (640 x 640 m) as 400 tiles with four
+meshes each, all in ONE pair of buffers (`Renderer::addMeshes`: one by one they took 5 s and 3,200 memory
+blocks, and some drivers allow 4,096), four surfaces blended by weight in `mesh.frag`, one height-field
+collider. 40,000 plants in cells of 24 m; each shows the model that fits its distance (full, light at a third
+of the triangles, a picture on crossed cards). They only add draw items; the renderer batches them.
+Measured at 1920 x 1080 on the owner's laptop: 8.5 to 9.8 ms of GPU, 1.7 ms to build the list.
+
+**Generated.** `tools/gen_wood.py` makes heights, cover, plants, places and paths from fixed seeds, and
+`gen_maps.py` the map sheet from the same data. A change of the land means running both.
+
+**Mist** lies on the ground: density at a base height that thins out upward, integrated along the ray
+(`common/haze.glsl`), for ground, plants and sky alike. **Wind** bends what has `sway` in materials.ini,
+the same in the picture, its depth and its shadow.
+
+**Lands.** `land.lua` says who owns light, rules and update beyond the three old places. The wood is loaded
+the first time one goes there (under 1 s), behind the card of the cabin ride.
+
+**Paths for machines** (`engine/nav`): a grid with clearance, A* pulled tight, a shared field toward one goal.
+Heights come from the ground itself; rays through 8,000 tree trunks took 52 s.
+
+**Quests** (`quests.lua`) are data on top of the missions; the journal lists people first and never says main or
+side. A thin compass and the distance to the next known place show in open lands only.
+Suites `nav` (28), `quests` (34), `wood` (32).

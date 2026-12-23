@@ -16,6 +16,13 @@ local LESSONS = {
     { id = "map", show = { "map" }, room = 30, when = function() return PACK and PACK.mem().map end, done = function() return BOOK.seen end, most = 14 },
     { id = "book", show = { "book" }, room = 30, when = function() return PACK and PACK.mem().plans.strider end, done = function() return BOOK.seen end, most = 12 },
     { id = "dash", show = { "jump", "dash" }, room = 30, when = function() return PACK and PACK.wears("strider") end, done = function() return (CAPSULE.burst.count or 0) > 1 end, least = 2 },
+    -- fights (combat.lua) and open country: only where they are needed
+    { id = "fight", show = { "strike", "dodge" }, room = 30, when = function() return FOES and FOES.fighting() end, done = function() return (COMBAT.count.strike or 0) >= 2 and (COMBAT.count.dodge or 0) >= 1 end, least = 3, most = 16 },
+    { id = "guard", show = { "guard", "pulse" }, room = 30, when = function() return known.fight and FOES and FOES.fighting() end, done = function() return (COMBAT.count.guard or 0) >= 1 and (COMBAT.count.pulse or 0) >= 1 end, least = 3, most = 16 },
+    { id = "mend", show = { "mend" }, room = 30, when = function() return COMBAT and COMBAT.on and COMBAT.mem().hull < 60 and PACK.mem().have.scrap > 0 and not FOES.fighting() end, done = function() return (COMBAT.count.mend or 0) >= 1 end, least = 2, most = 10 },
+    { id = "view", show = { "view", "journal" }, room = 30, when = function() return LAND and LAND.id() == "wood" end, done = function() return false end, least = 2, most = 9 },
+    { id = "way", show = { "way" }, room = 30, when = function() return LAND and LAND.id() == "wood" and WOOD.mem().boot >= 2 end, done = function() return WOOD.mem().asked == true end, least = 2, most = 20 },
+    { id = "hook", show = { "hook" }, room = 30, when = function() return PACK and PACK.wears("drum") end, done = function() return (HOOK.count or 0) >= 1 end, least = 2, most = 16 },
     { id = "park",  show = { "park" }, room = 5, when = function(c) return c.parked or c.stationed end, done = function(c) return not c.parked and not c.stationed end, most = 9 },
 }
 function T.reset() known, shown, shownT, moved, lastP, calm = {}, nil, 0.0, 0.0, nil, 0.0 forge.hud.teach({}) end
@@ -63,5 +70,7 @@ function T.knownList()
     if r > (VAULT.facilityCps or 18) then list[#list + 1] = "use" end
     if BOOK and BOOK.may() then list[#list + 1] = "book" if PACK.mem().map then list[#list + 1] = "map" end end
     if PACK and PACK.mem().made.strider then list[#list + 1] = "dash" end
+    if COMBAT and COMBAT.on then for _, a in ipairs({ "strike", "pulse", "guard", "dodge", "lock", "mend", "view", "way", "journal" }) do list[#list + 1] = a end end
+    if PACK and PACK.mem().made.drum then list[#list + 1] = "hook" end
     return table.concat(list, " ")
 end
