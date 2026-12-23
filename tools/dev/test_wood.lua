@@ -127,7 +127,7 @@ untilC("the hook pulls one up", function() return mem.ok and forge.player.positi
 untilC("and lets go", function() return not HOOK.pulling() end, 3)
 
 -- the machine in the yard
-if BOSS.there() then
+if forge.scene.has_model("boss_harvester") then
     local C = D.places.yard
     act(function() M().gate, M().pins, M().harvester = true, 3, false BOSS.reset() COMBAT.reset() go(C, 6, 14) end) wait(0.5)
     untilC("it wakes when one comes near", function() return BOSS.state() == "idle" end, 6)

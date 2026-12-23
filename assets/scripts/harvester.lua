@@ -7,7 +7,7 @@
 BOSS = {}
 local B = BOSS
 local none = vec3(0, 0, 0)
-B.TUNE = { speed = 14.0, lane = 0.95, hurt = 35, whistle = 0.8, open = 6.5, chain = 20, reach = 18.5 }
+B.TUNE = { speed = 14.0, lane = 0.95, hurt = 35, whistle = 0.8, open = 6.5, chain = 20, reach = 21.5 }
 local T = B.TUNE
 local NAME = "Harvester"
 local s = nil -- { state=, t=, yaw=, trunk= {...}, seated = nil or index }
@@ -35,7 +35,7 @@ function B.build(center, y)
         local yaw = math.deg(math.atan(B.at.x - at.x, B.at.z - at.z)) -- it opens toward the machine
         B.cradles[i] = { at = at, yaw = yaw }
         forge.scene.spawn("Cradle " .. i, at, vec3(1, 1, 1), none, "", false, forge.scene.has_model("wood_cradle") and "wood_cradle" or "srf_crate_large", { yaw = yaw + 180, collider = "mesh", draw_distance = 220 })
-        Interact.add({ id = "cradle_" .. i, pos = at + vec3(0, 1.1, 0), radius = 3.0, prompt = "E  Let it fly", enabled = function() return s ~= nil and s.seated == i end, use = function() B.fly(i) end })
+        Interact.add({ id = "cradle_" .. i, pos = at + vec3(0, 1.1, 0), radius = 4.0, prompt = "E  Let it fly", enabled = function() return s ~= nil and s.seated == i end, use = function() B.fly(i) end })
     end
     if forge.scene.has_model("wood_yard_ring") then forge.scene.spawn("Yard Ring", y(center.x, center.z), vec3(1, 1, 1), none, "", false, "wood_yard_ring", { collider = "mesh", draw_distance = 260 }) end
     forge.scene.spawn("Boss Trunk", vec3(0, -90, 0), vec3(1, 1, 1), none, "", false, forge.scene.has_model("wood_trunk_thrown") and "wood_trunk_thrown" or "srf_log_large", {})
@@ -146,7 +146,7 @@ function B.update(dt, pp)
     local near = d < 31
     B.fighting = st ~= "asleep" and st ~= "dead"
     if st == "asleep" then
-        if d < 24 and not CINEMA.active and pp.y - B.at.y < 6 then
+        if d < 27 and not CINEMA.active and math.abs(pp.y - 0.9 - B.at.y) < 5 then
             go("wake") clip("Wake") eye("white")
             sound("lift_groan", 1, 0.5) sound("turbine_start", 0.7, 0.6)
             VOICE.say("h.yard", { p = 3, once = true, after = 1.2 })
@@ -179,12 +179,26 @@ function B.update(dt, pp)
         local off = turnTo(pp, dt, 80)
         if t > 1.2 and off < 4 then
             if s.feint then s.feint = nil go("feint") clip("Feint") sound("throw", 0.8, 0.5)
-            else go("locked") eye("amber") sound("whine_high", 1, 1.6) s.lane = ahead(s.yaw) end
+            else
+                go("locked") eye("amber") sound("whine_high", 1, 1.6)
+                -- exactly at whoever stands there; and if a cradle is right behind them, into its middle
+                local want = pp
+                for _, c in ipairs(B.cradles) do
+                    local l = flat(c.at, B.at)
+                    local wx, wz = (c.at.x - B.at.x) / l, (c.at.z - B.at.z) / l
+                    local rx, rz = pp.x - B.at.x, pp.z - B.at.z
+                    if rx * wx + rz * wz < l + 2.5 and math.abs(rx * wz - rz * wx) < 1.7 then want = c.at end
+                end
+                s.aim = want
+                local l = math.max(flat(want, B.at), 0.1)
+                s.lane = vec3((want.x - B.at.x) / l, 0, (want.z - B.at.z) / l)
+            end
         end
     elseif st == "feint" then
         turnTo(pp, dt, 60)
         if t > 0.9 then go("aim") clip("Hold", { loop = true }) end
-    elseif st == "locked" then -- the whistle: now it can no longer turn
+    elseif st == "locked" then -- the whistle: the lane is fixed, only the last degree is still turned
+        turnTo(s.aim, dt, 30)
         if t > T.whistle then go("throw") clip("Throw", { fade = 0.06 }) sound("throw", 1, 0.35) end
     elseif st == "throw" then
         if t > 0.22 and s.trunk and s.trunk.state == "held" then
@@ -192,7 +206,7 @@ function B.update(dt, pp)
             local w = s.lane
             -- the lane runs through the machine's middle, wherever the claw is
             local out = math.max((from.x - B.at.x) * w.x + (from.z - B.at.z) * w.z, 3.0)
-            s.trunk = { state = "flies", from = vec3(B.at.x + w.x * out, from.y, B.at.z + w.z * out), way = w, yaw = s.yaw, gone = 0.0, floor = B.at.y }
+            s.trunk = { state = "flies", from = vec3(B.at.x + w.x * out, from.y, B.at.z + w.z * out), way = w, yaw = math.deg(math.atan(w.x, w.z)), gone = 0.0, floor = B.at.y }
             eye("white")
         end
         if t > 0.7 then rest(2.2) end
