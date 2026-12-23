@@ -215,6 +215,7 @@ struct RendererConfig {
     std::string textureCachePath;  // folder for encoded textures; "" = no disk cache
     bool compressTextures = true;  // false: RGBA8 even where the GPU does BC7/BC5
     HdrUse hdr = HdrUse::Auto;     // fixed for the renderer's life
+    float hdrPeak = 0.0f;          // nits the screen can reach, if known better than it says itself
 };
 
 // The timed GPU passes (FrameStats::zoneMs).

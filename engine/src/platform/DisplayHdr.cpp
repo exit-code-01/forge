@@ -1,5 +1,6 @@
 // engine/src/platform/DisplayHdr.cpp
 #include "forge/platform/DisplayHdr.hpp"
+#include "forge/core/Log.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -105,6 +106,9 @@ DisplayHdr queryDisplayHdr(GLFWwindow* window) {
                 if (SUCCEEDED(output6->GetDesc1(&desc)) && desc.Monitor == monitor) {
                     result.on = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
                     result.peak = std::clamp(desc.MaxLuminance, 250.0f, 4000.0f);
+                    FORGE_TRACE("screen: reports {:.0f} nits at most, {:.0f} over the whole screen, {:.4f} at least, {} bits",
+                               desc.MaxLuminance, desc.MaxFullFrameLuminance, desc.MinLuminance,
+                               desc.BitsPerColor);
                 }
                 output6->Release();
             }
@@ -135,7 +139,40 @@ bool setDisplayHdr(GLFWwindow* window, bool on) {
     }
     return false;
 }
+
+bool hdrCameOnSinceStart() {
+    FILETIME born{};
+    FILETIME unused{};
+    if (GetProcessTimes(GetCurrentProcess(), &born, &unused, &unused, &unused) == 0) {
+        return false;
+    }
+    // One key per screen; Windows writes to it whenever that screen's HDR is switched.
+    HKEY store = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                      L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\MonitorDataStore", 0,
+                      KEY_READ, &store) != ERROR_SUCCESS) {
+        return false;
+    }
+    bool found = false;
+    wchar_t name[256];
+    for (DWORD i = 0; !found; ++i) {
+        DWORD length = 256;
+        FILETIME written{};
+        if (RegEnumKeyExW(store, i, name, &length, nullptr, nullptr, nullptr, &written) !=
+            ERROR_SUCCESS) {
+            break;
+        }
+        DWORD on = 0;
+        DWORD size = sizeof(on);
+        found = RegGetValueW(store, name, L"HDREnabled", RRF_RT_REG_DWORD, nullptr, &on, &size) ==
+                    ERROR_SUCCESS &&
+                on == 1 && CompareFileTime(&written, &born) > 0;
+    }
+    RegCloseKey(store);
+    return found;
+}
 #else
+bool hdrCameOnSinceStart() { return false; }
 DisplayHdr queryDisplayHdr(GLFWwindow*) { return {}; }
 bool setDisplayHdr(GLFWwindow*, bool) { return false; }
 #endif

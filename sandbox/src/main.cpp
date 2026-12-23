@@ -447,6 +447,7 @@ struct GameSettings {
     float brightness = 1.0f; // the player's screen, see Renderer::setBrightness
     bool hdr = true;         // use HDR when the system has the screen in it (from the next start)
     float hdrWhite = 1.0f;   // on an HDR screen in place of brightness: 1 = 200 nits for white
+    float hdrPeak = 0.0f;    // nits, what the screen said before it was in HDR (0: not asked yet)
     bool hdrRefused = false; // this GPU gave no HDR picture although the system was in it: do not
                              // switch the screen for nothing; the player's switch asks again
     bool setupDone = false;  // the pages shown before the very first title screen
@@ -537,6 +538,8 @@ GameSettings loadSettings(const char* path) {
                 s.hdr = value == "1";
             } else if (key == "hdr_white") {
                 s.hdrWhite = std::clamp(std::stof(value), 0.5f, 2.0f);
+            } else if (key == "hdr_peak") {
+                s.hdrPeak = std::clamp(std::stof(value), 0.0f, 4000.0f);
             } else if (key == "hdr_refused") {
                 s.hdrRefused = value == "1";
             } else if (key == "setup_done") {
@@ -586,6 +589,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "brightness=" << s.brightness << "\n"
         << "hdr=" << (s.hdr ? 1 : 0) << "\n"
         << "hdr_white=" << s.hdrWhite << "\n"
+        << "hdr_peak=" << s.hdrPeak << "\n"
         << "hdr_refused=" << (s.hdrRefused ? 1 : 0) << "\n"
         << "setup_done=" << (s.setupDone ? 1 : 0) << "\n"
         << "subtitles=" << (s.subtitles ? 1 : 0) << "\n"
@@ -860,16 +864,30 @@ int main() {
         try {
             // As other games do: into HDR while we run, back when we leave (only what we switched).
             if (settings.hdr && !devMode && !autoPlay && envOr("FORGE_HDR", "")[0] == '\0') {
-                const forge::DisplayHdr screen = forge::queryDisplayHdr(window.nativeHandle());
+                forge::DisplayHdr screen = forge::queryDisplayHdr(window.nativeHandle());
                 std::error_code ignored;
-                if (screen.on && std::filesystem::exists(kHdrNote, ignored)) {
+                if (screen.on && (std::filesystem::exists(kHdrNote, ignored) ||
+                                  forge::hdrCameOnSinceStart())) {
                     hdrLease.take(window.nativeHandle());
-                    FORGE_INFO("screen: HDR was left on by an earlier run; ours to switch off");
+                    FORGE_INFO("screen: HDR was left on by a run that was killed; ours to switch off");
+                    if (settings.hdrPeak == 0.0f) { // off and on once, to hear the true peak
+                        forge::setDisplayHdr(window.nativeHandle(), false);
+                        screen = forge::queryDisplayHdr(window.nativeHandle());
+                        forge::setDisplayHdr(window.nativeHandle(), true);
+                    }
                 } else if (screen.able && !screen.on && !settings.hdrRefused) {
                     hdrLease.take(window.nativeHandle());
                     const bool switched = forge::setDisplayHdr(window.nativeHandle(), true);
                     FORGE_INFO("screen: HDR switched {}",
                                switched ? "on for the game" : "on, no answer");
+                } else if (screen.on) {
+                    FORGE_INFO("screen: HDR was on already, not by us: it stays on when we leave");
+                }
+                // Once in HDR some screens claim far less than they can do (616 nits before,
+                // 123 after, on the owner's OLED): what they said before counts.
+                if (!screen.on && screen.able && screen.peak != settings.hdrPeak) {
+                    settings.hdrPeak = screen.peak;
+                    saveSettings(kSettingsPath, settings);
                 }
             }
             vulkan = std::make_unique<forge::VulkanContext>(window.requiredVulkanExtensions());
@@ -882,7 +900,8 @@ int main() {
                 .hdr = std::string(envOr("FORGE_HDR", "")) == "1" ? forge::HdrUse::Force
                        : std::string(envOr("FORGE_HDR", "")) == "0" || !settings.hdr
                            ? forge::HdrUse::Off
-                           : forge::HdrUse::Auto};
+                           : forge::HdrUse::Auto,
+                .hdrPeak = settings.hdrPeak};
             renderer = std::make_unique<forge::Renderer>(window, *vulkan, rendererConfig);
             if (hdrLease.window != nullptr && !renderer->hdr()) {
                 // Seen on a hybrid laptop: the screen hangs on one GPU, the other draws and

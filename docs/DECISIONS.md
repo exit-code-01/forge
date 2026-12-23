@@ -2061,3 +2061,34 @@ lies on one comes home after a second (it never falls below `voidY` any more).
 
 **The dam** has three tubes of its own (`spl_tube_shed`), dark until SPARK has used them.
 Suite `deaths` (29) in `gate.sh`.
+
+## ADR-043: HDR through a Direct3D window, and a curve that keeps its colours
+
+**Why.** On laptops where one GPU draws and the screen hangs on the other, the drawing GPU's
+Vulkan driver offers no HDR surface, whatever Windows is set to. Direct3D windows have no such
+limit: Windows itself carries the picture across.
+
+**How.** `DxgiPresent` (private to the renderer, Windows only) opens a Direct3D 11 swapchain
+(16-bit float, scRGB) on the SAME GPU, shares three textures with Vulkan
+(`VK_KHR_external_memory_win32`) and one fence, a timeline semaphore on our side. Vulkan draws
+into a texture, Direct3D copies it into the window. `VulkanSwapchain` picks it only if HDR is
+wanted and the driver has no HDR surface; everything else goes the old way, and so does a
+machine where any step of it fails. Measured on the owner's laptop: 60 fps, highlights of 554
+nits in the window over a scene of 5; resize, minimise, fullscreen, no validation messages.
+
+**The curve** (`composite.frag`). Up to the middle greys as in SDR. Above, the same ACES curve
+with the headroom of the screen, so an amber lamp gets brighter instead of white (608, 505, 283
+nits; before 616, 588, 502). What glows is read as Display P3. White is 200 nits by default
+("HDR brightness" in the options), not Windows' own SDR white, which may stand at 80.
+
+**The peak** is asked before the switch and kept (`hdr_peak`): the owner's OLED says 616 nits
+in SDR mode and 123 once in HDR.
+
+**Handing the screen back.** Some virus scanners run a new program once, hidden, and kill it
+before the real start; that copy switched the screen to HDR and never back, and the real run
+then took HDR for the user's own setting. Windows notes when HDR was switched: if that was
+after our process was made, but before it ran, it was such a copy, and we switch it off when we
+leave (`hdrCameOnSinceStart`). "Is the window in front" does not tell the two apart.
+
+**Molten ground.** The arc yard has a death of its own ("scorch"): struck in mid-air, limp, then
+the ground takes the body. The melt under the arcs is what years of them have made of it.

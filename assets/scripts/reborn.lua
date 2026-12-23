@@ -3,7 +3,8 @@
 -- REBORN.die(how, from, to, tube, level) shows it, always in the same four steps:
 --   1. the death, seen from outside; it fits the cause (CAUSES, clips of the model unit_dies):
 --      "hit" strikes something, "void" comes apart in the dark, "lava" melts, "short" by arcs,
---      "water" (a short circuit at the surface `level`), "stuck" (nothing broken: straight to 2)
+--      "water" (a short circuit at the surface `level`), "scorch" (struck by arcs over molten ground,
+--      which then takes the body), "stuck" (nothing broken: straight to 2)
 --   2. the light in the body goes out, the picture glitches and is gone
 --   3. the mind races through a cable (cable.lua): amber while KEEPER carries us, blue once SPARK does
 --   4. a glass tube with a spare body opens: one in every room of the Vault, one in the lift house for
@@ -95,19 +96,20 @@ end
 
 -- ---- what it looks like -------------------------------------------------------------------------
 -- secs: how long it is watched. far, high: the camera. key: when it happens (sound, shake). stays: a body
--- is left lying there. dim: from when on the light in it goes.
+-- is left lying there. dim: from when on the light in it goes. off: until when the current jerks it.
 local CAUSES = {
     hit = { clip = "Hit", secs = 2.0, far = 2.5, high = 1.2, key = 0.10, stays = true, dim = 1.1 },
     void = { clip = "Shatter", secs = 1.8, far = 2.7, high = 0.6, key = 0.80, dim = 1.3 },
     lava = { clip = "Melt", secs = 2.4, far = 2.7, high = 1.4, key = 0.0, dim = 1.9 },
-    short = { clip = "Short", secs = 2.35, far = 2.7, high = 0.8, key = 0.0, stays = true, dim = 1.3 },
-    water = { clip = "Short", secs = 2.3, far = 2.8, high = 1.0, key = 0.0, dim = 1.3 },
+    short = { clip = "Short", secs = 2.35, far = 2.7, high = 0.8, key = 0.0, stays = true, dim = 1.3, off = 1.35 },
+    water = { clip = "Short", secs = 2.3, far = 2.8, high = 1.0, key = 0.0, dim = 1.3, off = 1.35 },
+    scorch = { clip = "Scorch", secs = 3.0, far = 2.7, high = 1.1, key = 0.0, dim = 0.75, off = 0.80 },
     stuck = { secs = 0.5 },
 }
 local HOT, ARC = vec3(9.0, 3.0, 0.3), vec3(1.6, 3.2, 9.0)
 local LINES = { -- by place, then by cause; said in turn. The very first death of a run has a line of its own.
     vault = { hit = { "x.hit.1", "x.hit.2", "fall.2" }, void = { "x.void.1", "fall.3", "x.void.2" }, lava = { "x.lava.1", "x.lava.2" } },
-    valley = { short = { "v.short.1", "v.short.2" }, void = { "v.void.1", "v.void.2" }, stuck = { "v.void.2" } },
+    valley = { short = { "v.short.1", "v.short.2" }, scorch = { "v.short.1", "v.short.2" }, void = { "v.void.1", "v.void.2" }, stuck = { "v.void.2" } },
     dam = { water = { "s.water.1", "s.water.2", "s.water.3" }, void = { "s.void.1" } },
 }
 local turn, bodies, lastDeath, lastWord = {}, 30, -1000.0, -1000.0
@@ -214,11 +216,11 @@ function R.die(how, from, to, tube, level)
 
     R.last = { how = how, clip = clip, tube = tube.key, at = at, secs = out }
     forge.log("reborn: " .. how .. " (" .. (clip or "no picture") .. ") -> tube " .. tube.key)
-    local struck, arcs, riding = false, 0.0, false
+    local struck, hissed, arcs, riding = false, false, 0.0, false
     local function heart(t) -- the middle of what is left; in the void it goes on falling, slower and slower
         local sink = 0.0
         if how == "void" then sink = (place == "vault" and 1.2 or 3.0) * (1 - math.exp(-1.6 * t)) end -- (the shafts' first mist lies at -10.8)
-        if how == "water" and t > 1.35 then sink = 1.5 * ease((t - 1.35) / 0.9) end
+        if how == "water" and t > c.off then sink = 1.5 * ease((t - c.off) / 0.9) end
         return vec3(at.x, at.y - sink, at.z)
     end
     local function death(t, dt)
@@ -248,16 +250,23 @@ function R.die(how, from, to, tube, level)
             forge.scene.setEmissive("Dying", vec3(0.42, 0.10, 0.008) * heat)
             forge.render.light("dying", vec3(p.x, p.y + 0.5, p.z), vec3(16, 5.5, 0.9) * (0.7 + 0.3 * math.sin(t * 23)), 6.5)
             if math.random() < 0.8 then sparks(vec3(p.x, p.y + 0.2 + 0.7 * t, p.z), 2, HOT, 0.8) end
-        elseif how == "short" or how == "water" then
+        elseif c.off then
             arcs = arcs - dt
-            if t < 1.35 and arcs <= 0 then
+            if t < c.off and arcs <= 0 then
                 arcs = 0.03 + math.random() * 0.13
                 sparks(vec3(p.x, p.y + 0.5, p.z), 9, ARC, 1.0)
                 if math.random() < 0.35 then forge.audio.play("assets/sounds/zap.wav", 0.5, 1.0 + math.random() * 0.6) end
             end
-            local k = t < 1.35 and (math.random() < 0.6 and 1.0 or 0.15) or 0.0
+            local k = t < c.off and (math.random() < 0.6 and 1.0 or 0.15) or 0.0
             forge.scene.setEmissive("Dying", vec3(0.010, 0.026, 0.085) * k + vec3(-9, -9, -9) * (1 - on))
             forge.render.light("dying", vec3(p.x + 0.3, p.y + 1.2, p.z), ARC * (1.6 * k), 7.5)
+            if how == "scorch" and t > 1.35 then -- it lies on its face by now: the ground heats it through
+                local heat = ease((t - 1.35) / 1.5)
+                if t > 1.6 then forge.scene.setEmissive("Dying", vec3(0.42, 0.10, 0.008) * ease((t - 1.6) / 1.2)) end
+                forge.render.light("dying", vec3(p.x, p.y + 0.35, p.z), vec3(17, 5.6, 0.9) * heat * (0.75 + 0.25 * math.sin(t * 21)), 5.0)
+                if math.random() < 0.5 * heat then sparks(vec3(p.x, p.y + 0.1, p.z), 2, HOT, 1.3) end
+                if not hissed then hissed = true forge.audio.play("assets/sounds/door_hiss.wav", 1.0, 0.5) end
+            end
         else
             local k = how == "void" and math.exp(-6 * math.abs(t - 0.8)) or 0.0
             forge.scene.setEmissive("Dying", vec3(-9, -9, -9) * (1 - on))

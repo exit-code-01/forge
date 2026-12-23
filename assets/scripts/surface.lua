@@ -1106,7 +1106,7 @@ local function updateHazards(dt, pp)
         forge.camera.shake(0.7)
         forge.fx.burst(pp, 36, ZAP)
         forge.log("arc yard: ZAP player")
-        K.respawn("short")
+        K.respawn("scorch")
     end
     for _, c in ipairs(K.crates) do
         if c.pos.x > 200 and K.drone.carrying ~= c.name then

@@ -17,5 +17,9 @@ struct DisplayHdr {
 // Asks the system to drive the window's screen in HDR, or not. True: it is so now (waits up to
 // about 3 s, the screen goes dark for a moment).
 bool setDisplayHdr(GLFWwindow* window, bool on);
+// Did HDR come on after this process was made? Asked at the start, that means: by a copy of us.
+// Some virus scanners hold a new program back and run it once, hidden, before it may start; the
+// hidden run switches the screen, is killed, and never gets to switch it back.
+[[nodiscard]] bool hdrCameOnSinceStart();
 
 } // namespace forge

@@ -3004,6 +3004,7 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
 
     const VkExtent2D extent = framebufferExtent(window);
     m_impl->screen = queryDisplayHdr(window.nativeHandle());
+    m_impl->screen.peak = std::max(m_impl->screen.peak, config.hdrPeak);
     m_impl->wantHdr =
         config.hdr == HdrUse::Force || (config.hdr == HdrUse::Auto && m_impl->screen.on);
     m_impl->swapchain = std::make_unique<VulkanSwapchain>(
