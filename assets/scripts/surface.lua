@@ -310,7 +310,8 @@ local function buildRelay()
     prop("Srf Beacon", vec3(400, 31.0, -3.0), vec3(0.9, 0.9, 0.9), "metal_red", false, "lamp")
     -- the transmitter (inside the yard) and the junction (outside the gate)
     prop("Srf Transmitter", vec3(400, 0.6, 1.5), vec3(1.4, 1.2, 0.8), "metal_red", true, "console")
-    blk("Srf Junction", 403.2, 408.8, 0, 0.8, 10.7, 11.7, "metal_dark")
+    forge.scene.setRotation("Srf Transmitter", vec3(0, 180, 0)) -- its panel faces the gate
+    blk("Srf Junction", 403.2, 408.8, 0, 0.8, 10.7, 11.7, "metal_dark", nil, true, "srf_junction")
     for i, s in ipairs(SEATS) do
         prop(s.name, vec3(s.seat.x, s.seat.y + 0.1, s.seat.z), vec3(1.0, 0.9, 1.0), "metal_yellow",
              false, "socket")

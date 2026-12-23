@@ -6,9 +6,11 @@ Run from the repo root:  python tools/gen_grass.py        (needs numpy and Pillo
 Writes
   assets/models/srf_grass_patch_{a,b,c}.glb   grass as real blades, about 1.8 m across
   assets/models/srf_grass_dry_{a,b}.glb       the same, sparser and straw-coloured
+  assets/models/srf_terr_tops_soil.glb, srf_terr_tops_turf.glb   the same for the rock ledges
   assets/models/srf_terr_fringe.glb           turf creeping over the paths: strips laid on the dirt and
                                               scree of srf_terr_ground along its grass edge, visual only
   assets/textures/pbr/pbr_grass_blade.png     blade colours (u: which blade, v: root to tip)
+  assets/textures/pbr/pbr_soil_fringe.png     the ledges' strip: pbr_soil thinning into crumbs
   assets/textures/pbr/pbr_grass_fringe.png    the strip: pbr_grass_short with torn alpha
   assets/scripts/surface_grass.lua            the placement list (generated, do not edit)
 Reads srf_terr_ground.glb (its materials say what is turf) and surface.lua (boxes to keep clear of).
@@ -143,6 +145,22 @@ def fringe_texture():
     Image.fromarray(np.dstack([rgb, m * 255]).astype(np.uint8), "RGBA").save(PBR + "pbr_grass_fringe.png", optimize=True)
 
 
+def soil_fringe_texture():
+    r, (w, h) = np.random.default_rng(21), (2048, 512)
+    soil = Image.open(PBR + "pbr_soil_albedo.jpg").convert("RGB").resize((w // 2, w // 2), Image.LANCZOS)
+    wide = Image.new("RGB", (w, w // 2))
+    wide.paste(soil, (0, 0))
+    wide.paste(soil, (w // 2, 0))  # the scan covers 2.5 m, the strip 5
+    t, v = np.arange(w) / w * 2 * math.pi, np.arange(h)[:, None] / h
+    edge = 0.34 + sum(a * np.sin(k * t + r.uniform(0, 6.28)) for k, a in ((1, .07), (2, .09), (3, .10), (5, .08), (9, .06), (15, .04), (27, .025)))
+    grain = r.random((h // 6 + 1, w // 6))
+    grain = np.asarray(Image.fromarray((grain * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC), np.float32) / 255
+    fine = np.asarray(Image.fromarray((r.random((h // 2, w // 2)) * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC), np.float32) / 255
+    m = np.clip((edge[None] - v) * 3.2 + (grain - 0.5) * 1.5 + (fine - 0.5) * 0.9 + 0.5, 0, 1)  # thins out into crumbs
+    m[-8:], m[:4] = 0, 1
+    Image.fromarray(np.dstack([np.asarray(wide.crop((0, 0, w, h)), np.float32), m * 255]).astype(np.uint8), "RGBA").save(PBR + "pbr_soil_fringe.png", optimize=True)
+
+
 # ---- the turf edge ----------------------------------------------------------------------
 def borders(tri, inside):  # directed (start, end): the turf triangle's own winding, so runs join head to tail
     key = lambda p: (round(p[0], 3), round(p[2], 3))
@@ -199,7 +217,7 @@ class Ground:  # height under a point, from the triangles
         return None
 
 
-def fringe(tri, inside, ground):
+def fringe(tri, inside, ground, strip_u=STRIP_U):
     pos, nrm, uv, idx, edge = [], [], [], [], []
     for line in runs(tri, inside):
         fine = [line[0]]
@@ -227,7 +245,7 @@ def fringe(tri, inside, ground):
                 row.append((x, (p[1] if y is None else y) + 0.014, z))
             b = len(pos)
             pos += row
-            uv += [(s / STRIP_U, (r + INSET) / STRIP_V * 0.99) for r in REACH]
+            uv += [(s / strip_u, (r + INSET) / STRIP_V * 0.99) for r in REACH]
             nrm += [(0, 1, 0)] * len(REACH)
             if last is not None:
                 for q in range(len(REACH) - 1):
@@ -316,6 +334,15 @@ def main():
     P, N, UV, I, edge = fringe(tri, np.isin(mat, TURF), Ground(tri))
     write_glb("srf_terr_fringe", "grass_fringe", P, N, UV, I, (0.12, 0.16, 0.04), mask=True)
     scatter(tri, mat, edge)
+    # the same on the rock ledges: earth thins out over the stone, turf creeps over both
+    soil_fringe_texture()
+    tri, mat = read_glb(MODELS + "srf_terr_tops.glb")
+    ground = Ground(tri)
+    P, N, UV, I, _ = fringe(tri, np.isin(mat, ("dirt",)), ground, 5.0)
+    write_glb("srf_terr_tops_soil", "soil_fringe", P, N, UV, I, (0.12, 0.08, 0.05), mask=True)
+    P, N, UV, I, _ = fringe(tri, np.isin(mat, ("grass",)), ground)
+    P[:, 1] += 0.004  # over the earth's strip
+    write_glb("srf_terr_tops_turf", "grass_fringe", P, N, UV, I, (0.12, 0.16, 0.04), mask=True)
 
 
 if __name__ == "__main__":

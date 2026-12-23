@@ -120,6 +120,36 @@ function SURFACE_DRESS(K)
     put("srf_stone_small_c", 416, 0, 4.5, 50, 1.2, nil)
     put("srf_stone_small_c", 400, 0, -38, 10, 1.0, nil)
 
+    -- ---- inside the head-house: the facility's own panels, floor and lamps (the first room up here)
+    local function piece(model, x, y, z, yaw, sx, sy, sz)
+        if not forge.scene.has_model(model) then return end
+        n = n + 1
+        forge.scene.spawn("Dress hh " .. n, vec3(x, y, z), vec3(sx, sy, sz), vec3(0, 0, 0), "", false, model,
+                          { yaw = yaw, draw_distance = 60 })
+    end
+    for i = 0, 3 do
+        local z, x = 33.125 + i * 2.25, 397 + i * 2
+        local side = i % 2 == 0 and "kit_wall_light" or "kit_wall_a"
+        piece(side, 396.0, 0, z, 90, 1.125, 1, 1)
+        piece(side, 404.0, 0, z, -90, 1.125, 1, 1)
+        piece(i % 3 == 0 and "kit_wall_a" or "kit_wall_b", x, 0, 41.0, 180, 1, 1, 1)
+        for j = 0, 3 do piece("kit_ceiling", 397 + j * 2, 4.6, z, 0, 1, 1, 1.125) end
+    end
+    piece("kit_wall_a", 397.0, 0, 32.0, 0, 1, 1, 1)
+    piece("kit_wall_a", 403.0, 0, 32.0, 0, 1, 1, 1)
+    for _, f in ipairs({ { 396, 398.5, 32, 41 }, { 401.5, 404, 32, 41 }, { 398.5, 401.5, 32, 34 }, { 398.5, 401.5, 39, 41 } }) do
+        local w, d = f[2] - f[1], f[4] - f[3]
+        local rows = math.max(1, math.floor(d / 2 + 0.5))
+        for r = 1, rows do
+            piece("kit_floor_tile", (f[1] + f[2]) / 2, 0.02, f[3] + (r - 0.5) * d / rows, 0, w / 2, 1, d / rows / 2)
+        end
+    end
+    for _, l in ipairs({ { 398.0, 34.0 }, { 402.0, 34.0 }, { 398.0, 38.5 }, { 402.0, 38.5 } }) do
+        piece("kit_ceiling_light", l[1], 4.05, l[2], 90, 1, 1, 1)
+    end
+    piece("kit_cabinet", 404.0, 0, 40.2, -90, 1, 1, 1)
+    piece("kit_riser", 396.0, 0, 40.3, 90, 1, 1, 1)
+
     -- ---- the relay station and the camp
     put("srf_relay_unit", 405.5, 0, -6.4, 180, 0.8, { 1.2, 0.96, 0.8, 0.96 })
     put("srf_dish", 401.4, 24.5, -4.3, 160, 0.55, nil)
@@ -146,6 +176,8 @@ function SURFACE_DRESS(K)
 
     -- ---- grass (tools/gen_grass.py): a torn turf edge over the paths, and blade patches near the player
     put("srf_terr_fringe", 400, 0, 0, 0, 1)
+    put("srf_terr_tops_soil", 400, 0, 0, 0, 1)
+    put("srf_terr_tops_turf", 400, 0, 0, 0, 1)
     if forge.include("assets/scripts/surface_grass.lua") and SURFACE_GRASS then
         for model, g in pairs(SURFACE_GRASS) do
             for i = 1, forge.scene.has_model(model) and #g or 0, 5 do

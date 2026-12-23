@@ -71,6 +71,8 @@ function SPILLWAY_DRESS(K)
     -- ---- the canyon's rock (tools/gen_spl_cliffs.py), in front of the box walls: visual only
     put("spl_terr_cliffs", 800, 0, 0, 0, 1)
 
+    put("spl_winch_frame", 760.7, 1.8, -2.4, 0, 1)
+
     -- ---- the dam's works: buttresses and drains break up the poured walls, lamp posts carry the plaza's
     -- lights (spillway.lua, spl_lamp1..6)
     for _, b in ipairs({ { 815.0, -6.0, 1.25 }, { 820.2, -6.0, 1.25 }, { 829.8, -6.0, 1.25 }, { 836.8, -6.0, 1.25 },

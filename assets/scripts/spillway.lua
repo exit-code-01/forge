@@ -355,14 +355,14 @@ end
 
 local function buildCrown()
     -- the gate at the stairs' foot, its posts, and the winch beside it
-    prop("Spl Crown", vec3(762.0, 2.6, -6.75), vec3(4.0, 3.2, 0.3), "metal_red", true, nil, { kinematic = true })
+    prop("Spl Crown", vec3(762.0, 2.6, -6.75), vec3(4.0, 3.2, 0.3), "metal_red", true, "door", { kinematic = true })
     blk("Spl Crown Post W", 759.7, 760.3, GY, 5.2, -7.0, -6.5, "metal_dark")
     blk("Spl Crown Post E", 763.7, 764.3, GY, 5.2, -7.0, -6.5, "metal_dark")
     blk("Spl Crown Lintel", 759.7, 764.3, 5.2, 5.6, -7.0, -6.5, "metal_dark")
     prop("Spl Crown Lamp", vec3(762.0, 5.0, -6.4), vec3(0.4, 0.3, 0.2), "metal_red", false, "lamp")
     forge.scene.setEmissive("Spl Crown Lamp", vec3(1.8, 0.1, 0.05))
-    blk("Spl Winch Base", 760.2, 763.0, GY, 1.8, -4.4, -0.4, "metal_dark")
-    prop("Spl Winch Drum", vec3(760.7, 2.5, -2.4), vec3(0.5, 0.5, 3.4), "metal_orange", false)
+    blk("Spl Winch Base", 760.2, 763.0, GY, 1.8, -4.4, -0.4, "metal_dark", nil, true, "spl_winch_base")
+    prop("Spl Winch Drum", vec3(760.7, 2.5, -2.4), vec3(0.5, 0.5, 3.4), "metal_orange", false, "spl_winch_drum")
     for _, s in ipairs(SEATS) do
         prop(s.name, vec3(s.seat.x, s.seat.y + 0.1, s.seat.z), vec3(1.0, 0.9, 1.0), "metal_yellow", false, "socket")
     end

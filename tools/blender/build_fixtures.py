@@ -302,6 +302,79 @@ PIECES = dict(emitter=emitter, receiver=receiver, bell=bell, socket=socket, pris
               drone_body=drone_body, drone_eye=drone_eye, tesla=tesla, lamp=lamp, console=console, srf_tent=srf_tent)
 
 
+def bench(name, L, D, H):  # a steel plinth for sockets: doors all round, tread plate on top, to unit bounds
+    p = Fixture(name)
+    p.box((0, 0, -H / 2 + 0.05), (L - 0.08, D - 0.08, 0.10), RUBBER, 0.010)
+    p.box((0, 0, 0.02), (L - 0.05, D - 0.05, H - 0.16), DARK, 0.015, 3)
+    p.box((0, 0, H / 2 - 0.03), (L, D, 0.06), DARK, 0.014, 3)
+    p.box((0, 0, H / 2 - 0.004), (L - 0.16, D - 0.16, 0.012), "pbr_diamond_plate", 0.003, 1)
+    for ax, long, other in ((0, L, D), (1, D, L)):
+        n = max(1, round(long / 0.95))
+        w = (long - 0.10) / n
+        for s in (-1, 1):
+            rot = Matrix.Rotation(0 if (ax == 0 and s < 0) else math.pi if ax == 0 else s * math.pi / 2, 3, "Z")
+            for k in range(n):
+                t = -long / 2 + 0.05 + (k + 0.5) * w
+                at = Vector((t, s * (other / 2 - 0.022), 0.01)) if ax == 0 else Vector((s * (other / 2 - 0.022), t, 0.01))
+                out = rot @ Vector((0, -1, 0))
+                p.box(at, (w - 0.05, 0.022, H - 0.24), "pbr_painted_metal", 0.008, 2, rot)
+                side = rot @ Vector((1, 0, 0))
+                for i in range(4):
+                    p.box(at + out * 0.012 + Vector((0, 0, -0.10 + i * 0.045)), (w * 0.45, 0.006, 0.014), DARK, 0.0, 1, rot)
+                p.box(at + out * 0.018 + side * (w * 0.36) + Vector((0, 0, 0.12)), (0.035, 0.020, 0.10), STEEL, 0.004, 1, rot)
+                if k == n // 2:
+                    p.box(at + out * 0.013 + side * (-w * 0.18) + Vector((0, 0, 0.17)), (min(0.26, w * 0.4), 0.004, 0.09), "pbr_hazard", 0.0, 1, rot)
+    return p.build((L, D, H))
+
+
+def srf_junction():
+    return bench("srf_junction", 5.6, 1.0, 0.8)
+
+
+def spl_winch_base():
+    return bench("spl_winch_base", 2.8, 4.0, 0.8)
+
+
+def spl_winch_drum():  # 0.5 x 0.5 x 3.4, turning about its long axis (engine Z), to unit bounds
+    p = Fixture("spl_winch_drum")
+    p.cyl((0, -1.7, 0), (0, 1.7, 0), 0.045, STEEL, n=16)
+    p.cyl((0, -1.42, 0), (0, 1.42, 0), 0.150, METAL, n=28)
+    for y in (-1.46, 0.0, 1.46):
+        p.cyl((0, y - 0.03, 0), (0, y + 0.03, 0), 0.25, STATE, n=36, bevel=0.008)
+        for k in range(6):
+            a = math.radians(60 * k + 15)
+            for s in (-1, 1):
+                p.cyl((0.20 * math.cos(a), y + s * 0.03, 0.20 * math.sin(a)), (0.20 * math.cos(a), y + s * 0.042, 0.20 * math.sin(a)), 0.014, STEEL, n=6)
+    for k in range(34):  # wound cable
+        y = -1.36 + k * 0.082
+        if abs(y) > 0.07:
+            p.ring((0, y, 0), (0, 1, 0), 0.168, 0.036, "pbr_metal.dark", 20, 5)
+    return p.build((0.5, 3.4, 0.5))
+
+
+def spl_winch_frame():  # bearings, motor and gearbox around the drum; origin on the plinth's top under its middle
+    p = Fixture("spl_winch_frame")
+    for y in (-1.62, 1.62):
+        p.box((0, y, 0.02), (0.62, 0.20, 0.04), METAL, 0.006)
+        for s in (-1, 1):
+            p.box((s * 0.15, y, 0.36), (0.07, 0.12, 0.74), DARK, 0.008, 2, Matrix.Rotation(math.radians(s * -20), 3, "Y"))
+        p.cyl((0, y - 0.09, 0.70), (0, y + 0.09, 0.70), 0.105, "pbr_painted_metal.orange", n=24, bevel=0.010)
+        p.cyl((0, y - 0.10, 0.70), (0, y + 0.10, 0.70), 0.055, STEEL, n=16)
+    p.box((0.50, 1.20, 0.30), (0.42, 0.52, 0.54), "pbr_painted_metal", 0.030, 3)
+    p.cyl((0.50, 0.94, 0.32), (0.50, 0.30, 0.32), 0.17, "pbr_painted_metal.orange", n=28, bevel=0.016)
+    for k in range(12):
+        a = math.radians(30 * k)
+        p.box((0.50 + 0.178 * math.cos(a), 0.62, 0.32 + 0.178 * math.sin(a)), (0.012, 0.54, 0.030), DARK, 0.0, 1, Matrix.Rotation(-a, 3, "Y"))
+    p.cyl((0.50, 0.30, 0.32), (0.50, 0.24, 0.32), 0.15, DARK, n=28, bevel=0.010)
+    p.box((0.50, 0.62, 0.07), (0.34, 0.50, 0.14), DARK, 0.010)
+    p.box((0.26, 1.42, 0.52), (0.52, 0.07, 0.46), DARK, 0.020, 3)
+    return p.build()
+
+
+
+PIECES.update(srf_junction=srf_junction, spl_winch_base=spl_winch_base, spl_winch_drum=spl_winch_drum, spl_winch_frame=spl_winch_frame)
+
+
 def main(out, names):
     kit.PIECES = PIECES
     return kit.main(out, names)
