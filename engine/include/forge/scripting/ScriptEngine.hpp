@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -87,6 +88,45 @@ struct SkyOptions {
     std::string texture;
     std::optional<float> textureIntensity;
     std::optional<float> textureYaw; // degrees
+};
+
+// The book (map, body, things, store): what BOOK.view(page) returns. The script
+// owns the words and the state; the host draws them and sends the actions back.
+struct BookView {
+    struct Count {
+        std::string name;
+        int have = 0;
+        int of = 0; // most that can be carried (wallet) or needed (costs)
+    };
+    struct Row {
+        std::string id, label, value, group, mark; // mark: "", "blue" or "amber"
+        bool dim = false;
+        bool fitted = false; // body page: lights that place
+    };
+    struct Detail {
+        std::string title, maker, text, action, blocked;
+        std::vector<Count> costs;
+    };
+    struct Sheet {
+        std::string id, name;
+    };
+    struct Mark {
+        std::string kind, label;
+        float x = 0.0f, z = 0.0f;
+    };
+    struct You {
+        float x = 0.0f, z = 0.0f, yaw = 0.0f; // yaw in degrees, 0 = north
+    };
+    std::string title, empty;
+    std::vector<std::string> pages;
+    std::vector<Count> wallet;
+    std::vector<Row> rows;
+    std::unordered_map<std::string, Detail> details;
+    // map page only
+    std::vector<Sheet> sheets;
+    std::string sheet, fog;
+    std::optional<You> you;
+    std::vector<Mark> marks;
 };
 
 class ScriptEngine {
@@ -264,6 +304,10 @@ public:
     std::function<void(const std::vector<std::string>& lines)> onSetConsole; // in scenes only
     std::function<void(float alpha)> onSetFade;                       // 0..1 black over the scene
     std::function<bool()> onIsDev;                                    // FORGE_DEV set (dev tools)
+    std::function<void(const std::string& page)> onOpenBook;          // forge.hud.open_book
+    // Dev tools: forge.hud.book_key(name) and forge.hud.book_state() ("closed" or the page).
+    std::function<void(const std::string& key)> onBookKey;
+    std::function<std::string()> onBookState;
     std::function<void(float meters)> onSetViewDistance;              // camera far plane
     std::function<void(float yawDeg, float pitchDeg)> onSetPlayerYaw; // 0 = facing -z
     // forge.scene.setPosition/getPosition(name), forge.player.position(),
@@ -289,6 +333,17 @@ public:
     // Calls the script's onUpdate(dt) if defined. Errors log ONCE per load
     // (not once per frame) and disable the hook until the next runFile.
     void update(float dtSeconds);
+
+    // ---- The book. Every call is protected: a script error is logged.
+    // bookMay: the global BOOK is there and BOOK.may() allows opening it.
+    [[nodiscard]] bool bookMay();
+    // BOOK.view(page); nullopt when it fails or gives no table.
+    [[nodiscard]] std::optional<BookView> bookView(const std::string& page);
+    // BOOK.act(action, id): what it returned ("" for nothing); nullopt when it fails.
+    [[nodiscard]] std::optional<std::string> bookAct(const std::string& action,
+                                                     const std::string& id);
+    // Dev only: DBG.tick(dt), for test scripts while onUpdate stands still.
+    void devTick(float dtSeconds);
 
     // Expose a named integer to scripts (body handles, config).
     void setGlobal(const std::string& name, int64_t value);

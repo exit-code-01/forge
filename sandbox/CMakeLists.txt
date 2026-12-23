@@ -3,6 +3,8 @@ add_executable(forge_sandbox
     src/main.cpp
     src/FramePacer.cpp
     src/GameUi.cpp
+    src/Book.cpp
+    src/BookMap.cpp
     src/MaterialLibrary.cpp
 )
 

@@ -188,12 +188,12 @@ function B.act(action, id)
         if #pins > 9 then table.remove(pins, 1) end
         return
     end
-    if action ~= "use" and action ~= "all" then return end
+    if action ~= "use" and action ~= "use_all" then return end
     local way, kind = id:match("^(%a+)_(%a+)$")
     if way == "in" or way == "out" then
         local a, b = m.have, m.store
         if way == "out" then a, b = b, a end
-        local n = math.min(action == "all" and 99 or 1, a[kind], way == "out" and PACK.MOST[kind] - m.have[kind] or 99)
+        local n = math.min(action == "use_all" and 99 or 1, a[kind], way == "out" and PACK.MOST[kind] - m.have[kind] or 99)
         a[kind], b[kind] = a[kind] - n, b[kind] + n
         return
     end

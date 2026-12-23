@@ -20,6 +20,13 @@ public:
     // Call once an ImGui context exists.
     void loadFonts(const std::string& folder);
 
+    // For the other screens drawn in the same hand (Book).
+    [[nodiscard]] ImFont* regular() const { return m_regular; }
+    [[nodiscard]] ImFont* semibold() const { return m_semibold; }
+    [[nodiscard]] ImFont* light() const { return m_light; }
+    float keyCap(ImDrawList* draw, ImVec2 at, float size, const std::string& key,
+                 float alpha) const; // returns the width
+
     // ---- HUD
     void crosshair(ImDrawList* draw, ImVec2 centre, float radius, ImU32 colour,
                    float thickness) const;
@@ -82,8 +89,6 @@ private:
                const std::string& text, float spacing = 0.0f, bool shadow = true) const;
     // A dark band that fades out to both sides: legible, without a hard box.
     void band(ImDrawList* draw, float centreX, float y, ImVec2 size, float alpha) const;
-    float keyCap(ImDrawList* draw, ImVec2 at, float size, const std::string& key,
-                 float alpha) const; // returns the width
 
     ImFont* m_regular = nullptr;
     ImFont* m_semibold = nullptr;

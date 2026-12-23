@@ -5,6 +5,7 @@
 // Window must precede VulkanContext: the surface extensions come from GLFW.
 
 #include "FramePacer.hpp"
+#include "Book.hpp"
 #include "GameUi.hpp"
 #include "MaterialLibrary.hpp"
 
@@ -1285,8 +1286,10 @@ int main() {
         // Captured only while actually playing, focused, outside the editor
         // and outside dev mode. Re-asserted every frame (cheap, idempotent),
         // so no focus round trip or overlay can leave the cursor loose.
+        const sandbox::Book* standing = nullptr; // the book, once it exists
         const auto cursorForState = [&]() {
             window.setCursorCaptured(!devMode && playMode && gameState == GameState::Playing &&
+                                     (standing == nullptr || !standing->isOpen()) &&
                                      window.isFocused());
         };
         cursorForState(); // start on the title screen: cursor free
@@ -1853,6 +1856,26 @@ int main() {
             player.yaw = yawDeg;
             player.pitch = std::clamp(pitchDeg, -89.0f, 89.0f);
         };
+        // The book (map, body, things, store): open over the standing world.
+        sandbox::Book book(script, gameUi);
+        book.loadMaps(devMode ? envOr("FORGE_MAPS", "assets/maps") : "assets/maps");
+        book.onPageSound = [&]() { audio.play("assets/sounds/beep_ok.wav", 0.22f); };
+        std::string bookWanted;            // forge.hud.open_book, until the script returns
+        std::vector<std::string> bookKeys; // forge.hud.book_key (dev), for the next frame
+        script.onOpenBook = [&](const std::string& page) { bookWanted = page; };
+        script.onBookKey = [&](const std::string& key) {
+            if (devMode) {
+                bookKeys.push_back(key);
+            }
+        };
+        script.onBookState = [&]() {
+            return !devMode ? std::string{} : book.isOpen() ? book.page() : std::string{"closed"};
+        };
+        const auto bookMayOpen = [&]() { // in play, and not in a scene
+            return playMode && gameState == GameState::Playing && !cinema.on &&
+                   cinema.bars <= 0.001f && ui != nullptr;
+        };
+        standing = &book;
         script.bindScene();
         const std::string mainScript = "assets/scripts/scene.lua";
         script.runFile(mainScript);
@@ -1999,7 +2022,50 @@ int main() {
             // its old meaning: quit. In play: Playing -> Paused; in a menu,
             // Esc backs out (confirm -> screen -> main); on the pause main
             // menu it resumes. Title/Won main: Esc only selects Quit.
-            if (input.wasKeyPressed(forge::Key::Escape)) {
+            if (book.isOpen() && (!playMode || gameState != GameState::Playing)) {
+                book.close(); // the game was paused under it
+            }
+            bool bookTookKeys = false; // this frame's presses were the book's
+            {
+                std::vector<std::string> pressed = std::move(bookKeys);
+                bookKeys.clear();
+                const bool shift = input.isKeyDown(forge::Key::LeftShift) ||
+                                   input.isKeyDown(forge::Key::RightShift);
+                const std::pair<forge::Key, const char*> names[] = {
+                    {forge::Key::Tab, "tab"},     {forge::Key::M, "m"},
+                    {forge::Key::I, "i"},         {forge::Key::Q, "q"},
+                    {forge::Key::E, "e"},         {forge::Key::Escape, "esc"},
+                    {forge::Key::Enter, "enter"}, {forge::Key::Up, "up"},
+                    {forge::Key::Down, "down"},   {forge::Key::Left, "left"},
+                    {forge::Key::Right, "right"}, {forge::Key::P, "p"},
+                    {forge::Key::Space, "space"}};
+                for (const auto& [key, name] : names) {
+                    if (input.wasKeyPressed(key) && !(key == forge::Key::Enter && altDown)) {
+                        pressed.emplace_back(key == forge::Key::Enter && shift ? "shift_enter"
+                                                                               : name);
+                    }
+                }
+                for (const std::string& name : pressed) {
+                    if (name == "stats") {
+                        FORGE_INFO("book: map {:.3f} ms, lines made anew {:.3f} ms, {} pieces",
+                                   book.mapMs(), book.redrawMs(), book.mapDrawn());
+                    } else if (book.isOpen()) {
+                        book.key(name);
+                        bookTookKeys = true;
+                    } else if (bookMayOpen()) {
+                        const char* page = name == "tab" && !editorAllowed ? ""
+                                           : name == "m"                   ? "map"
+                                           : name == "i"                   ? "things"
+                                                                           : nullptr;
+                        if (page != nullptr && book.open(page)) {
+                            disarmCharge();
+                            bookTookKeys = true;
+                        }
+                    }
+                }
+                cursorForState();
+            }
+            if (input.wasKeyPressed(forge::Key::Escape) && !bookTookKeys) {
                 if (!playMode) {
                     window.requestClose();
                 } else if (gameState == GameState::Playing) {
@@ -2021,7 +2087,7 @@ int main() {
                 }
                 cursorForState();
             }
-            if (editorAllowed && input.wasKeyPressed(forge::Key::Tab)) {
+            if (editorAllowed && input.wasKeyPressed(forge::Key::Tab) && !bookTookKeys) {
                 playMode = !playMode;
                 player.holding = false; // no stale grabs across mode switches
                 player.chargePress = false;
@@ -2032,7 +2098,9 @@ int main() {
             // Gameplay simulation runs only while actually playing. In the
             // editor, the old Pause checkbox still governs; the menu states
             // (Title/Paused/Won) freeze the world behind the overlay.
-            const bool simRun = playMode ? (gameState == GameState::Playing && !paused) : !paused;
+            const bool simRun = playMode ? (gameState == GameState::Playing && !paused &&
+                                            !book.isOpen() && !bookTookKeys)
+                                         : !paused;
 
             const auto now = std::chrono::steady_clock::now();
             // Clamp: a hitch (window drag, breakpoint) must not hand gameplay a
@@ -2407,7 +2475,7 @@ int main() {
                 ui->beginFrame();
                 ImGuizmo::BeginFrame();
 
-                if (playMode && gameState == GameState::Playing) {
+                if (playMode && gameState == GameState::Playing && !book.isOpen()) {
                     // Minimal HUD: crosshair (filled while holding) + hints.
                     // Only the live game shows it; the menus own the screen.
                     const ImGuiIO& io = ImGui::GetIO();
@@ -2546,6 +2614,21 @@ int main() {
                     if (bare) {
                         draw->PopClipRect();
                     }
+                }
+
+                if (book.isOpen()) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    ImDrawList* draw = ImGui::GetForegroundDrawList();
+                    book.draw(draw, io.DisplaySize, dt);
+                    // What the script says about an action shows over the book.
+                    float toastY = 60.0f; // under the tabs, clear of the panels
+                    for (auto& toast : toasts) {
+                        const float alpha = std::clamp(toast.left / 0.4f, 0.0f, 1.0f);
+                        toastY += gameUi.toast(draw, io.DisplaySize.x * 0.5f, toastY, toast.text,
+                                               alpha);
+                        toast.left -= dt;
+                    }
+                    std::erase_if(toasts, [](const Toast& t) { return t.left <= 0.0f; });
                 }
 
                 // ---- F3 frame-time overlay (ADR-036), HUD style, bottom-left
@@ -3320,7 +3403,19 @@ int main() {
             } else if (playMode && gameState == GameState::Title) {
                 physics.update(dt); // what stands behind the title comes to rest
             }
-            audio.pauseSpeech(!simRun && gameState == GameState::Paused);
+            if (devMode && !simRun && book.isOpen()) {
+                script.devTick(dt); // test scripts go on while onUpdate stands still
+            }
+            if (!bookWanted.empty()) { // asked for by the script (at a capsule)
+                if (book.isOpen() || bookMayOpen()) {
+                    const bool was = book.isOpen();
+                    if (book.open(bookWanted) && !was) {
+                        disarmCharge();
+                    }
+                }
+                bookWanted.clear();
+            }
+            audio.pauseSpeech(!simRun && (gameState == GameState::Paused || book.isOpen()));
             audio.setSpeechVolume(settings.voiceVolume);
             if (renderer) {
                 renderer->setBrightness(renderer->hdr() ? 1.0f : settings.brightness);
