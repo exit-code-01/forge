@@ -149,6 +149,8 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/models/till_bot (GLB: TILL, a feller without its saw; about 23,000 triangles, clips Idle / Talk / Dig / Look) | Modelled, rigged and animated in this repo by `tools/blender/build_till.py` (body from `foe_feller.py`) | our own work (CC0) |
 | assets/models/wood_ring (GLB: the painted steel ring the hook takes, 768 triangles) | Modelled in this repo by `tools/blender/build_ring.py` | our own work (CC0) |
 | assets/models/foe_*.glb (KEEPER's foresters: rigged machines with clips, and their loose pieces); assets/scripts/foe_parts.lua | Modelled, rigged and animated by script in this repo (`tools/blender/build_foes.py` and `foe_*.py`) | our own work (CC0) |
+| assets/models/boss_harvester.glb (the machine in the Hollow Wood's yard: rigged, 11 clips), assets/models/boss_pin.glb | Modelled, rigged and animated by script in this repo (`tools/blender/build_harvester.py`, `harvester_clips.py`) | our own work (CC0) |
+| assets/models/wood_cradle.glb, wood_trunk_thrown.glb, wood_yard_ring.glb | Modelled by script in this repo (`tools/blender/harvester_props.py`) | our own work (CC0) |
 | assets/models/wood_* (GLB: firs, beech, dead tree, sapling, fern, bramble, grass, litter, rocks, stump, log, root plate; levels `_l1`, `_far`), assets/textures/pbr/pbr_wood_leaves, _far, _bark_*, _props_* | Generated in this repo by `tools/blender/build_wood.py` (modelled and rendered by script); bark graded from pbr_bark and rocks from pbr_rock (ambientCG, CC0) | our own work (CC0) |
 
 Licences to avoid:

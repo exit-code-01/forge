@@ -22,16 +22,17 @@ import bpy  # noqa: E402
 
 NAME = "boss_harvester"
 TRIS = 45000
-MOSS, MOSS2, BIRCH, BARK, LEAF, EARTH, PALE = ("har_moss", "har_moss.dark", "har_birch", "har_bark", "har_leaf",
-                                              "har_earth", "har_splinter")
+# (bark, torn wood and earth are the game's own materials, by name)
+MOSS, MOSS2, BIRCH, BARK, LEAF, EARTH, PALE = ("har_moss", "har_moss.dark", "har_birch", "pbr_bark", "har_leaf",
+                                              "dirt_dark", "har_timber")
 kit.MATS.update({
     MOSS: ((0.14, 0.21, 0.06), 1.0, 0.0, 1.0, None),
     MOSS2: ((0.08, 0.13, 0.045), 1.0, 0.0, 1.0, None),
     BIRCH: ((0.62, 0.61, 0.55), 0.8, 0.0, 1.0, None),
-    BARK: ((0.10, 0.075, 0.055), 0.95, 0.0, 1.0, None),
+    BARK: ((0.14, 0.11, 0.09), 0.95, 0.0, 1.2, None),
     LEAF: ((0.24, 0.34, 0.09), 0.8, 0.0, 1.0, None),
-    EARTH: ((0.13, 0.095, 0.06), 1.0, 0.0, 1.0, None),
-    PALE: ((0.55, 0.40, 0.22), 0.9, 0.0, 0.6, None),
+    EARTH: ((0.13, 0.095, 0.06), 1.0, 0.0, 2.5, None),
+    PALE: ((0.36, 0.27, 0.16), 0.9, 0.0, 1.2, None),
 })
 
 # ---- joints -----------------------------------------------------------------------
@@ -372,15 +373,19 @@ def hub(b):
     b.on("hub")
 
 
-def pin_mesh(b, at, out):
+def pin_mesh(b, at, out, lit=True):
     """One pin: a thick steel bar from the socket over the drum's rim, orange collar, bright head."""
     at, out = Vector(at), Vector(out).normalized()
     a, c = at + out * 0.30 + V(0, -0.02, 0), at - out * 0.34 + V(0, -0.10, 0)
-    b.cyl(a, c, 0.175, STEEL, n=12, bevel=0.02)
-    b.cyl(a, a + out * 0.14, 0.265, ORANGE, n=14, bevel=0.025)
+    b.cyl(a, c, 0.20, STEEL, n=12, bevel=0.02)
+    b.cyl(a, a + out * 0.14, 0.31, ORANGE, n=14, bevel=0.025)
     b.cyl(a + out * 0.14, a + out * 0.24, 0.12, STEEL, n=8, bevel=0.015)
     b.cyl(a.lerp(c, 0.30), a.lerp(c, 0.45), 0.195, IRON, n=12, bevel=0.015)
     b.ring(tuple(a + out * 0.30), (0, 1, 0), 0.085, 0.022, STEEL, 12, 5)
+    if lit:  # a lamp on its face: what can be hurt is seen from across the yard
+        face = at + out * 0.05 + V(0, -0.24, 0)
+        b.cyl(face + V(0, 0.10, 0), face, 0.15, BLACK, n=12, bevel=0.015)
+        b.cyl(face, face + V(0, -0.02, 0), 0.105, GLOW, n=12)
 
 
 def pins(b):
