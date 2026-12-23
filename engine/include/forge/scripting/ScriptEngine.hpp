@@ -109,6 +109,7 @@ struct BookView {
     struct Detail {
         std::string title, maker, text, action, blocked;
         std::vector<Count> costs;
+        std::vector<std::string> steps; // "[x] ", "[ ] " or plain, as the mission panel's
     };
     struct Sheet {
         std::string id, name;
@@ -296,6 +297,10 @@ public:
     std::function<void(const std::string& text)> onSetPrompt; // "E  Talk"
     std::function<void(const std::string& title, const std::vector<std::string>& lines)>
         onSetMission;
+    // forge.hud.set_compass(on) and compass_marks({ {kind=, x=, z=, label=}, ... }):
+    // the lands that want one; the host draws it.
+    std::function<void(bool on)> onSetCompass;
+    std::function<void(std::vector<BookView::Mark> marks)> onCompassMarks;
     // voiced: it is also heard, so the player may have turned the subtitle off.
     std::function<void(const std::string& speaker, const std::string& text, float seconds,
                        bool voiced)>

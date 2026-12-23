@@ -2234,6 +2234,7 @@ function saveState()
         out[#out + 1] = "pack=" .. PACK.save()
         out[#out + 1] = "fog=" .. BOOK.save()
     end
+    if QUESTS then out[#out + 1] = "quests=" .. QUESTS.save() end
     out[#out + 1] = "end=1" -- the sentinel: a file cut short has no end line
     return table.concat(out, "\n") .. "\n"
 end
@@ -2322,6 +2323,7 @@ local function applySave(kv)
     end
     furthest = asInt(kv.furthest)
     if PACK then PACK.load(kv.pack) BOOK.load(kv.fog) end -- (an older save has neither: nothing found yet)
+    if QUESTS then QUESTS.load(kv.quests) end
     resumeAt(cp)
     if PACK then CAPSULE.resume() end
     for id in kv.cores:gmatch("%d+") do -- cores already in stay in
@@ -2440,6 +2442,7 @@ forge.include("assets/scripts/title.lua")  -- TITLE: the name, in light
 forge.include("assets/scripts/reborn.lua") -- REBORN: dying, and the spare bodies
 forge.include("assets/scripts/cable.lua")  -- CABLE: the ride through the data cable
 forge.include("assets/scripts/missions.lua")
+forge.include("assets/scripts/quests.lua")  -- QUESTS: people, the journal, the tracker
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
 forge.include("assets/scripts/ending.lua")    -- the cable station, Bram, the ride out
@@ -2584,6 +2587,7 @@ end
 function resetGame()
     if VOICE then VOICE.reset() TEACH.reset() end
     if PACK then PACK.reset() BOOK.reset() CAPSULE.reset() end
+    if QUESTS then QUESTS.reset() end
     droneBack()
     droneMark(nil)
     forge.player.teleport(startPos)
@@ -2918,6 +2922,7 @@ function onUpdate(dt)
     -- Surface: the mission that ends the game calls it.
     if SURFACE then SURFACE.update(dt, pp) end
     if SPILLWAY then SPILLWAY.update(dt, pp) end
+    if QUESTS then QUESTS.update(dt, pp) end
     if Missions then Missions.update(dt) end
     local usedE = false
     if Interact then

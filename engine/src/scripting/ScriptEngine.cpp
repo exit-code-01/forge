@@ -654,6 +654,25 @@ void ScriptEngine::bindScene() {
                                   onSetMission(title, out);
                               }
                           });
+    hudTable.set_function("set_compass", [this](bool on) {
+        if (onSetCompass) {
+            onSetCompass(on);
+        }
+    });
+    hudTable.set_function("compass_marks", [this](const sol::table& list) {
+        std::vector<BookView::Mark> marks;
+        for (std::size_t i = 1; i <= list.size(); ++i) {
+            const sol::object o = list[i];
+            if (o.get_type() == sol::type::table) {
+                const sol::table k = o.as<sol::table>();
+                marks.push_back(
+                    {text(k, "kind"), text(k, "label"), number(k["x"]), number(k["z"])});
+            }
+        }
+        if (onCompassMarks) {
+            onCompassMarks(std::move(marks));
+        }
+    });
     hudTable.set_function("say", [this](const std::string& speaker, const std::string& text,
                                         sol::optional<float> seconds, sol::optional<bool> voiced) {
         if (onSay) {
@@ -976,9 +995,16 @@ std::optional<BookView> ScriptEngine::bookView(const std::string& page) {
                 continue;
             }
             const sol::table d = value.as<sol::table>();
-            v.details[key.as<std::string>()] = {text(d, "title"),  text(d, "maker"),
-                                                text(d, "text"),   text(d, "action"),
-                                                text(d, "blocked"), counts(d, "costs")};
+            std::vector<std::string> steps;
+            each(d, "steps", [&](const sol::object& o) {
+                if (o.get_type() == sol::type::string) {
+                    steps.push_back(o.as<std::string>());
+                }
+            });
+            v.details[key.as<std::string>()] = {text(d, "title"),   text(d, "maker"),
+                                                text(d, "text"),    text(d, "action"),
+                                                text(d, "blocked"), counts(d, "costs"),
+                                                std::move(steps)};
         }
     }
     if (const sol::object map = t["map"]; map.get_type() == sol::type::table) {

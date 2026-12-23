@@ -453,6 +453,7 @@ struct GameSettings {
     bool hdrRefused = false; // this GPU gave no HDR picture although the system was in it: do not
                              // switch the screen for nothing; the player's switch asks again
     bool setupDone = false;  // the pages shown before the very first title screen
+    bool compass = true;     // where a land has one
     bool subtitles = true;   // ADR-039: for lines that are spoken; others always show
     std::string subtitleSize = "normal"; // small | normal | large
     float voiceVolume = 1.0f;
@@ -546,6 +547,8 @@ GameSettings loadSettings(const char* path) {
                 s.hdrRefused = value == "1";
             } else if (key == "setup_done") {
                 s.setupDone = value == "1";
+            } else if (key == "compass") {
+                s.compass = value == "1";
             } else if (key == "subtitles") {
                 s.subtitles = value == "1";
             } else if (key == "subtitle_size") {
@@ -594,6 +597,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "hdr_peak=" << s.hdrPeak << "\n"
         << "hdr_refused=" << (s.hdrRefused ? 1 : 0) << "\n"
         << "setup_done=" << (s.setupDone ? 1 : 0) << "\n"
+        << "compass=" << (s.compass ? 1 : 0) << "\n"
         << "subtitles=" << (s.subtitles ? 1 : 0) << "\n"
         << "subtitle_size=" << s.subtitleSize << "\n"
         << "voice=" << s.voiceVolume << "\n"
@@ -1836,6 +1840,12 @@ int main() {
         };
         // Location/mission pass (ADR-031).
         script.onSetPrompt = [&](const std::string& text) { hudPrompt = text; };
+        bool compassLand = false;
+        std::vector<forge::BookView::Mark> compassMarks;
+        script.onSetCompass = [&](bool on) { compassLand = on; };
+        script.onCompassMarks = [&](std::vector<forge::BookView::Mark> marks) {
+            compassMarks = std::move(marks);
+        };
         script.onSetMission = [&](const std::string& title, const std::vector<std::string>& lines) {
             missionTitle = title;
             missionLines = lines;
@@ -2047,7 +2057,7 @@ int main() {
                     {forge::Key::Enter, "enter"}, {forge::Key::Up, "up"},
                     {forge::Key::Down, "down"},   {forge::Key::Left, "left"},
                     {forge::Key::Right, "right"}, {forge::Key::P, "p"},
-                    {forge::Key::Space, "space"}};
+                    {forge::Key::Space, "space"},  {forge::Key::J, "j"}};
                 for (const auto& [key, name] : names) {
                     if (input.wasKeyPressed(key) && !(key == forge::Key::Enter && altDown)) {
                         pressed.emplace_back(key == forge::Key::Enter && shift ? "shift_enter"
@@ -2065,6 +2075,7 @@ int main() {
                         const char* page = name == "tab" && !editorAllowed ? ""
                                            : name == "m"                   ? "map"
                                            : name == "i"                   ? "things"
+                                           : name == "j"                   ? "journal"
                                                                            : nullptr;
                         if (page != nullptr && book.open(page)) {
                             disarmCharge();
@@ -2520,11 +2531,23 @@ int main() {
                     } else {
                         gameUi.crosshair(draw, center, 4.0f, IM_COL32(255, 255, 255, 215), 1.4f);
                     }
-                    // Per-room objective hint (scene.lua sets it), top-centred.
+                    const bool compass = compassLand && settings.compass;
+                    if (compass) {
+                        std::vector<sandbox::GameUi::CompassMark> marks;
+                        const glm::vec3 here = physics.characterPosition();
+                        for (const auto& k : compassMarks) {
+                            const float east = k.x - here.x;
+                            const float north = here.z - k.z;
+                            marks.push_back({k.kind, glm::degrees(std::atan2(east, north))});
+                        }
+                        gameUi.compass(draw, center.x, 14.0f, player.yaw, marks);
+                    }
+                    // Per-room objective hint (scene.lua sets it), top-centred
+                    // (under the compass where there is one).
                     float hintEnd = 48.0f;
                     if (!hudHint.empty()) {
-                        hintEnd =
-                            gameUi.hint(draw, center.x, 30.0f, io.DisplaySize.x * 0.5f, hudHint);
+                        hintEnd = gameUi.hint(draw, center.x, compass ? 62.0f : 30.0f,
+                                              io.DisplaySize.x * 0.5f, hudHint);
                     }
                     // ---- ADR-031 HUD: fade (behind every HUD element), interact
                     // prompt under the crosshair, mission panel top-right, one
@@ -2994,6 +3017,15 @@ int main() {
                                     stepName(kSubtitleSizes, settings.subtitleSize, dir);
                                 saveSettings(kSettingsPath, settings);
                             };
+                            if (menuScreen == MenuScreen::Subtitles) {
+                                const auto toggleCompass = [&]() {
+                                    settings.compass = !settings.compass;
+                                    saveSettings(kSettingsPath, settings);
+                                };
+                                row(std::string("Compass    ") + (settings.compass ? "On" : "Off"),
+                                    toggleCompass)
+                                    .adjust = [toggleCompass](int) { toggleCompass(); };
+                            }
                             row(std::string("Subtitle size    ") +
                                     (settings.subtitleSize == "small"   ? "Small"
                                      : settings.subtitleSize == "large" ? "Large"

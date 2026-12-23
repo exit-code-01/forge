@@ -278,6 +278,91 @@ void GameUi::missionPanel(ImDrawList* draw, float right, float top, const std::s
     }
 }
 
+void GameUi::compass(ImDrawList* draw, float centreX, float y, float yawDeg,
+                     const std::vector<CompassMark>& marks) const {
+    constexpr float kHalf = 210.0f;                // points to either side
+    constexpr float kSpan = 60.0f;                 // degrees to either side
+    constexpr float kPerDegree = kHalf / kSpan;
+    const auto around = [](float degrees) { return std::remainder(degrees, 360.0f); };
+    const auto fade = [](float rel) { // full in the middle, gone at the ends
+        return std::clamp((kSpan - std::abs(rel)) / 22.0f, 0.0f, 1.0f);
+    };
+    // a faint dark band so that it reads against sky
+    const ImU32 none = rgba(3, 4, 6, 0.0f), dark = rgba(3, 4, 6, 0.30f);
+    draw->AddRectFilledMultiColor({centreX - kHalf, y}, {centreX, y + 24.0f}, none, dark, dark,
+                                  none);
+    draw->AddRectFilledMultiColor({centreX, y}, {centreX + kHalf, y + 24.0f}, dark, none, none,
+                                  dark);
+    for (int bearing = 0; bearing < 360; bearing += 15) {
+        const float rel = around(static_cast<float>(bearing) - yawDeg);
+        const float a = fade(rel);
+        if (a <= 0.0f) {
+            continue;
+        }
+        const float x = centreX + rel * kPerDegree;
+        if (bearing % 90 == 0) {
+            const char* letter = bearing == 0 ? "N" : bearing == 90 ? "E" : bearing == 180 ? "S" : "W";
+            const ImVec2 s = measure(m_semibold, 13.0f, letter);
+            write(draw, m_semibold, 13.0f, {x - s.x * 0.5f, y + 4.0f}, white(0.62f * a), letter);
+        } else {
+            const float tall = bearing % 45 == 0 ? 8.0f : 5.0f;
+            draw->AddLine({x, y + 12.0f - tall * 0.5f}, {x, y + 12.0f + tall * 0.5f},
+                          white(0.40f * a), 1.0f);
+        }
+    }
+    // the middle: where one looks
+    draw->AddTriangleFilled({centreX - 4.0f, y - 3.0f}, {centreX + 4.0f, y - 3.0f},
+                            {centreX, y + 2.0f}, white(0.55f));
+
+    const auto ink = [](float a) { return rgba(178, 216, 255, a); }; // the map's
+    const auto shade = [](float a) { return rgba(0, 1, 3, a); };
+    for (const bool goals : {false, true}) { // the goal lies on top
+        for (const CompassMark& m : marks) {
+            const bool goal = m.kind == "goal";
+            if (goal != goals) {
+                continue;
+            }
+            float rel = around(m.bearing - yawDeg);
+            float a = fade(rel);
+            if (goal) {
+                rel = std::clamp(rel, -kSpan + 2.0f, kSpan - 2.0f);
+                a = 1.0f;
+            }
+            if (a <= 0.0f) {
+                continue;
+            }
+            const ImVec2 p{centreX + rel * kPerDegree, y + 30.0f};
+            const ImU32 c = ink((goal ? 0.85f : 0.55f) * a);
+            const ImU32 in = shade(0.55f * a);
+            if (goal) {
+                draw->AddQuadFilled({p.x, p.y - 6.0f}, {p.x + 6.0f, p.y}, {p.x, p.y + 6.0f},
+                                    {p.x - 6.0f, p.y}, in);
+                draw->AddQuad({p.x, p.y - 6.0f}, {p.x + 6.0f, p.y}, {p.x, p.y + 6.0f},
+                              {p.x - 6.0f, p.y}, c, 1.5f);
+                draw->AddCircleFilled(p, 1.8f, c, 10);
+            } else if (m.kind == "tube" || m.kind == "tube_free") {
+                const ImVec2 lo{p.x - 3.0f, p.y - 5.0f}, hi{p.x + 3.0f, p.y + 5.0f};
+                draw->AddRectFilled(lo, hi, m.kind == "tube" ? c : in, 3.0f);
+                draw->AddRect(lo, hi, c, 3.0f, 0, 1.2f);
+            } else if (m.kind == "body") {
+                const ImVec2 lo{p.x - 4.0f, p.y - 3.5f}, hi{p.x + 4.0f, p.y + 3.5f};
+                draw->AddRectFilled(lo, hi, in, 1.5f);
+                draw->AddRect(lo, hi, c, 1.5f, 0, 1.2f);
+                draw->AddLine({p.x - 2.0f, p.y - 1.5f}, {p.x + 2.0f, p.y + 1.5f}, c, 1.0f);
+                draw->AddLine({p.x + 2.0f, p.y - 1.5f}, {p.x - 2.0f, p.y + 1.5f}, c, 1.0f);
+            } else if (m.kind == "person") {
+                draw->AddCircleFilled(p, 4.5f, in, 16);
+                draw->AddCircle(p, 4.5f, c, 16, 1.2f);
+                draw->AddCircleFilled(p, 1.6f, c, 8);
+            } else { // pin
+                draw->AddQuadFilled({p.x, p.y - 5.0f}, {p.x + 3.5f, p.y - 1.0f}, {p.x, p.y + 3.0f},
+                                    {p.x - 3.5f, p.y - 1.0f}, c);
+                draw->AddLine({p.x, p.y + 3.0f}, {p.x, p.y + 6.0f}, c, 1.2f);
+            }
+        }
+    }
+}
+
 void GameUi::subtitle(ImDrawList* draw, ImVec2 display, const std::string& who,
                       const std::string& text, float alpha, float size, float lift) const {
     // "KEEPER*": what speaks since the relay. Red, wide apart, and never quite still.
