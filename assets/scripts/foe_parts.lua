@@ -5,9 +5,25 @@ FOE_PARTS = {
     foe_lopper = {
         { node = "body", model = "foe_lopper_p_body", offset = vec3(0.000, 0.073, -0.102), half = vec3(0.206, 0.235, 0.560), density = 700 },
         { node = "head", model = "foe_lopper_p_head", offset = vec3(0.000, 0.021, 0.121), half = vec3(0.166, 0.095, 0.228), density = 900 },
-        { node = "upper.FL", model = "foe_lopper_p_leg", offset = vec3(0.069, -0.213, 0.099), half = vec3(0.139, 0.277, 0.172), density = 800 },
+        { node = "upper.FL", model = "foe_lopper_p_leg", offset = vec3(0.069, -0.213, 0.101), half = vec3(0.139, 0.277, 0.174), density = 800 },
         { node = "upper.FR", model = "foe_lopper_p_leg", offset = vec3(-0.068, -0.213, 0.107), half = vec3(0.136, 0.277, 0.180), density = 800 },
-        { node = "upper.BL", model = "foe_lopper_p_leg", offset = vec3(0.070, -0.213, -0.099), half = vec3(0.138, 0.277, 0.172), density = 800 },
+        { node = "upper.BL", model = "foe_lopper_p_leg", offset = vec3(0.070, -0.213, -0.101), half = vec3(0.138, 0.277, 0.174), density = 800 },
         { node = "upper.BR", model = "foe_lopper_p_leg", offset = vec3(-0.067, -0.213, -0.107), half = vec3(0.137, 0.277, 0.180), density = 800 },
+    },
+    foe_sower = {
+        { node = "body", model = "foe_sower_p_body", offset = vec3(-0.051, 0.239, 0.161), half = vec3(0.333, 0.499, 0.461), density = 700 },
+        { node = "drum", model = "foe_sower_p_drum", offset = vec3(-0.000, 0.000, 0.025), half = vec3(0.214, 0.212, 0.300), density = 600 },
+        { node = "upper.A", model = "foe_sower_p_leg", offset = vec3(0.000, -0.386, 0.266), half = vec3(0.092, 0.444, 0.322), density = 800 },
+        { node = "upper.B", model = "foe_sower_p_leg", offset = vec3(0.227, -0.386, -0.124), half = vec3(0.296, 0.444, 0.193), density = 800 },
+        { node = "upper.C", model = "foe_sower_p_leg", offset = vec3(-0.227, -0.386, -0.124), half = vec3(0.296, 0.444, 0.193), density = 800 },
+    },
+    foe_feller = {
+        { node = "torso", model = "foe_feller_p_torso", offset = vec3(0.010, 0.542, -0.066), half = vec3(0.789, 0.628, 0.501), density = 420 },
+        { node = "body", model = "foe_feller_p_hips", offset = vec3(0.006, 0.038, -0.003), half = vec3(0.394, 0.210, 0.259), density = 700 },
+        { node = "arm_saw.2", model = "foe_feller_p_saw", offset = vec3(-0.040, -0.102, 0.764), half = vec3(0.157, 0.273, 0.912), density = 600 },
+        { node = "arm_grip.2", model = "foe_feller_p_grip", offset = vec3(0.040, -0.174, 0.444), half = vec3(0.145, 0.346, 0.592), density = 600 },
+        { node = "plate", model = "foe_feller_p_plate", offset = vec3(-0.000, 0.044, -0.213), half = vec3(0.677, 0.394, 0.327), density = 800 },
+        { node = "upper.L", model = "foe_feller_p_leg", offset = vec3(0.136, -0.532, 0.121), half = vec3(0.217, 0.658, 0.385), density = 500 },
+        { node = "upper.R", model = "foe_feller_p_leg", offset = vec3(-0.140, -0.532, 0.121), half = vec3(0.221, 0.658, 0.385), density = 500 },
     },
 }
