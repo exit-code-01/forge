@@ -3662,14 +3662,15 @@ int main() {
                         }
                     } else if (menuScreen == MenuScreen::Places) {
                         // What is being built, open to try out; nothing here is saved.
-                        for (const Value& place : script.call("PLACES").table().list) {
+                        const Value places = script.call("PLACES"); // (kept: the loop reads it)
+                        for (const Value& place : places.table().list) {
                             const std::string id = place.table()["id"].text();
                             row(place.table()["name"].text(), [&, id]() {
                                 startPlaying();
                                 script.call("PLACE_OPEN", {Value(id)});
                             });
                         }
-                        back();
+                        row("Back", back);
                     } else if (gameState == GameState::Title) {
                         if (newest >= 0) {
                             row("Continue",

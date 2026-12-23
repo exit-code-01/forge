@@ -2155,10 +2155,14 @@ each foot stands where it was put until the body leaves it behind. Never more th
 Broken, they fall into loose bodies (`foe_parts.lua`). What flies at them is noticed one frame ahead,
 or a crate could strike and lie still between two frames.
 
+**The boss** (`harvester.lua`) can only be hurt by what it throws: a whistle fixes the lane, a trunk that
+flies into a cradle stays there, and the player lets it fly back. Its turret is turned by the script
+(`forge.anim.bend`), its pins are bones moved out of sight (`forge.anim.shift`).
+
 **Verbs from the host.** `ScriptEngine::expose("mob.go", fn)` gives scripts a function with plain values
 (`scripting/Value.hpp`). New systems of the game use it instead of one hook per verb.
 
-**A place to try it:** title menu, "Test Places". Suite `combat` (25).
+**A place to try it:** title menu, "Test Places". Suite `combat` (32). Nothing in a test place is saved by itself.
 
 ## ADR-047: Open country, and the Hollow Wood
 
@@ -2184,4 +2188,4 @@ Heights come from the ground itself; rays through 8,000 tree trunks took 52 s.
 
 **Quests** (`quests.lua`) are data on top of the missions; the journal lists people first and never says main or
 side. A thin compass and the distance to the next known place show in open lands only.
-Suites `nav` (28), `quests` (34), `wood` (32).
+Suites `nav` (28), `quests` (34), `wood` (46).

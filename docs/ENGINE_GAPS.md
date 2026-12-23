@@ -71,6 +71,9 @@ filled from the ADR log so the ledger is complete.
   overlap parity, but nothing does yet.
 
 ## Open (filed, not scheduled)
+- A model whose material names a texture file that is missing ends the program without a line in the log (seen 2026-12-24).
+- Lands beyond the third are loaded on the way there but never unloaded (the wood: some 60 MB of memory, 46 MB on the GPU).
+- Two levels of detail change at once, without a fade between them.
 
 - **Alpha modes** (week 14) — CLOSED by ADR-038: MASK (alpha test), BLEND (a
   sorted pass after the opaque scene) and `doubleSided` are imported;

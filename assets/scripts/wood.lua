@@ -113,6 +113,7 @@ forge.include("assets/scripts/wood_life.lua") -- lamps, machines, people
 
 function W.open(place) -- from the title's test places
     W.build()
+    if not place and W.arrive then return W.arrive() end
     forge.player.teleport(W.stand(D.places[place or "station"]))
     forge.player.set_yaw(0, 0)
     forge.view.set("third")
