@@ -142,7 +142,7 @@ void Body::gait(const BodyInput& in, forge::anim::Animator& a) {
     const Clip walk = clipOf("Walk", 1.0f, 1.6f);
     const Clip run = clipOf("Run", 0.6f, 4.5f);
     const Clip sprint = clipOf("Sprint", 0.45f, 7.0f);
-    const Clip idle = clipOf("Idle", 2.4f, 0.0f);
+    const Clip idle = clipOf(m_ready ? "IdleFight" : "Idle", 2.4f, 0.0f);
     std::array<float, 8> w{};
     const float slow = 0.25f;
     if (speed < slow) {
@@ -171,8 +171,12 @@ void Body::gait(const BodyInput& in, forge::anim::Animator& a) {
     float stride = 0.0f;
     float share = 0.0f;
     std::array<forge::anim::BlendClip, 8> blend{};
+    if (in.fights != m_ready) {
+        m_ready = in.fights;
+        a.ease(0.30f);
+    }
     for (size_t i = 0; i < w.size(); ++i) {
-        blend[i] = {a.find(kNames[i]), w[i]};
+        blend[i] = {a.find(i == 0 && m_ready ? "IdleFight" : kNames[i]), w[i]};
         if (i > 0 && w[i] > 0.0f) {
             const Clip c = clipOf(kNames[i], 0.6f, i == 1 || i == 4 ? 1.6f : i == 3 ? 7.0f : 4.5f);
             stride += w[i] * c.len * c.speed;

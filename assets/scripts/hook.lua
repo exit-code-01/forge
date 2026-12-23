@@ -65,7 +65,6 @@ function H.update(dt, pp)
     if not pull then
         local t = not (COMBAT.on and COMBAT.locked) and H.target() or nil
         if t and not t.foe then forge.hud.tag(t.at) H.shown = true elseif H.shown and not COMBAT.locked then H.shown = nil forge.hud.tag(nil) end
-        if t and not H.told and not t.foe then H.told = true forge.hud.toast("X  Hook", 4.0) end
         if forge.input.pressed("x") then H.throw(t) end
         return
     end

@@ -44,6 +44,7 @@ private:
     float m_length = 3.1f;  // as it is
     float m_wanted = 3.1f;  // as it would be in the open, eased between the moods
     float m_side = 0.45f;
+    float m_high = 0.12f; // over the head: more in a fight, one looks past oneself at the other
     float m_wide = 60.0f;
     float m_blocked = 0.0f; // seconds something has stood in between
 };

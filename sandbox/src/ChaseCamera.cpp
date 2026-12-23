@@ -23,7 +23,8 @@ void ChaseCamera::update(const ChaseInput& in, forge::Camera& camera) {
     const glm::vec3 flat{in.velocity.x, 0.0f, in.velocity.z};
     const glm::vec3 lead = flat * (in.aims ? 0.0f : 0.055f);
     const float wanted = in.aims ? 2.05f : in.fights ? 3.7f : 3.1f + 0.35f * in.sprint;
-    const float side = in.aims ? 0.60f : 0.45f;
+    const float side = in.aims ? 0.60f : in.fights ? 0.78f : 0.45f;
+    const float high = in.fights ? 0.42f : 0.12f;
     const float wide = 60.0f + 6.0f * in.sprint - (in.aims ? 9.0f : 0.0f);
     if (m_fresh || glm::length(in.head - m_pivot) > 3.5f) {
         m_fresh = false;
@@ -31,6 +32,7 @@ void ChaseCamera::update(const ChaseInput& in, forge::Camera& camera) {
         m_lead = lead;
         m_length = m_wanted = wanted;
         m_side = side;
+        m_high = high;
         m_wide = wide;
         m_kick = m_kickSpeed = glm::vec3(0.0f);
     }
@@ -42,11 +44,12 @@ void ChaseCamera::update(const ChaseInput& in, forge::Camera& camera) {
     m_pivot.y = std::clamp(m_pivot.y, in.head.y - 0.7f, in.head.y + 0.7f);
     m_lead += (lead - m_lead) * toward(0.28f, dt);
     m_wanted += (wanted - m_wanted) * toward(0.12f, dt);
-    m_side += (side - m_side) * toward(0.10f, dt);
+    m_side += (side - m_side) * toward(in.aims ? 0.10f : 0.25f, dt);
+    m_high += (high - m_high) * toward(0.25f, dt);
     m_wide += (wide - m_wide) * toward(0.12f, dt);
 
     // The way out to the shoulder, then back.
-    const glm::vec3 pivot = m_pivot + m_lead + up * 0.12f;
+    const glm::vec3 pivot = m_pivot + m_lead + up * m_high;
     float out = m_side;
     if (const auto hit = m_physics.sphereCast(pivot, right, kBall, m_side)) {
         out = std::max(hit->distance - 0.02f, 0.0f);

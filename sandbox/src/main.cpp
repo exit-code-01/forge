@@ -1204,6 +1204,7 @@ int main() {
         float gloveClipTime = 0.0f;
         float gloveClipAmp = 1.0f; // week 12: recoil scales with charge
         float gloveSwayTime = 0.0f;
+        float gloveUp = 0.0f, gloveBack = 0.0f; // guarding; holding back a blow
         float sprintLean = 0.0f; // week 12 juice: the glove leans into a sprint
 
         // ---- The player: capsule controller + first-person camera.
@@ -1975,6 +1976,12 @@ int main() {
                 unit.warp(glm::radians(player.yaw)); // it stood idle while nobody saw it
             }
             const bool ok = unit.act(act, *an);
+            if (ok && !sight.third && !act.loop) { // through the eyes only the glove tells of it
+                const bool blow = !act.over && act.clip.find("Dodge") == std::string::npos;
+                gloveClip = blow ? &gloveThrowClip : &gloveGrabClip;
+                gloveClipTime = 0.0f;
+                gloveClipAmp = blow ? 1.7f : 1.0f;
+            }
             if (!ok) {
                 FORGE_WARN("body.play: no clip '{}'", act.clip);
             }
@@ -2739,8 +2746,11 @@ int main() {
                             in.landing = sight.landing;
                             in.lookYaw = py;
                             in.lookPitch = pp;
+                            in.fights = sight.fights;
+                            // (in a fight one who stands still looks where the trouble is)
                             in.faces = sight.aims || sight.faces || sight.lock.has_value() ||
-                                       player.holding;
+                                       player.holding ||
+                                       (sight.fights && move == glm::vec3(0.0f));
                             in.carries = player.holding;
                             if (player.holding) {
                                 in.carried = glm::vec3(physics.renderTransform(player.held)[3]);
@@ -2969,10 +2979,17 @@ int main() {
                         off.x += std::sin(gloveSwayTime * 90.0f) * 0.002f;
                         off.y += std::cos(gloveSwayTime * 73.0f) * 0.002f;
                     }
-                    glm::vec3 clipEuler{0.0f};
+                    // Guarding or holding back a blow (seen through the eyes): the glove comes up
+                    // before the face, or back to the shoulder.
+                    gloveUp += ((sight.faces && !sight.aims ? 1.0f : 0.0f) - gloveUp) *
+                               std::min(dt * 14.0f, 1.0f);
+                    gloveBack += ((sight.aims ? 1.0f : 0.0f) - gloveBack) * std::min(dt * 9.0f, 1.0f);
+                    off += glm::vec3(-0.17f, 0.13f, -0.06f) * gloveUp +
+                           glm::vec3(0.05f, 0.05f, -0.16f) * gloveBack;
+                    glm::vec3 clipEuler{38.0f * gloveUp + 14.0f * gloveBack, 22.0f * gloveUp, 0.0f};
                     if (gloveClip != nullptr) {
                         off += gloveClip->samplePosition(gloveClipTime, false) * gloveClipAmp;
-                        clipEuler = gloveClip->sampleEuler(gloveClipTime, false) * gloveClipAmp;
+                        clipEuler += gloveClip->sampleEuler(gloveClipTime, false) * gloveClipAmp;
                         if (gloveClipTime >= gloveClip->duration()) {
                             gloveClip = nullptr; // clips end at zero == idle pose
                             gloveClipAmp = 1.0f;

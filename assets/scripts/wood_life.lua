@@ -141,7 +141,7 @@ local function updateGuide(dt, pp)
             if W.dark() == 0 then
                 m.boot = m.boot + 1
                 VOICE.say(m.boot == 1 and "h.fork" or m.boot == 2 and "h.boot2" or m.boot == 3 and "h.boot3" or "h.back", { p = 2, once = m.boot > 3 })
-                if m.boot == 2 then forge.audio.play("assets/sounds/chirp_sad.wav", 0.8) forge.hud.toast("G  Ask SPARK the way", 5.0) end
+                if m.boot == 2 then forge.audio.play("assets/sounds/chirp_sad.wav", 0.8) end
             end
         end
     elseif flat(pp, P.boot) > 14 then W.atBoot = false end
