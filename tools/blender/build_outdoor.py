@@ -13,8 +13,7 @@ fir_sapling_twigs_alpha_1k.png.
 
 Origin is bottom centre, engine +Y up, engine +Z = Blender -Y. Import scale is 1.
 Hard-surface models and tree trunks use pbr_* / emit_* names (engine material library).
-spl_dam_face is re-shaded from assets/models: normals only, the
-collider triangles stay bit-identical.
+Models named in TERRAIN are re-shaded from assets/models: normals only.
 """
 import json
 import math
@@ -2573,7 +2572,7 @@ ALL = {
 }
 
 
-TERRAIN = ("spl_dam_face",)  # (tools/gen_terrain.py shades the valley's srf_terr_* itself)
+TERRAIN = ()  # (tools/gen_terrain.py and gen_dam_rock.py shade their srf_terr_* and spl_terr_* themselves)
 SMOOTH_ALL = ()
 
 

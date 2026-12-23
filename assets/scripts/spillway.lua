@@ -230,28 +230,30 @@ end
 
 local function buildGround()
     -- plaza, canyon walls, the dam and its crest, the far terrace and the reservoir
-    blk("Spl Plaza", 740, 860, -1.5, GY, -6, 60, "metal_dark") -- only seen in the paving joints
+    forge.scene.spawn("Spl Plaza Floor", vec3(800, (GY - 1.5) / 2, 27), vec3(0.001, 0.001, 0.001), vec3(60, (GY + 1.5) / 2, 33), "metal", false)
+    blk("Spl Plaza", 740, 860, 0.5, GY - 0.05, -6, 60, "metal_dark", nil, false) -- only seen in the paving joints
     -- dry paving: warm light stone with its own fill, so it never reads as the (teal) water
     forge.scene.setTint("Spl Plaza", vec3(0.86, 0.80, 0.68))
-    blk("Spl Cliff S", 736, 864, -4, 16, 36, 62, "concrete", ROCK2)
+    -- The canyon is one set of meshes, spl_terr_* (tools/gen_dam_rock.py), placed by spillway_dress.lua: its
+    -- triangles are the walls. These boxes stand unseen inside the rock, in case something gets through.
     -- (a gap for the rail tunnel, z 29.6 .. 33.4)
-    blk("Spl Cliff W", 730, 760, -4, 14, -200, 29.6, "concrete", ROCK)
-    blk("Spl Cliff W2", 730, 760, -4, 14, 33.4, 62, "concrete", ROCK)
-    blk("Spl Cliff W3", 730, 760, 5.6, 14, 29.6, 33.4, "concrete", ROCK)
+    blk("Spl Cliff S", 730, 880, -4, 10, 50, 62, "concrete", ROCK2)
+    blk("Spl Cliff W", 730, 750, -4, 10, -200, 29.6, "concrete", ROCK)
+    blk("Spl Cliff W2", 730, 750, -4, 10, 33.4, 62, "concrete", ROCK)
+    blk("Spl Tunnel N", 640, 759.4, -1, 5, 29.2, 29.6, "metal_dark")
+    blk("Spl Tunnel S", 640, 759.4, -1, 5, 33.4, 33.8, "metal_dark")
     blk("Spl Tunnel Bed", 636, 760, -1.0, 0.78, 29.6, 33.4, "concrete", CONC2)
     for i = 0, 19 do
         forge.scene.spawn("Spl Tunnel " .. i, vec3(643 + i * 6, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_tunnel")
     end
     forge.scene.spawn("Spl Portal", vec3(760, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_portal")
     blk("Spl Tunnel End", 634, 640, -1.0, 6.0, 29.0, 34.0, "metal_dark")
-    blk("Spl Cliff E", 864, 890, -4, 14, -200, 62, "concrete", ROCK)
-    blk("Spl Cliff E2", 840, 864, -4, 14, -26, 36, "concrete", ROCK)
-    blk("Spl Cliff N", 730, 890, -4, 16, -200, -180, "concrete", ROCK3)
-    blk("Spl Dam", 760, 840, -4, 9, -37, -28, "concrete", CONC2)
-    blk("Spl Terrace", 840, 864, -4, 9, -37, -26, "concrete", ROCK)
-    blk("Spl Parapet N", 760, 864, 9, 10.1, -37, -36.6, "concrete", CONC)
-    blk("Spl Parapet S", 764, 840, 9, 10.8, -28.4, -28, "concrete", CONC) -- x 760..764 is the stairs' way onto the crest
-    waterSlab("Spl Reservoir", 760, 864, -180, -37, 8.6)
+    blk("Spl Cliff E", 872, 890, -4, 14, -200, 62, "concrete", ROCK)
+    blk("Spl Cliff E2", 853, 872, -4, 10, -20, 50, "concrete", ROCK)
+    -- the dam is spl_dam (tools/blender/build_dam.py), an arch in front of and over this core
+    blk("Spl Dam", 760, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Terrace", 840.5, 864, -4, 8.6, -36, -26, "concrete", ROCK) -- under the rock
+    waterSlab("Spl Reservoir", 754, 868, -180, -33.6, 8.6)
     forge.scene.setTint("Spl Reservoir", vec3(0.8, 1.0, 1.0)) -- the water material, a shade deeper
     forge.scene.setEmissive("Spl Reservoir", vec3(0.006, 0.030, 0.036))
     forge.scene.setMetallic("Spl Reservoir", 0.0)
@@ -299,11 +301,11 @@ local function buildWest()
 end
 
 local function buildCentre()
-    blk("Spl Gorge W", 784, 794, -4, 5.6, -28, -6, "concrete", ROCK2)
-    blk("Spl Gorge E", 806, 814, -4, 7.5, -28, -6, "concrete", ROCK2)
+    -- (the rock on both sides is spl_terr_gorge; the hall's west wall stands against it)
+    blk("Spl Hall Wall W", 812.8, 814, -4, 7.5, -28, -6, "concrete", CONC2)
     blk("Spl Gorge Floor", 794, 806, -5, -4, -28, -6, "concrete", ROCK3)
     blk("Spl Gorge Platform", 794, 806, -4, GY, -28, -15.2, "concrete", CONC)
-    waterSlab("Spl Water C", 794, 806, -15.2, -6.0, WY)
+    waterSlab("Spl Water C", 786, 807, -16.8, -6.0, WY) -- (it runs on into the notch the fall comes down in)
     -- the grate (visual: the lodging is script) and the culvert the water comes out of
     prop("Spl Rack", vec3(800, 0.28, -6.65), vec3(12, 1.4, 0.2), "grate", false)
     for i = 1, 3 do -- three docks hang from beams across the gorge, between guide poles; each hook has a plate to hit
@@ -396,9 +398,7 @@ local function buildLanding()
     blk("Spl Station Post", 806.6, 807.0, GY, 4.2, 29.6, 30.0, "metal_dark")
     prop("Spl Station Sign", vec3(806.8, 4.0, 30.3), vec3(0.2, 0.6, 1.6), "metal_yellow", false)
     forge.scene.setEmissive("Spl Station Sign", vec3(1.4, 1.0, 0.15))
-    -- a stepped hide for the first data core (jump 0.9, then 0.9)
-    blk("Spl Hide Step 1", 762, 766, -1.5, 1.9, 32.5, 35.5, "concrete", ROCK)
-    blk("Spl Hide Step 2", 760, 762.6, -1.5, 2.8, 33.0, 36.0, "concrete", ROCK2)
+    -- (the stepped hide for the first data core is part of the rock: HIDE in tools/gen_dam_rock.py)
 end
 
 -- the Surface end of the ride: a dead rail cart in the relay yard, lit once the signal is sent
@@ -469,6 +469,8 @@ local WATERS = {
     { id = "w", x0 = 766, x1 = 782, z0 = -23.9, z1 = -9.0, level = function() return M().sl.level end },
     { id = "c", x0 = 794, x1 = 806, z0 = -15.2, z1 = -6.0, level = function() return WY end, lane = true },
     { id = "e", x0 = 818, x1 = 834, z0 = -23.0, z1 = -11.0, level = function() return WY end },
+    { id = "fall", x0 = 787, x1 = 794, z0 = -16.6, z1 = -9.0, level = function() return WY end },
+    { id = "lake", x0 = 754, x1 = 868, z0 = -180.0, z1 = -37.4, level = function() return 8.6 end },
 }
 local function waterAt(p) -- the body whose rectangle holds p, or nil
     for _, w in ipairs(WATERS) do

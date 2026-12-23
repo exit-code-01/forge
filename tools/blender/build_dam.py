@@ -1,0 +1,402 @@
+"""Builds the Spillway's concrete and steel (Location 3), one GLB per model, in real metres.
+
+Run:  blender -b --factory-startup -P tools/blender/build_dam.py -- <out dir> [names...]      (project-authored, CC0)
+
+spl_dam, spl_dam_works and spl_hall are authored in engine WORLD coordinates around (800, 0, 0): spawn them
+there, scale 1. The dam is an arch: its crest bends SAG metres toward the lake in the middle (x 800) and the
+downstream face leans back to meet it, so at the foot it is still the plane z = -28 that spillway.lua's
+sub-areas end at, and near the abutments it is where the old straight wall was. `face(x, y)` is that surface;
+tools/gen_dam_water.py uses the same formula for stains and water. The rest have their origin at the bottom centre.
+"""
+import json
+import math
+import os
+import random
+import sys
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_kit as kit  # noqa: E402
+import build_outdoor as bo  # noqa: E402
+from build_outdoor import CORR, DAM, DARK, HAZ, METAL, ORANGE, PAINT, PLATE, RUBBER, RUST, STEEL  # noqa: E402
+
+WET, OXIDE = "spl_concrete_wet", "pbr_painted_metal.oxide"
+kit.MATS.update({WET: ((0.34, 0.35, 0.34), 0.45, 0.0, 2.5, None), "spl_dark": ((0.03, 0.03, 0.035), 0.9, 0.0, 1.0, None),
+                 "spl_pane": ((0.05, 0.06, 0.07), 0.25, 0.0, 1.0, None)})
+SAG = 2.4
+SILL, HEAD, HALF = 6.35, 8.05, 2.2  # the gate openings: bottom, top, half width
+GATES = [774.0, 789.0, 800.0, 811.0]
+JAMMED = 789.0
+
+
+def sag(x):
+    return SAG * max(0.0, 1.0 - ((x - 800.0) / 37.0) ** 2)
+
+
+def lean(y):
+    return min(max((y - 0.5) / 8.0, 0.0), 1.0) ** 1.3
+
+
+def face(x, y):
+    return -28.0 - sag(x) * lean(y)
+
+
+def back(x):  # the lake side
+    return -34.6 - sag(x)
+
+
+def E(x, y, z):  # engine world -> Blender, around x 800
+    return Vector((x - 800.0, -z, y))
+
+
+class Dam(bo.Prop):
+    def raw(self, verts, faces, mat, sharp=30):
+        """Triangles or quads exactly as wound (counter-clockwise from outside, engine coordinates)."""
+        me = bpy.data.meshes.new("r")
+        me.from_pydata([E(*v) for v in verts], [], faces)
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        for e in bm.edges:
+            if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(sharp):
+                e.smooth = False
+        bm.to_mesh(me)
+        bm.free()
+        ob = bpy.data.objects.new("r", me)
+        bpy.context.collection.objects.link(ob)
+        bpy.context.view_layer.objects.active = ob
+        return self._finish(ob, mat, 0, 1)
+
+    def ebox(self, x0, x1, y0, y1, z0, z1, mat, bevel=0.02, seg=1):
+        return self.box(E((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), (x1 - x0, z1 - z0, y1 - y0), mat, bevel, seg)
+
+    def along(self, f, x0, x1, step, y0, y1, d0, d1, mat, bevel=0.02, gap=0.0):
+        """Boxes end to end along the curve z = f(x), from d0 to d1 metres in front of it (+z)."""
+        n = max(1, round((x1 - x0) / step))
+        for i in range(n):
+            a, b = x0 + (x1 - x0) * i / n, x0 + (x1 - x0) * (i + 1) / n
+            za, zb = f(a), f(b)
+            t = math.atan2(-(zb - za), b - a)
+            mid = E((a + b) / 2, (y0 + y1) / 2, (za + zb) / 2)
+            rot = Matrix.Rotation(t, 3, "Z")
+            self.box(mid + rot @ Vector((0, -(d0 + d1) / 2, 0)), (math.hypot(b - a, zb - za) + 0.02 - gap, d1 - d0, y1 - y0), mat, bevel, 1, rot)
+
+
+def grid(p, xs, ys, f, mat, skip=lambda x, y: False, flip=False):
+    verts = [(x, y, f(x, y)) for x in xs for y in ys]
+    m = len(ys)
+    faces = []
+    for i in range(len(xs) - 1):
+        for j in range(m - 1):
+            if skip((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2):
+                continue
+            q = (i * m + j, (i + 1) * m + j, (i + 1) * m + j + 1, i * m + j + 1)
+            faces.append(q[::-1] if flip else q)
+    return p.raw(verts, faces, mat)
+
+
+def lines(cuts, x0, x1, step, w):
+    """Grid lines: an even spacing, and three lines round every joint in `cuts`."""
+    out = set()
+    edges = [x0] + sorted(c for c in cuts if x0 < c < x1) + [x1]
+    for a, b in zip(edges, edges[1:]):
+        n = max(1, round((b - a) / step))
+        out |= {round(a + (b - a) * i / n, 4) for i in range(n + 1)}
+    for c in cuts:
+        if x0 < c < x1:
+            out |= {round(c - w, 4), round(c + w, 4)}
+    return sorted(out)
+
+
+JOINTS = [768.0, 780.5, 794.4, 805.6, 817.0, 826.5, 834.0]
+LIFTS = [-2.4, -0.6, 1.2, 2.8, 4.4, 5.9, 8.4]
+
+
+def dam():
+    p = Dam("spl_dam")
+    r = random.Random(4)
+    step = {c: r.uniform(-0.03, 0.03) for c in range(12)}
+
+    def front(x, y):
+        k = sum(1 for j in JOINTS if x > j)
+        z = face(x, y) + step[k] + 0.012 * math.sin(x * 1.9 + y * 0.7)
+        if min(abs(x - j) for j in JOINTS) < 1e-3:
+            z -= 0.05
+        if min(abs(y - j) for j in LIFTS) < 1e-3:
+            z -= 0.025
+        return z
+    edges = [v for g in GATES for v in (g - HALF, g + HALF)]
+    xs = sorted(set(lines(JOINTS, 760.0, 840.0, 2.0, 0.045)) | set(edges))
+    ys = sorted(set(lines(LIFTS, -4.0, 8.62, 1.2, 0.03)) | {SILL, HEAD})
+    hole = lambda x, y: any(abs(x - g) < HALF for g in GATES) and SILL < y < HEAD
+    grid(p, xs, ys, front, DAM, hole)
+    for g in GATES:  # the openings: sill, head, cheeks
+        a, b, deep = g - HALF, g + HALF, -31.0
+        for q, m in (([(a, SILL, front(a, SILL) + 0.0), (b, SILL, front(b, SILL)), (b, SILL + 0.04, deep), (a, SILL + 0.04, deep)], WET if g == JAMMED else DAM),
+                     ([(a, HEAD, deep), (b, HEAD, deep), (b, HEAD, front(b, HEAD)), (a, HEAD, front(a, HEAD))], DAM),
+                     ([(a, SILL, front(a, SILL)), (a, SILL, deep), (a, HEAD, deep), (a, HEAD, front(a, HEAD))], DAM),
+                     ([(b, SILL, deep), (b, SILL, front(b, SILL)), (b, HEAD, front(b, HEAD)), (b, HEAD, deep)], DAM)):
+            p.raw(q, [(0, 1, 2, 3)], m)
+        for s in (a - 0.32, b + 0.32):  # piers beside it
+            z = face(s, SILL - 0.6)
+            p.ebox(s - 0.30, s + 0.30, SILL - 1.0, 8.60, z - 1.6, z + 0.34, DAM, 0.05, 1)
+        z = face(g, SILL)
+        p.ebox(a - 0.02, b + 0.02, SILL - 0.34, SILL - 0.03, z - 0.5, z + 0.42, WET if g == JAMMED else DAM, 0.05, 1)  # the lip
+    # cornice, deck, lake side
+    p.along(lambda x: face(x, 9.0), 760.0, 840.0, 4.0, 8.56, 8.97, -0.9, 0.36, DAM, 0.04)
+    p.along(lambda x: face(x, 9.0), 760.0, 840.0, 4.0, 8.34, 8.56, -0.9, 0.18, DAM, 0.03)
+    dx = lines([764 + 8 * k for k in range(1, 9)], 760.0, 840.0, 4.0, 0.02)
+    n = 5
+    verts, faces = [], []
+    for x in dx:
+        joint = min(abs(x - (764 + 8 * k)) for k in range(1, 9)) < 1e-3
+        for j in range(n + 1):
+            z0, z1 = face(x, 9.0) + 0.30, back(x)
+            verts.append((x, 9.0 - (0.03 if joint else 0.0) + 0.035 * math.sin(math.pi * j / n) - 0.035, z0 + (z1 - z0) * j / n))
+    for i in range(len(dx) - 1):
+        for j in range(n):
+            faces.append((i * (n + 1) + j, (i + 1) * (n + 1) + j, (i + 1) * (n + 1) + j + 1, i * (n + 1) + j + 1))
+    p.raw(verts, faces, DAM)
+    grid(p, xs[::2] + [840.0], [6.6, 7.6, 8.3, 8.62, 8.98], lambda x, y: back(x), DAM, flip=True)
+    # parapets: low on the valley side (steel rails over it are in spl_dam_works), chest-high toward the lake
+    p.along(lambda x: face(x, 9.0), 764.2, 840.0, 4.0, 8.98, 9.42, -0.02, 0.28, DAM, 0.03, 0.04)
+    p.along(lambda x: face(x, 9.0), 764.2, 840.0, 4.0, 9.40, 9.50, -0.07, 0.33, DAM, 0.025, 0.02)
+    hut0, hut1 = 803.9, 807.8
+    for a, b in ((760.0, hut0), (hut1, 840.0)):
+        p.along(back, a, b, 4.0, 8.9, 9.86, 0.0, 0.34, DAM, 0.03, 0.05)
+        p.along(back, a, b, 4.0, 9.84, 10.0, -0.07, 0.41, DAM, 0.03, 0.03)
+    for x, z in ((764.35, face(764.35, 9) + 0.12), (839.8, face(839.8, 9) + 0.12), (839.8, back(839.8) + 0.17), (760.3, back(760.3) + 0.17)):  # end posts
+        p.ebox(x - 0.32, x + 0.32, 8.7, 10.25, z - 0.32, z + 0.32, DAM, 0.05, 2)
+        p.ebox(x - 0.40, x + 0.40, 10.2, 10.38, z - 0.40, z + 0.40, DAM, 0.05, 2)
+    for g in GATES:  # piers under the hoist houses, their lake-side pair stands in the water
+        z = back(g) + 0.62
+        for s in (-1, 1):
+            p.ebox(g + s * 2.3 - 0.24, g + s * 2.3 + 0.24, 8.9, 13.05, z + 0.55, z + 1.0, DAM, 0.05, 1)
+            p.ebox(g + s * 2.3 - 0.30, g + s * 2.3 + 0.30, 6.0, 13.05, z - 1.75, z - 1.2, DAM, 0.05, 1)
+            p.ebox(g + s * 2.3 - 0.20, g + s * 2.3 + 0.20, 12.45, 13.02, z - 1.3, z + 0.7, DAM, 0.03, 1)
+    # the terrace's edge over the lake: rubble masonry, broken toward the end
+    x, k = 840.2, 0
+    while x < 862.6:
+        w = r.uniform(0.9, 1.7)
+        h = r.uniform(0.62, 0.95) if x < 855 else r.uniform(0.2, 0.7)
+        p.ebox(x, x + w - 0.03, 8.4, 9.0 + h, -36.85 + r.uniform(-.05, .05), -36.35 + r.uniform(-.05, .05), DAM, 0.07, 2)
+        x += w
+        k += 1
+    # the crest hut, half over the water: the watch post
+    zc = back(805.8)
+    z0, z1 = zc - 2.0, zc + 1.45
+    p.ebox(hut0 + 0.35, hut1 - 0.35, 3.0, 8.7, z0 + 0.2, zc + 0.1, DAM, 0.05, 1)  # its pier
+    p.ebox(hut0, hut1, 8.6, 9.06, z0 - 0.1, z1, DAM, 0.03, 1)
+    t = 0.24
+    p.ebox(hut0, hut0 + t, 9.02, 11.6, z0, z1, DAM, 0.02, 1)
+    p.ebox(hut1 - t, hut1, 9.02, 10.0, z0, z1, DAM, 0.02, 1)  # a long window east
+    p.ebox(hut1 - t, hut1, 11.0, 11.6, z0, z1, DAM, 0.02, 1)
+    p.ebox(hut1 - t, hut1, 9.9, 11.1, z0, z0 + 0.5, DAM, 0.02, 1)
+    p.ebox(hut1 - t, hut1, 9.9, 11.1, z1 - 0.5, z1, DAM, 0.02, 1)
+    p.ebox(hut0 + t, hut1 - t, 9.02, 10.0, z0, z0 + t, DAM, 0.02, 1)  # and north, over the lake
+    p.ebox(hut0 + t, hut1 - t, 11.0, 11.6, z0, z0 + t, DAM, 0.02, 1)
+    p.ebox(hut0 + t, hut0 + 1.0, 9.9, 11.1, z0, z0 + t, DAM, 0.02, 1)
+    p.ebox(hut1 - 1.0, hut1 - t, 9.9, 11.1, z0, z0 + t, DAM, 0.02, 1)
+    p.ebox(hut0 + t, hut0 + 0.95, 9.02, 11.6, z1 - t, z1, DAM, 0.02, 1)  # the doorway is x 804.85 .. 806.05
+    p.ebox(hut0 + 2.15, hut1 - t, 9.02, 10.1, z1 - t, z1, DAM, 0.02, 1)
+    p.ebox(hut0 + 2.15, hut0 + 2.45, 10.0, 11.6, z1 - t, z1, DAM, 0.02, 1)
+    p.ebox(hut0 + 0.9, hut1 - t, 11.05, 11.6, z1 - t, z1, DAM, 0.02, 1)
+    p.ebox(hut0 - 0.3, hut1 + 0.3, 11.58, 11.80, z0 - 0.3, z1 + 0.45, DAM, 0.05, 2)
+    p.ebox(hut0 - 0.12, hut1 + 0.12, 11.78, 11.92, z0 - 0.12, z1 + 0.2, RUBBER, 0.03, 1)
+    # coping and end piers of the chamber's walls (the walls are boxes in spillway.lua)
+    p.ebox(763.9, 766.12, 9.56, 9.80, -28.0, -5.75, DAM, 0.05, 2)
+    p.ebox(781.88, 784.12, 5.56, 5.78, -28.0, -5.75, DAM, 0.05, 2)
+    for x0, x1, y in ((763.72, 766.28, 9.62), (781.72, 784.28, 5.62)):
+        p.ebox(x0, x1, 0.9, 1.5, -6.6, -5.62, DAM, 0.06, 2)
+        p.ebox(x0 + 0.1, x1 - 0.1, 1.45, y, -6.5, -5.72, DAM, 0.05, 2)
+        for k in range(1, int(y / 1.6) + 1):
+            p.ebox(x0 + 0.13, x1 - 0.13, 0.9 + k * 1.6 - 0.02, 0.9 + k * 1.6 + 0.02, -6.45, -5.70, "spl_dark", 0.0)
+        p.ebox(x0, x1, y - 0.02, y + 0.34, -6.62, -5.60, DAM, 0.06, 2)
+    for z in SLOTS:  # footings of the dock beams in the rock
+        for x0, x1 in ((792.7, 794.10), (805.90, 807.3)):
+            p.ebox(x0, x1, 3.95, 5.80, z - 0.52, z + 0.52, DAM, 0.07, 2)
+    return p.build()
+
+
+SLOTS = [-7.75, -10.6, -13.45]
+
+
+def rail(p, pts, posts, h=1.0, mat=OXIDE):
+    for a, b in zip(pts, pts[1:]):
+        for y, r in ((h, 0.026), (h * 0.54, 0.018)):
+            p.cyl(E(a[0], a[1] + y, a[2]), E(b[0], b[1] + y, b[2]), r, mat, n=8)
+    for x, y, z in posts:
+        p.cyl(E(x, y, z), E(x, y + h, z), 0.024, mat, n=8)
+
+
+def works():
+    p = Dam("spl_dam_works")
+    for g0, g1 in zip(GATES, GATES[1:]):  # a walkway links the hoist houses
+        z0, z1 = back(g0) + 0.62, back(g1) + 0.62
+        a, b = (g0 + 2.4, 13.22, z0 + 0.35), (g1 - 2.4, 13.22, z1 + 0.35)
+        p.beam(E(*a), E(*b), 0.06, PLATE, 0.8)
+        for s in (-0.38, 0.38):
+            u, v = (a[0], a[1], a[2] + s), (b[0], b[1], b[2] + s)
+            n = max(2, round((v[0] - u[0]) / 1.8))
+            rail(p, [u, v], [tuple(u[i] + (v[i] - u[i]) * k / n for i in range(3)) for k in range(n + 1)], 1.0)
+    r = random.Random(9)
+    for g in GATES:
+        jam = g == JAMMED
+        up = 0.62 if jam else 0.0
+        zg = -30.86
+        p.ebox(g - HALF, g + HALF, SILL + 0.05 + up, HEAD + 0.1 + up * 0.2, zg - 0.10, zg, RUST, 0.0)
+        for k in range(4):  # ribs and girders of the leaf
+            y = SILL + 0.16 + up + k * 0.46
+            if y < HEAD - 0.05:
+                p.ebox(g - HALF, g + HALF, y - 0.05, y + 0.05, zg - 0.02, zg + 0.20, OXIDE, 0.0)
+        for k in range(5):
+            x = g - HALF + 0.35 + k * 0.92
+            p.ebox(x - 0.04, x + 0.04, SILL + 0.06 + up, HEAD, zg - 0.02, zg + 0.13, OXIDE, 0.0)
+        for s in (-1, 1):  # guides
+            p.ebox(g + s * (HALF - 0.07) - 0.07, g + s * (HALF - 0.07) + 0.07, SILL, HEAD, zg - 0.05, zg + 0.32, METAL, 0.0)
+        if jam:  # someone drove timber under it so that it could not close
+            for x, w, a in ((g - 1.45, 0.30, 5), (g + 0.35, 0.26, -7), (g + 1.55, 0.34, 3)):
+                rot = Matrix.Rotation(math.radians(a), 3, "Y")
+                p.box(E(x, SILL + 0.36, zg + 0.18), (w, 0.9, 0.58), "pbr_wood_end", 0.03, 1, rot)
+            p.beam(E(g - 0.7, SILL + 0.10, zg + 0.75), E(g - 0.35, HEAD - 0.15, zg + 0.16), 0.16, "pbr_wood_end")
+        # the hoist on the crest: a portal over the lake-side parapet, gearbox, stems
+        z = back(g) + 0.62
+        for s in (-1, 1):
+            p.ebox(g + s * 1.9 - 0.24, g + s * 1.9 + 0.24, 8.98, 9.10, z - 0.21, z + 0.21, METAL, 0.01)
+            p.ebox(g + s * 1.9 - 0.13, g + s * 1.9 + 0.13, 9.05, 11.9, z - 0.13, z + 0.13, ORANGE, 0.015)
+            p.beam(E(g + s * 1.86, 11.1, z), E(g + s * 1.1, 11.85, z), 0.09, ORANGE)
+            p.cyl(E(g + s * 1.2, 8.4, z - 0.92), E(g + s * 1.2, 12.1 + (0.5 if jam else 0), z - 0.92), 0.045, STEEL, n=8)
+            p.ebox(g + s * 1.2 - 0.16, g + s * 1.2 + 0.16, 11.72, 12.0, z - 1.08, z - 0.60, DARK, 0.02)
+        p.ebox(g - 2.15, g + 2.15, 11.82, 12.02, z - 0.16, z + 0.16, ORANGE, 0.01)
+        # the hoist house on top: what one sees of the dam from below
+        for q in (z - 1.5, z + 0.9):
+            p.ebox(g - 2.5, g + 2.5, 13.02, 13.22, q - 0.11, q + 0.11, METAL, 0.0)
+        p.ebox(g - 2.45, g + 2.45, 13.20, 15.05, z - 1.55, z + 0.95, CORR, 0.0)
+        for x in (g - 2.45, g, g + 2.45):
+            p.ebox(x - 0.06, x + 0.06, 13.18, 15.10, z - 1.60, z + 1.00, DARK, 0.0)
+        for x in (g - 1.25, g + 1.25):
+            p.ebox(x - 0.62, x + 0.62, 13.95, 14.65, z + 0.90, z + 0.985, "spl_pane", 0.0)
+            p.ebox(x - 0.70, x + 0.70, 13.86, 13.95, z + 0.90, z + 1.02, DARK, 0.0)
+        p.sheet([(-1.65, -0.25), (0, 0.42), (1.65, -0.25)], (E(g - 2.65, 15.20, z - 0.30), (0, 1, 0), (0, 0, 1), (1, 0, 0), 5.3), RUST, 0.06)
+        p.ebox(g - 0.42, g + 0.42, 11.98, 12.52, z - 0.55, z + 0.30, PAINT, 0.05, 2)
+        p.cyl(E(g + 0.42, 12.25, z - 0.1), E(g + 0.98, 12.25, z - 0.1), 0.19, DARK, n=16)
+        p.cyl(E(g - 1.25, 11.95 + 0.17, z - 0.84), E(g + 1.25, 12.12, z - 0.84), 0.035, STEEL, n=8)
+        p.ring(E(g - 0.55, 10.35, z + 0.22), (0, 1, 0), 0.24, 0.018, OXIDE, 20, 6)  # the hand wheel, on a pedestal
+        p.ebox(g - 0.67, g - 0.43, 8.98, 10.5, z - 0.02, z + 0.18, PAINT, 0.02)
+    # rails over the valley-side parapet
+    f = lambda x: face(x, 9.0) + 0.13
+    xs = [764.9 + 2.075 * k for k in range(37)]
+    rail(p, [(x, 9.5, f(x)) for x in xs[::3]], [(x, 9.45, f(x)) for x in xs], 0.62)
+    # catwalks across the back of the chamber and the gorge
+    for x0, x1 in ((766.1, 781.9), (794.6, 805.4)):
+        y = 5.35 if x0 > 780 else 5.45
+        w = lambda x: face(x, y - 0.4) + 0.08
+        n = round((x1 - x0) / 1.6)
+        p.along(w, x0, x1, 3.2, y - 0.05, y, 0.04, 0.95, PLATE, 0.0)
+        for k in range(n + 1):
+            x = x0 + 0.12 + (x1 - x0 - 0.24) * k / n
+            p.beam(E(x, y - 0.10, w(x)), E(x, y - 0.10, w(x) + 0.98), 0.08, METAL)
+            p.beam(E(x, y - 0.95, w(x) - 0.02), E(x, y - 0.12, w(x) + 0.86), 0.06, METAL)
+        pts = [x0 + 0.12 + (x1 - x0 - 0.24) * k / n for k in range(n + 1)]
+        rail(p, [(x, y, w(x) + 0.92) for x in pts[::2]] + ([(pts[-1], y, w(pts[-1]) + 0.92)] if n % 2 else []), [(x, y, w(x) + 0.92) for x in pts], 1.02)
+    # a ladder from the catwalk down to the chamber's far shore, a cable tray, drain spouts
+    for x in (767.3, 767.75):
+        p.cyl(E(x, 1.0, face(767.5, 1) + 0.22), E(x, 6.5, face(767.5, 5.4) + 0.24), 0.022, OXIDE, n=8)
+    for k in range(17):
+        p.cyl(E(767.3, 1.25 + k * 0.30, face(767.5, 1.2) + 0.225), E(767.75, 1.25 + k * 0.30, face(767.5, 1.2) + 0.225), 0.014, OXIDE, n=6)
+    p.along(lambda x: face(x, 8.2), 764.5, 771.5, 3.5, 8.12, 8.24, 0.02, 0.26, METAL, 0.0)
+    p.along(lambda x: face(x, 8.2), 776.5, 786.5, 3.4, 8.12, 8.24, 0.02, 0.26, METAL, 0.0)
+    for x in (769.6, 778.8, 796.4, 803.6, 819.5, 829.0):
+        z = face(x, 7.9)
+        p.cyl(E(x, 7.9, z - 0.15), E(x, 7.82, z + 0.26), 0.07, RUST, n=10)
+    # aerial and lamp on the hut
+    p.cyl(E(804.4, 11.9, -38.4), E(804.4, 15.2, -38.4), 0.03, STEEL, n=8)
+    for k in range(4):
+        p.cyl(E(803.9 + 0.06 * k, 13.4 + k * 0.45, -38.4), E(804.9 - 0.06 * k, 13.4 + k * 0.45, -38.4), 0.012, STEEL, n=6)
+    p.ebox(805.3, 805.6, 11.25, 11.45, -35.5, -35.2, DARK, 0.02)
+    return p.build()
+
+
+WINDOWS = [817.2, 820.9, 829.1, 832.6, 836.1]
+
+
+def hall():  # the turbine hall's street front (plane z = -6) and its roof edge
+    p = Dam("spl_hall")
+    p.ebox(813.8, 823.0, 0.92, 1.62, -6.2, -5.62, DAM, 0.06, 2)  # plinth, open at the door
+    p.ebox(827.0, 840.2, 0.92, 1.62, -6.2, -5.62, DAM, 0.06, 2)
+    for x in (814.6, 819.05, 822.6, 827.4, 830.85, 834.35, 839.2):
+        p.ebox(x - 0.36, x + 0.36, 1.58, 6.85, -6.1, -5.70, DAM, 0.04, 1)
+        for y in (2.9, 4.3, 5.7):
+            p.ebox(x - 0.34, x + 0.34, y - 0.018, y + 0.018, -6.05, -5.685, "spl_dark", 0.0)
+        p.ebox(x - 0.44, x + 0.44, 6.60, 6.90, -6.1, -5.60, DAM, 0.04, 1)
+    p.ebox(813.7, 840.3, 6.88, 7.22, -6.3, -5.52, DAM, 0.05, 2)
+    p.ebox(813.6, 840.4, 7.18, 7.46, -6.4, -5.38, DAM, 0.05, 2)
+    p.ebox(813.7, 840.3, 7.42, 8.05, -6.35, -6.0, DAM, 0.04, 1)
+    p.ebox(813.6, 840.4, 8.02, 8.18, -6.42, -5.92, DAM, 0.04, 1)
+    for x in WINDOWS:  # tall steel windows; the panes are spl_hall_panes
+        p.ebox(x - 1.02, x + 1.02, 3.06, 3.24, -6.02, -5.72, DAM, 0.03, 1)
+        for s in (-1, 1):
+            p.ebox(x + s * 0.95 - 0.06, x + s * 0.95 + 0.06, 3.22, 6.12, -6.02, -5.86, DARK, 0.0)
+        p.ebox(x - 1.0, x + 1.0, 6.06, 6.20, -6.02, -5.86, DARK, 0.0)
+        for k in range(1, 4):
+            p.ebox(x - 0.95 + k * 0.475 - 0.022, x - 0.95 + k * 0.475 + 0.022, 3.22, 6.10, -6.02, -5.90, DARK, 0.0)
+        for k in range(1, 5):
+            p.ebox(x - 0.93, x + 0.93, 3.22 + k * 0.575 - 0.018, 3.22 + k * 0.575 + 0.018, -6.02, -5.905, DARK, 0.0)
+    # the door: a steel frame, a canopy, the rail of the sliding leaf that stands open
+    for s in (-1, 1):
+        p.ebox(825 + s * 2.10 - 0.13, 825 + s * 2.10 + 0.13, 0.98, 4.35, -7.1, -5.72, OXIDE, 0.02)
+    p.ebox(822.7, 827.3, 4.18, 4.44, -7.1, -5.72, OXIDE, 0.02)
+    p.ebox(822.2, 827.8, 4.86, 4.96, -6.0, -4.55, CORR, 0.0)
+    for s in (-1, 1):
+        p.beam(E(825 + s * 2.5, 4.84, -4.7), E(825 + s * 2.5, 5.75, -5.72), 0.06, DARK)
+        p.beam(E(825 + s * 2.5, 4.83, -5.75), E(825 + s * 2.5, 4.83, -4.6), 0.07, DARK)
+    # the roof: a ridge of glass, two cowls, a chimney-thin mast with insulators
+    p.ebox(816.0, 838.0, 7.45, 8.0, -19.6, -14.4, DAM, 0.04, 1)
+    p.mesh([E(816.2, 7.98, -19.4), E(837.8, 7.98, -19.4), E(837.8, 7.98, -14.6), E(816.2, 7.98, -14.6), E(816.2, 9.3, -17.0), E(837.8, 9.3, -17.0)],
+           [(0, 1, 5, 4), (2, 3, 4, 5), (1, 2, 5), (3, 0, 4), (0, 3, 2, 1)], "spl_pane")
+    for k in range(13):
+        x = 816.2 + k * 1.8
+        for a, b in ((-19.45, -17.0), (-14.55, -17.0)):
+            p.beam(E(x, 8.0, a), E(x, 9.33, b), 0.07, DARK)
+    p.ebox(816.0, 838.0, 9.26, 9.38, -17.1, -16.9, DARK, 0.0)
+    for x in (818.6, 835.2):
+        z = -9.6
+        p.cyl(E(x, 7.4, z), E(x, 8.7, z), 0.42, RUST, n=20)
+        p.lathe([(0.42, 0), (0.80, 0.18), (0.80, 0.42), (0.30, 0.72), (0, 0.76)], RUST, at=E(x, 8.7, z), n=20)
+    for k in range(3):
+        x = 829.0 + k * 1.3
+        p.cyl(E(x, 7.4, -7.4), E(x, 8.25, -7.4), 0.05, METAL, n=8)
+        p.lathe([(0.05, 0), (0.13, 0.03), (0.05, 0.10), (0.13, 0.13), (0.05, 0.20), (0.13, 0.23), (0.05, 0.30), (0.03, 0.42), (0, 0.42)], "pbr_painted_metal.white", at=E(x, 8.2, -7.4), n=12)
+    # downpipes
+    for x in (823.05 - 0.9, 837.7):
+        p.cyl(E(x, 1.3, -5.60), E(x, 6.9, -5.60), 0.07, RUST, n=10)
+        for y in (2.0, 3.8, 5.6):
+            p.cyl(E(x, y - 0.03, -5.60), E(x, y + 0.03, -5.60), 0.095, METAL, n=10)
+    return p.build()
+
+
+def panes():
+    p = Dam("spl_hall_panes")
+    for x in WINDOWS:
+        p.ebox(x - 0.93, x + 0.93, 3.22, 6.08, -6.0, -5.955, "spl_pane", 0.0)
+    return p.build()
+
+
+ALL = {"spl_dam": dam, "spl_dam_works": works, "spl_hall": hall, "spl_hall_panes": panes}
+
+
+def main(out, names):
+    os.makedirs(out, exist_ok=True)
+    for name in names or ALL:
+        bo.reset()
+        ob = ALL[name]()
+        kit.export(ob, os.path.join(out, name + ".glb"))
+        ob.data.calc_loop_triangles()
+        print("OUT", json.dumps([name, len(ob.data.loop_triangles), [m.name for m in ob.data.materials]]), flush=True)
+
+
+if __name__ == "__main__" and "--" in sys.argv:
+    argv = sys.argv[sys.argv.index("--") + 1:]
+    main(argv[0], argv[1:])
