@@ -66,6 +66,8 @@ def check(path):
     area = np.linalg.norm(n, axis=1) / 2
     ok = area > 1e-5 * max(size, 1) ** 2 * unit
     T, M, n = T[ok], M[ok], n[ok] / (2 * area[ok, None])
+    if not len(T):  # nothing but slivers next to its size (a cable)
+        return 0.0, (0.0, ('', ''), (0, 0, 0))
     low = T[..., 1].min()
     seen_side = ~((n[:, 1] < -0.9) & (T[..., 1].max(1) < low + 0.02 * max(size, 1)))  # undersides rest on something
     T, M, n = T[seen_side], M[seen_side], n[seen_side]

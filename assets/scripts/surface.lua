@@ -256,7 +256,12 @@ local function buildHeadHouse()
     blk("Srf HH N2", 402.0, 404.0, 0, 4.6, 31.6, 32.0, "panel", T)
     blk("Srf HH Lintel", 398.0, 402.0, 3.4, 4.6, 31.6, 32.0, "panel", T)
     blk("Srf HH Roof", 395.4, 404.6, 4.6, 5.0, 31.4, 41.6, "metal_dark")
-    blk("Srf HH Sign", 398.4, 401.6, 3.55, 3.75, 31.5, 31.56, "metal_yellow", nil, false)
+    blk("Srf HH Sign", 398.4, 401.6, 3.92, 4.12, 31.5, 31.56, "metal_yellow", nil, false)
+    blk("Srf HH Rail", 395.7, 404.3, 3.50, 3.57, 31.54, 31.60, "metal_dark", nil, false)
+    for i, x in ipairs({ 396.96, 403.04 }) do -- the sliding door (yardDoor), open unless the lift is on its way up
+        put("Srf Yard Door " .. i, vec3(x, 0.02, 31.50), "srf_yard_door")
+        back("Srf Yard Door Box " .. i, x - 1.02, x + 1.02, 0.02, 3.44, 31.46, 31.54)
+    end
     forge.scene.setEmissive("Srf HH Sign", vec3(1.4, 1.0, 0.15))
     -- the pit the freight lift rises out of
     blk("Srf Pit W", 398.5, 398.9, -3.8, 0, 34.0, 39.0, "metal_dark")
@@ -316,11 +321,13 @@ local function buildRelay()
     blk("Srf Cable In", 405.92, 406.08, 0.0, 0.06, -1.2, 8.8, "metal_dark", nil, false)
     blk("Srf Cable Cross", 401.8, 406.08, 0.0, 0.06, -1.28, -1.12, "metal_dark", nil, false)
     -- Wren's camp, west of the gate
-    prop("Srf Tent", vec3(390.2, 0.95, 15.8), vec3(3.2, 1.9, 3.2), forge.scene.has_model("srf_tent") and "" or "metal", true,
-         forge.scene.has_model("srf_tent") and "srf_tent" or nil)
+    -- the canvas itself is the collider: the tent is open at the front
+    forge.scene.spawn("Srf Tent", vec3(390.2, 0.95, 15.8), vec3(3.2, 1.9, 3.2), vec3(0, 0, 0), "", false, "srf_tent",
+                      { collider = "mesh" })
+    count = count + 1
     prop("Srf Camp Crate 1", vec3(392.6, 0.35, 15.6), vec3(0.7, 0.7, 0.7), "crate", true, "crate")
     prop("Srf Camp Crate 2", vec3(393.2, 0.25, 16.5), vec3(0.5, 0.5, 0.5), "crate", true, "crate")
-    prop("Srf Camp Lamp", vec3(392.6, 0.95, 15.6), vec3(0.3, 0.5, 0.3), "metal_yellow", false, "lamp")
+    prop("Srf Camp Lamp", vec3(392.6, 0.95, 15.6), vec3(0.3, 0.5, 0.3), "metal_yellow", true, "lamp")
     forge.scene.setEmissive("Srf Camp Lamp", vec3(2.0, 1.4, 0.4))
 end
 
@@ -375,7 +382,9 @@ local function buildBelt()
     back("Srf Terrace C", 415.2, 423.2, -0.5, 2.2, 9.2, 26.8)
     back("Srf Ore Shelf", 434.6, 446, -0.5, 5.7, 7.4, 31.6)
     -- the arc yard: electrified floor (red), fenced north and south
-    blk("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33, "crust")
+    -- loose slabs over a glowing bed (tools/gen_crust.py) to look at, the old flat box to stand on
+    back("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33)
+    put("Srf Arc Crust", vec3(428.5, -0.02, 19.5), "srf_crust_yard")
     for i, f in ipairs({ { "N", 424, 433, 5.85, 6.15 }, { "S", 424, 433, 32.85, 33.15 },
                          { "W1", 423.85, 424.15, 6.15, 8.0 }, { "W2", 423.85, 424.15, 28.0, 32.85 } }) do
         blk("Srf Arc Fence " .. f[1], f[2], f[3], 0, 2.2, f[4], f[5], "sheet_fence")
@@ -396,7 +405,7 @@ local function buildBelt()
     -- the cradle on the terrace edge (SPARK's deposit point)
     prop("Srf Cradle", vec3(423.5, 2.95, 16.0), vec3(1.0, 0.9, 1.0), "metal_orange", false, "socket")
     for i, c in ipairs({ { 424.8, 7.2 }, { 432.0, 7.2 }, { 432.0, 31.6 }, { 424.8, 27.0 } }) do
-        prop("Srf Tesla " .. i, vec3(c[1], 1.15, c[2]), vec3(0.7, 2.4, 0.7), "metal_white", false, "tesla")
+        prop("Srf Tesla " .. i, vec3(c[1], 1.15, c[2]), vec3(0.7, 2.4, 0.7), "metal_white", true, "tesla")
     end
 end
 
@@ -418,6 +427,8 @@ local function spawnMovables()
     count = count + 3
 end
 
+local buildLines -- (with the feeds, below)
+local buildShaft -- (with the ride, below)
 local function build()
     if SURFACE_BUILT then return end
     SURFACE_BUILT = true
@@ -429,8 +440,142 @@ local function build()
     buildBelt()
     spawnMovables()
     if SURFACE_DRESS then count = count + SURFACE_DRESS(K) end
+    buildLines()
+    buildShaft()
     SURFACE_ENTITIES = count + 3 -- + the cores spawned by buildRooms
     forge.log("surface built: " .. SURFACE_ENTITIES .. " entities")
+end
+
+-- ---- The feeds: what ties the three sites to the junction ------------------
+-- tools/gen_srf_lines.py says where the poles, cabinets, cables and lamps stand (SURFACE_LINES). A FEED's lamps
+-- run alight from its site to the bench when its cell is seated; a SIGNAL cable's when its switch is on.
+forge.include("assets/scripts/surface_lines.lua")
+local GOLD, READY, MISSING = vec3(2.6, 1.9, 0.25), vec3(0.6, 4.0, 1.0), vec3(1.5, 0.13, 0.08)
+local FEED_NAMES = { "the ravine", "the north shed", "the ore belt" }
+local GROUPS = {} -- { id, lamps = {names}, on = fn, col, lit }
+
+local function turned(x, z, yaw) -- a point of a model, turned with it
+    local a = math.rad(yaw)
+    return x * math.cos(a) + z * math.sin(a), z * math.cos(a) - x * math.sin(a)
+end
+
+buildLines = function()
+    if not (SURFACE_LINES and forge.scene.has_model("srf_pole")) then return end
+    local function model(name, x, y, z, yaw, mesh, s)
+        forge.scene.spawn(name, vec3(x, y, z), vec3(s or 1, s or 1, s or 1), vec3(0, 0, 0), "", false, mesh, { yaw = yaw })
+        count = count + 1
+    end
+    local function solid(name, x, y, z, hx, hy, hz, yaw)
+        forge.scene.spawn(name, vec3(x, y, z), vec3(0.001, 0.001, 0.001), vec3(hx, hy, hz), "metal", false, nil, { yaw = yaw })
+        count = count + 1
+    end
+    model("Srf Lines", 400, 0, 0, 0, "srf_lines")
+    for k, f in ipairs(SURFACE_LINES.feeds) do
+        local x, y, z, yaw = f.cabinet[1], f.cabinet[2], f.cabinet[3], f.cabinet[4]
+        model("Srf Feeder " .. k, x, y, z, yaw, "srf_feeder")
+        solid("Srf Feeder Box " .. k, x, y + 0.82, z, 0.52, 0.82, 0.31, yaw)
+        local px, pz = turned(-0.205, 0.246, yaw)
+        model("Srf Feeder Plate " .. k, x + px, y + 1.40, z + pz, yaw + 180, "srf_sign_plate_" .. k)
+        px, pz = turned(0.30, -0.02, yaw)
+        model("Srf Feed " .. k .. " 0", x + px, y + 1.68, z + pz, 0, "srf_lamp_lens")
+        for i, q in ipairs(f.poles) do
+            local name = k .. " " .. i
+            model("Srf Pole " .. name, q[1], q[2], q[3], q[4], "srf_pole")
+            solid("Srf Pole Box " .. name, q[1], q[2] + 1.5, q[3], 0.10, 1.5, 0.10, 0)
+            px, pz = turned(0, 0.114, q[4])
+            model("Srf Pole Plate " .. name, q[1] + px, q[2] + 2.05, q[3] + pz, q[4] + 180, "srf_sign_plate_" .. k)
+            px, pz = turned(0, 0.105, q[4])
+            model("Srf Feed " .. name, q[1] + px, q[2] + 3.23, q[3] + pz, 0, "srf_lamp_lens")
+        end
+    end
+    -- the panel over the bench: a column per feed, a lamp over each
+    model("Srf Bench Frame", 406, 0, 10.27, 0, "srf_bench_frame")
+    model("Srf Bench Panel", 406, 2.51, 10.322, 180, "srf_sign_bench")
+    for i, x in ipairs({ -2.68, 2.68 }) do solid("Srf Bench Post " .. i, 406 + x, 1.6, 10.27, 0.08, 1.6, 0.08, 0) end
+    for k = 1, 3 do model("Srf Feed Lamp " .. k, 406 + (k - 2) * 1.733, 3.11, 10.29, 0, "srf_lamp_lens", 1.25) end
+    for name, list in pairs(SURFACE_LINES.signals) do
+        for i, q in ipairs(list) do model("Srf Signal " .. name .. " " .. i, q[1], q[2], q[3], 0, "srf_lamp_lens", 0.62) end
+    end
+    -- the boards: a map at the camp, and at each site what it is
+    for _, b in ipairs({ { "map", 396.2, 18.6, 200 }, { "feed_1", 385.2, -15.9, 165 }, { "feed_2", 407.6, -15.4, 140 },
+                         { "feed_3", 406.6, 20.6, 40 } }) do
+        local y = 0
+        local _, d = forge.physics.raycast(vec3(b[2], 3, b[3]), vec3(0, -1, 0), 6, true)
+        if d and b[1] ~= "map" then y = 3 - d end
+        if b[1] ~= "map" then -- (the camp's post is surface_dress.lua's)
+            model("Srf Board " .. b[1], b[2], y, b[3], b[4], "srf_sign")
+            solid("Srf Board Box " .. b[1], b[2], y + 0.77, b[3], 0.59, 0.77, 0.05, b[4])
+        end
+        model("Srf Board Face " .. b[1], b[2], y, b[3], b[4], "srf_sign_" .. b[1])
+    end
+    -- the same three lamps on every side of the tower, for the whole valley to see which feed is still dark
+    for k = 1, 3 do
+        local y = 16.1 - k * 1.9
+        for i = 0, 3 do
+            local px, pz = turned(0.55, 2.05, i * 90)
+            model("Srf Mast Lamp " .. k .. " " .. i, 400 + px, y, -3 + pz, 0, "srf_lamp_lens", 6.0)
+            px, pz = turned(-0.75, 1.98, i * 90)
+            model("Srf Mast Plate " .. k .. " " .. i, 400 + px, y + 0.5, -3 + pz, i * 90 + 180, "srf_sign_plate_" .. k, 5.0)
+        end
+    end
+end
+
+local function lineGroups() -- rebuilt on every load, so a hot reload keeps working
+    GROUPS = {}
+    if not (SURFACE_LINES and forge.scene.has_model("srf_pole")) then return end
+    for k, f in ipairs(SURFACE_LINES.feeds) do
+        local g = { feed = k, cell = CELLS[k].name, lamps = {}, col = GOLD, rate = 5.0 }
+        for i = 0, #f.poles do g.lamps[#g.lamps + 1] = "Srf Feed " .. k .. " " .. i end
+        g.on = function() return M().pinned[g.cell] ~= nil end
+        GROUPS[#GROUPS + 1] = g
+    end
+    for name, list in pairs(SURFACE_LINES.signals) do
+        local g = { lamps = {}, rate = 9.0 }
+        for i = 1, #list do g.lamps[i] = "Srf Signal " .. name .. " " .. i end
+        if name == "pad" then
+            g.col, g.on = vec3(0.35, 1.2, 4.2), function() return K.plateOn("ps_pad") end
+        elseif name == "bell" then
+            g.col, g.on = READY, function() return K.bellRung("bS") end
+        else
+            g.col, g.on = vec3(4.0, 1.7, 0.25), function() return K.plateOn("ps_belt") end
+        end
+        GROUPS[#GROUPS + 1] = g
+    end
+end
+
+local function updateLines(dt)
+    local m = M()
+    m.lit = m.lit or {}
+    m.lineT = (m.lineT or 0) + dt
+    for gi, g in ipairs(GROUPS) do
+        local n = #g.lamps
+        local was = m.lit[gi]
+        local now = g.on() and math.min((was or 0) + dt * g.rate, n + 1) or 0
+        if was == nil or math.floor(now) ~= math.floor(was) then
+            for i, name in ipairs(g.lamps) do
+                forge.scene.setEmissive(name, i <= now and g.col or vec3(0.02, 0.02, 0.02))
+            end
+            if g.feed then
+                local at = "Srf Feed Lamp " .. g.feed
+                forge.scene.setEmissive(at, now >= n + 1 and READY or MISSING)
+                for i = 0, 3 do forge.scene.setEmissive("Srf Mast Lamp " .. g.feed .. " " .. i, now >= n + 1 and READY or MISSING) end
+                if was and now >= n + 1 then
+                    forge.audio.play_at("assets/sounds/chime.wav", vec3(406 + (g.feed - 2) * 1.733, 3.1, 10.3), 0.8, 1.2)
+                elseif was and now > 0 then
+                    forge.audio.play_at("assets/sounds/charge_click.wav", forge.scene.getPosition(g.lamps[math.min(math.floor(now) + 1, n)]), 0.7, 0.9)
+                end
+            end
+        end
+        m.lit[gi] = now
+        -- a site that still has its cell blinks: here is one to fetch
+        if g.feed and now == 0 and Missions.status("signal") == 1 then
+            local k = (m.lineT + g.feed * 0.4) % 1.6 < 0.2
+            if k ~= g.blink then
+                g.blink = k
+                forge.scene.setEmissive(g.lamps[1], k and vec3(5.0, 3.6, 0.5) or vec3(0.3, 0.2, 0.03))
+            end
+        end
+    end
 end
 
 -- ---- Cells, the junction, the tower --------------------------------------
@@ -487,6 +632,7 @@ local function powerUp(quiet)
         forge.fx.burst(vec3(400, 31, -3), 30, vec3(0.4, 2.4, 0.8))
         forge.camera.shake(0.3)
         forge.hud.toast("THE RELAY IS LIVE", 3.5)
+        if not m.talk then forge.hud.say("WREN", "All three. Listen to it hum! The gate is open.", 4.5) end
         K.drone.celebrateT = 6.0 -- SPARK's reunion orbit
         K.mood("happy", 1.2)
     end
@@ -511,6 +657,18 @@ local function pinCell(cellName, quiet)
         forge.audio.play_at("assets/sounds/clunk.wav", s.seat, 1.0, 0.8)
     end
     forge.log("relay: " .. cellName .. " locked into " .. s.id)
+    for k, c in ipairs(CELLS) do
+        if c.name == cellName and not quiet and seatedCount() < 3 then
+            forge.hud.toast("FEED " .. k .. " IS LIVE", 2.5)
+            -- Wren sees the lamps come on
+            if not M().talk then
+                local dark = {}
+                for i, o in ipairs(CELLS) do if not M().pinned[o.name] then dark[#dark + 1] = FEED_NAMES[i] end end
+                forge.hud.say("WREN", "Feed " .. ({ "one", "two", "three" })[k] .. " is lit! Still dark: "
+                    .. table.concat(dark, " and ") .. ".", 4.5)
+            end
+        end
+    end
     if seatedCount() >= 3 then powerUp(quiet) end
 end
 
@@ -554,9 +712,9 @@ end
 Missions.define({
     id = "signal", title = "SIGNAL", sub = "power the relay", ordered = false,
     objectives = {
-        cellObjective("ravine", "Cell A", "Cell: across the ravine  (west)"),
-        cellObjective("shed", "Cell B", "Cell: the shed on the north ledge"),
-        cellObjective("belt", "Cell C", "Cell: the ore belt  (east)"),
+        cellObjective("ravine", "Cell A", "Feed 1: the cell across the ravine"),
+        cellObjective("shed", "Cell B", "Feed 2: the cell in the north shed"),
+        cellObjective("belt", "Cell C", "Feed 3: the cell on the ore belt"),
         { id = "transmit", text = "Send the signal from the tower",
           hidden = function() return not M().powered end },
         { id = "cores", optional = true,
@@ -581,8 +739,8 @@ local WREN = vec3(394.5, 0.0, 13.0)
 local OFFER = {
     "A maintenance unit? Up from the vault? Huh. I'm Wren.",
     "I keep this relay. It is how the valley calls the caravan.",
-    "It's dead. It needs three power cells.",
-    "One past the ravine. One in the shed up north. One on the old ore belt.",
+    "It's dead. Three feeds run into the bench, and each lost its power cell.",
+    "Follow the poles. One: past the ravine. Two: the shed up north. Three: the ore belt.",
     "Seat them in the junction by the gate. Bring your drone.",
 }
 local TIPS = {
@@ -634,8 +792,8 @@ function S.talkToWren()
             startTalk({ "It's humming. The gate is open. Use the transmitter." })
         else
             local n = seatedCount()
-            local first = ({ [0] = "Three cells. Ravine, north shed, ore belt.",
-                             [1] = "One down. Two to go.", [2] = "One more cell." })[n]
+            local first = ({ [0] = "Three feeds. Ravine, north shed, ore belt.",
+                             [1] = "One feed is live. Two to go.", [2] = "One more feed." })[n]
             local missing = {}
             for _, c in ipairs(CELLS) do
                 if not Missions.isDone("signal", c.obj) then missing[#missing + 1] = c.obj end
@@ -679,6 +837,78 @@ local function onFreightLift(p)
     return math.abs(p.x - FL.x) < 1.0 and p.z < -267.9 and p.z > -271.5 and p.y < FL.y0 + 1.6
 end
 
+-- The shaft above the landing is the Surface's to dress: its concrete stands back, the old wall boxes stay as
+-- unseen colliders. What moves: a counterweight, four sheaves, and the light of the lamps one passes.
+local SHAFT = { lamps = {}, sheaves = {} }
+for i = 0, 4 do
+    local s = i % 2 == 0 and -1 or 1
+    SHAFT.lamps[i + 1] = vec3(FL.x + s * 1.55, 4.55 + i * 1.95, FL.z + s * 0.95)
+end
+
+buildShaft = function()
+    if not forge.scene.has_model("srf_shaft") then return end
+    for _, w in ipairs({ { "W", FL.x - 1.5, FL.x - 1.1, -271.8, -267.4 }, { "E", FL.x + 1.1, FL.x + 1.5, -271.8, -267.4 },
+                         { "N", FL.x - 1.5, FL.x + 1.5, -272.2, -271.8 }, { "S", FL.x - 1.5, FL.x + 1.5, -267.6, -267.2 } }) do
+        forge.scene.destroy("Shaft 17 " .. w[1])
+        back("Shaft 17 " .. w[1], w[2], w[3], 3.4, 12.0, w[4], w[5])
+    end
+    for i = 1, 4 do
+        for _, side in ipairs({ "W", "E" }) do
+            if forge.scene.exists("Shaft 17 Strip " .. side .. i) then forge.scene.destroy("Shaft 17 Strip " .. side .. i) end
+        end
+    end
+    put("Srf Shaft", vec3(FL.x, 0, FL.z), "srf_shaft")
+    put("Srf Counterweight", vec3(FL.x + 1.71, 11.4, FL.z - 1.75), "srf_counterweight")
+    for i, q in ipairs({ { -1.17, -1.525 }, { 1.17, -1.525 }, { -1.17, 1.525 }, { 1.17, 1.525 } }) do
+        put("Srf Sheave " .. i, vec3(FL.x + q[1], 12.95, FL.z + q[2]), "srf_sheave")
+    end
+end
+
+local function shaftLights(on)
+    for i, p in ipairs(SHAFT.lamps) do
+        if on then forge.render.light("srf_shaft" .. i, p, vec3(11, 7.6, 4.2), 5.0) else forge.render.clear_light("srf_shaft" .. i) end
+    end
+    if not on then forge.render.clear_light("srf_shaft_day") end
+end
+
+local function shaftMoves(r, y) -- everything that hangs on the same ropes
+    forge.scene.setPosition("Srf Counterweight", vec3(FL.x + 1.71, 11.4 - (y - FL.y0) * 0.75, FL.z - 1.75))
+    for i = 1, 4 do forge.scene.setRotation("Srf Sheave " .. i, vec3((i < 3 and 1 or -1) * math.deg((y - FL.y0) / 0.375), 0, 0)) end
+    local k = math.max(0, (y - 1.0) / (FL.y1 - 1.0)) -- daylight comes down through the grating
+    forge.render.light("srf_shaft_day", vec3(FL.x, 12.4, FL.z), vec3(9, 12, 17) * (0.15 + 1.1 * k * k), 9.0)
+end
+
+-- The head-house's sliding door: two leaves on the outside of its north wall. Shut only while the lift comes up.
+local function yardDoor(k) -- 0 shut .. 1 open
+    M().door = k
+    local e = k * k * (3 - 2 * k)
+    forge.scene.setPosition("Srf Yard Door 1", vec3(398.98 - 2.02 * e, 0.02, 31.50))
+    forge.scene.setPosition("Srf Yard Door 2", vec3(401.02 + 2.02 * e, 0.02, 31.50))
+    forge.scene.setPosition("Srf Yard Door Box 1", vec3(398.98 - 2.02 * e, 1.73, 31.50))
+    forge.scene.setPosition("Srf Yard Door Box 2", vec3(401.02 + 2.02 * e, 1.73, 31.50))
+    if forge.render.shade_box then -- the room is dark until the day comes in
+        forge.render.shade_box("srf_hh", vec3(396.0, -4.0, 32.0), vec3(404.0, 4.6, 41.0), 0.18 + 0.62 * e, 1.5)
+    end
+end
+
+local function updateDoor(dt)
+    local m = M()
+    local r = m.ride
+    if (m.door or 1) >= 1 or (r.phase == "arrive" and r.sy < -1.5) then return end
+    if not m.doorCue then
+        m.doorCue = true
+        forge.audio.play_at("assets/sounds/door_roll.wav", vec3(400, 2, 31.5), 1.0)
+        forge.audio.play_at("assets/sounds/birds.wav", vec3(400, 4, 24), 0.9)
+        for _, x in ipairs({ 398.2, 399.4, 400.6, 401.8 }) do forge.fx.burst(vec3(x, 3.3, 31.6), 8, vec3(0.5, 0.45, 0.36)) end
+    end
+    local was = m.door
+    yardDoor(math.min(1, was + dt / 1.7))
+    if was < 0.45 and m.door >= 0.45 then
+        forge.hud.toast("THE SURFACE", 3.2)
+        m.titleT = 3.4
+    end
+end
+
 local function updateRide(dt, pp)
     local m = M()
     local r = m.ride
@@ -690,21 +920,41 @@ local function updateRide(dt, pp)
             forge.audio.play("assets/sounds/clunk.wav", 0.9)
             forge.audio.play("assets/sounds/door_hiss.wav", 0.7)
             forge.hud.set_hint("")
+            shaftLights(true)
+            shaftMoves(r, FL.y0)
             forge.log("freight lift: boarding")
         end
     elseif r.phase == "close" then
         r.t = r.t - dt
         if r.t <= 0 then
-            r.phase, r.v = "rise", 0
-            forge.camera.shake(0.25)
-            forge.audio.play("assets/sounds/power_up.wav", 0.6, 0.7)
+            r.phase, r.v, r.beam, r.spark = "rise", 0, 3.75, 0
+            forge.camera.shake(0.55) -- it takes the load: a jolt, then the steel complains
+            forge.audio.play("assets/sounds/lift_groan.wav", 0.9)
+            forge.audio.play("assets/sounds/power_up.wav", 0.5, 0.7)
+            for _, q in ipairs({ { -0.9, -1.8 }, { 0.9, -1.8 }, { -0.9, 1.8 }, { 0.9, 1.8 } }) do
+                forge.fx.burst(vec3(FL.x + q[1], 3.3, FL.z + q[2]), 7, vec3(0.30, 0.27, 0.22))
+            end
             forge.log("freight lift: ascending")
         end
     elseif r.phase == "rise" then
         r.v = math.min(r.v + 1.2 * dt, 1.8)
         r.y = math.min(r.y + r.v * dt, FL.y1)
         forge.scene.setPosition("Freight Lift", vec3(FL.x, r.y, FL.z))
+        shaftMoves(r, r.y)
         if HUM.freight then forge.audio.set_volume(HUM.freight, 0.45) end
+        if r.beam and r.y + 1.6 > r.beam then -- a frame goes by at eye height
+            r.beam = r.beam + 1.95
+            forge.camera.shake(0.07)
+            forge.audio.play("assets/sounds/impact_soft.wav", 0.35, 0.6 + 0.05 * (r.beam % 3))
+        end
+        if r.spark and r.y > 3.1 + r.spark * 0.16 and r.spark < 4 then -- the east guide rail bites, once
+            r.spark = r.spark + 1
+            forge.fx.burst(vec3(FL.x + 1.16, r.y + 0.35, FL.z), 16, vec3(6.0, 3.0, 0.7))
+            if r.spark == 1 then
+                forge.audio.play_at("assets/sounds/snap.wav", vec3(FL.x + 1.2, r.y + 0.3, FL.z), 0.9, 0.7)
+                forge.camera.shake(0.18)
+            end
+        end
         if r.y >= FL.y1 - 1.2 then -- start the fade a beat before the top
             r.phase, r.t = "fade", 0
         end
@@ -726,6 +976,10 @@ local function updateRide(dt, pp)
             forge.scene.setPosition(dr.name, vec3(SL.x + 1.0, SL.y0 + 3.0, SL.z - 1.0))
             r.y = FL.y0
             forge.scene.setPosition("Freight Lift", vec3(FL.x, FL.y0, FL.z)) -- back down (warp)
+            shaftMoves(r, FL.y0)
+            shaftLights(false)
+            m.doorCue = nil
+            yardDoor(0)
             r.phase, r.t = "arrive", 0
             forge.log("freight lift: arrived on the Surface")
         end
@@ -740,9 +994,9 @@ local function updateRide(dt, pp)
             forge.hud.set_fade(0)
             forge.audio.play("assets/sounds/clunk.wav", 0.8)
             forge.audio.play("assets/sounds/chime.wav", 0.8)
+            forge.camera.shake(0.2)
             m.visited.arrival = true
             K.setCp(CP.arrival, true)
-            forge.hud.toast("THE SURFACE", 3.0)
         end
     end
 end
@@ -935,13 +1189,13 @@ local function hintFor(area)
     if st == 2 then return "Signal sent." end
     if m.powered then return "The relay is live - use the transmitter inside the gate" end
     if area == "ravine" and not Missions.isDone("signal", "ravine") then
-        return "THE RAVINE: something on the far rock glows blue"
+        return "FEED 1, THE RAVINE: something on the far rock glows blue"
     elseif area == "ledge" and not Missions.isDone("signal", "shed") then
-        return "THE LEDGE: a locked shed, and a bell across the drop"
+        return "FEED 2, THE LEDGE: a locked shed, and a bell across the drop"
     elseif area == "belt" and not Missions.isDone("signal", "belt") then
-        return "THE ORE BELT: the belt still runs. Mind where it drops things"
+        return "FEED 3, THE ORE BELT: the belt still runs. Mind where it drops things"
     end
-    return "Bring the cells to the junction by the relay gate  (" .. seatedCount() .. "/3)"
+    return "Follow the feeds. Their cells belong in the bench by the relay gate  (" .. seatedCount() .. "/3)"
 end
 
 -- One soft hint per challenge, after ~40 s in the area without progress (a
@@ -990,12 +1244,28 @@ function S.update(dt, pp)
         applyMood(m.blendT / 1.5, m.keyFrom)
     end
     updateRide(dt, pp)
+    updateDoor(dt)
+    if m.titleT then
+        m.titleT = m.titleT - dt
+        if m.titleT <= 0 then
+            m.titleT = nil
+            forge.hud.toast("Relay 7. Somebody still keeps it.", 3.0)
+        end
+    end
+    -- wind and a few birds, muffled while the head-house is shut
+    local air = (m.loc == "surface" and pp.x < 600) and (pp.z > 31.5 and pp.x > 395 and pp.x < 405 and 0.12 + 0.2 * (m.door or 1) or 0.55) or 0
+    m.air = (m.air or 0) + (air - (m.air or 0)) * math.min(dt * 1.5, 1)
+    if HUM.valley and math.abs(m.air - (m.airSet or -1)) > 0.01 then
+        m.airSet = m.air
+        forge.audio.set_volume(HUM.valley, m.air)
+    end
     if pp.x > 600 then return end -- the Spillway (spillway.lua) owns its own areas and hints
     if m.loc ~= "surface" then return end
     updatePins(dt)
     updateWren(dt, pp)
     updateHazards(dt, pp)
     updateBridge(dt, pp)
+    updateLines(dt)
     updateAreas(pp, m.ride.phase == "done", dt)
     if m.powerT > 0 then -- the tower answers: a flicker into full power
         m.powerT = m.powerT - dt
@@ -1013,7 +1283,10 @@ end
 
 function S.onStart()
     build()
+    lineGroups()
+    M().lit = nil
     if not HUM.belt_s then HUM.belt_s = forge.audio.loop("assets/sounds/hum_belt.wav", 0.0) end
+    if not HUM.valley then HUM.valley = forge.audio.loop("assets/sounds/valley_loop.wav", 0.0) end
     if not HUM.bridge then HUM.bridge = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     if not HUM.freight then HUM.freight = forge.audio.loop("assets/sounds/hum_platform.wav", 0.0) end
     local m = M()
@@ -1025,6 +1298,7 @@ function S.onStart()
     forge.render.light("srf_mesa", vec3(362.7, 6.8, -27.3), vec3(0.4, 1.2, 4.0), 5.0)
     if m.loc == "surface" then setLocation("surface", true) end -- onStart reset the mood
     m.hint = nil
+    yardDoor(m.door or 1)
     -- the E verb: Wren and the transmitter
     Interact.add({ id = "wren", pos = vec3(WREN.x, 1.2, WREN.z), radius = 2.8, body = "Wren Body",
         prompt = function() return M().talk and "E  Next" or "E  Talk" end,
@@ -1111,6 +1385,10 @@ function S.reset()
         bridgeRails(false)
     end
     bridgeLamp(0)
+    shaftLights(false)
+    shaftMoves(m.ride, FL.y0)
+    forge.render.clear_light("srf_shaft_day")
+    yardDoor(1)
     forge.scene.setPosition("Srf Bridge", vec3(BR.x0, -0.3, BR.z))
     forge.scene.setPosition("Srf Bridge A", vec3(362.7, 0, BR.z))
     forge.scene.setPosition("Srf Bridge B", vec3(362.8, -0.03, BR.z))

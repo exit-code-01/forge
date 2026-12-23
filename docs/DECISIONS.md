@@ -1859,3 +1859,42 @@ Of the last, 0.22 is the blending of the pane's two sides alone.
 - Nothing within 0.35 m of a lamp casts: its own housing threw a blob on the wall.
 - What one sees: crates, posts and pipes stand on the floor in rooms the sun does not
   reach. Rooms get slightly darker, since light no longer passes through walls.
+
+GPU ms of the pass at 1920x1080 (RTX 3050 Laptop, High): 0.22 in R7 and 0.20 in R11 with the pane
+at a normal distance, 0.35 in R14 (an 8 m pane across half the screen), 0.32 in R17, and 1.0 with
+the nose to a pane that fills the screen, of which 0.22 is the blending of its two sides alone.
+
+### The valley as one volume, and what ties it together
+
+**Context.** The first player called the Surface boxy: a straight trench with turf sheets over its rim,
+props one could walk through, a painted slab for a bridge, and three puzzles that seemed unrelated.
+
+**Decision.**
+- *Terrain.* `tools/gen_terrain.py` describes the whole valley as one function F(x, y, z), negative in
+  rock, and takes its zero surface (marching cubes at 0.5 m, Blender's edge collapse to 80,000
+  triangles). It replaces the skins over boxes, `gen_ground.py`, `gen_ramps.py` and `gen_tops.py`.
+  Steep places are roughened by one stack of rock beds for the whole valley, split by upright joints,
+  so cliffs, blocks and both banks of the ravine read as the same rock. Turf, earth and rock are cut
+  into the triangles along smooth lines after the reduction; `gen_grass.py` drapes the torn edges along
+  the surface and places a grass patch only where the ground under all of it is flat enough. The
+  triangles are the colliders (friction 1.8 on the ramps); surface.lua keeps unseen boxes behind them.
+- *The generator holds the contract.* Heights scripts and tests rely on, air that must stay clear (bell
+  lane, belt, bridge), a gap of at least 9.4 m across the ravine, and a walk over all standable cells:
+  the routes must connect, and the far bank, the mesa, the ore shelf and the rim must not be reachable on
+  foot. It exits non-zero otherwise. Move something in surface.lua: change it there and regenerate.
+- *The bridge.* "Srf Bridge" is still the moving 12 m box (ADR-031); two telescoping truss sections are
+  laid over it by `updateBridge`, which also sets the door's speed: a warning, a soft start and stop.
+- *One system.* The cells belong to three numbered feeds (`tools/gen_srf_lines.py`): cabinet, poles and
+  wires to the bench, boards, and lamps. Lamps read only existing state (pinned cells, plates, the
+  bell), so saves, seats and the free order did not change. The same three lamps stand on each side of the
+  tower: what is still dark can be seen from anywhere.
+- *The lift.* surface.lua swaps the facility's four shaft walls for unseen colliders and a wider shaft with
+  things that move (counterweight, sheaves, lamps that pass). The head-house door is shut only while
+  the lift comes up. The ride takes as long as before.
+
+**Consequences.** Checked on foot with `forge.player.drive`: each of 27 props stops the player or sends them
+round or over it. GPU time at 1920x1080 (RTX 3050 Laptop, High), before and after: arrival view 5.46
+and 5.89 ms, along the ravine 5.76 and 6.60, at the bridge 5.52 and 5.95, from the lookout 5.92 and 6.39.
+The integrated GPU was not timed. The terrain is 177,000 triangles (25,000 before) in eight pieces.
+A change to the terrain rewrites about 9 MB of models. Ground is no longer level everywhere: place things
+with surface_dress.lua's `ground(x, z)`.

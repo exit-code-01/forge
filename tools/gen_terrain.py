@@ -399,6 +399,8 @@ def field(m, x, y, z, rough=True):
         F[near] = smin(F[near], d, 0.18)
     # room for the freight lift's pit under the head-house (its floor boxes close the gap)
     F = np.maximum(F, -np.maximum(rrect(x, z, 398.0, 402.0, 33.5, 39.5), np.maximum(y - 1, -4.6 - y)))
+    # the arc yard's floor is loose slabs over a glowing bed (tools/gen_crust.py): the ground makes room for it
+    F = np.maximum(F, -np.maximum(rrect(x, z, 424.15, 432.85, 6.1, 32.9), np.maximum(y - 0.03, -0.45 - y)))
     # beds for the bridge's two abutments (tools/blender/build_outdoor.py builds them)
     for x0, x1 in ((364.6, 367.4), (376.6, 379.2)):
         F = np.maximum(F, -np.maximum(rrect(x, z, x0, x1, BRIDGE_Z[0] + 0.35, BRIDGE_Z[1] - 0.35), -1.7 - y))

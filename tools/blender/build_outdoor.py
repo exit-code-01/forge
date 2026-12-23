@@ -2116,7 +2116,7 @@ def bridge_section(name, L, half, tip):
             p.beam((x - 0.06, y, low), (x - 0.06, y, high + 0.12), 0.11, PAINT)
             p.box((x - 0.06, y, high + 0.14), (0.15, 0.15, 0.03), DARK, 0.006, 1)
             p.cyl((x - 0.06, y, high + 0.155), (x - 0.06, y, high + 0.26), 0.045, "srf_lamp_blue", n=14, bevel=0.02, seg=2)
-            p.cyl((x - 0.06, y, high + 0.155), (x - 0.06, y, high + 0.185), 0.058, DARK, n=14)
+            p.cyl((x - 0.06, y, high + 0.148), (x - 0.06, y, high + 0.185), 0.058, DARK, n=14)
     else:
         for s in (-1, 1):  # the rack the drive pinion runs on, and rollers the tip section rides on
             p.box((0, s * (half + 0.055), 0.30), (L, 0.035, 0.07), METAL, 0.0)
@@ -2307,9 +2307,9 @@ def lift_shaft():
             p.box((s * (hx - 0.05), 0, z), (0.10, 2 * hy, 0.16), PAINT, 0.0)
             p.box((s * (hx - 0.11), 0, z), (0.02, 2 * hy, 0.22), PAINT, 0.0)
             p.box((0, s * (hy - 0.05), z), (2 * hx, 0.10, 0.16), PAINT, 0.0)
-            p.beam((s * (hx - 0.1), 0.0, z), (s * 1.30, 0.0, z), 0.07, METAL)
-            p.beam((s * (hx - 0.1), 0.45, z), (s * 1.32, 0.05, z), 0.045, METAL)
-            p.beam((s * (hx - 0.1), -0.45, z), (s * 1.32, -0.05, z), 0.045, METAL)
+            p.beam((s * (hx - 0.1), 0.0, z), (s * 1.303, 0.0, z), 0.07, METAL)
+            p.beam((s * (hx - 0.1), 0.45, z), (s * 1.306, 0.05, z), 0.045, METAL)
+            p.beam((s * (hx - 0.1), -0.45, z), (s * 1.306, -0.05, z), 0.045, METAL)
             for y in (-0.55, 0.55):
                 p.box((s * (hx - 0.125), y, z), (0.02, 0.10, 0.10), METAL, 0.0)
     # west: cable tray and a loom; north and south walls: pipes, a ladder
@@ -2327,6 +2327,8 @@ def lift_shaft():
         p.box((xx, hy - 0.22, c), (0.05, 0.03, h), STEEL, 0.0)
     for i in range(int(h / 0.32)):
         p.cyl((0.75, hy - 0.22, z0 + 0.2 + i * 0.32), (1.20, hy - 0.22, z0 + 0.2 + i * 0.32), 0.014, STEEL, n=6)
+    for y in (1.70, 1.80):  # its ropes run through it, the full height of the shaft
+        p.cyl((hx - 0.24, y, z0), (hx - 0.24, y, z1 - 0.7), 0.014, METAL, n=6)
     # the counterweight's guides on the east side
     for y in (1.05, 2.45):
         p.box((hx - 0.24, y, c), (0.10, 0.05, h), STEEL, 0.0)
@@ -2346,7 +2348,7 @@ def lift_shaft():
         p.box((0, y - 0.16, z1 - 0.62), (2 * hx, 0.10, 0.26), PAINT, 0.0)
     p.cyl((-1.75, 0.35, z1 - 0.45), (-1.05, 0.35, z1 - 0.45), 0.20, OLIVE, n=18)
     p.box((-0.8, 0.35, z1 - 0.45), (0.45, 0.42, 0.45), PAINT, 0.02, 1)
-    bars(p, [((-hx + i * 0.13, -hy, z1 - 0.18), (-hx + i * 0.13, hy, z1 - 0.18), 0.02, 0.05) for i in range(1, 30)], METAL)
+    bars(p, [((-hx + 0.007 + i * 0.13, -hy, z1 - 0.18), (-hx + 0.007 + i * 0.13, hy, z1 - 0.18), 0.02, 0.05) for i in range(1, 30)], METAL)
     p.box((0, 0, z1 + 0.05), (2 * hx, 2 * hy, 0.02), "srf_daylight", 0.0)
     return p.build()
 
@@ -2372,8 +2374,6 @@ def counterweight():  # goes down as the platform goes up; 1.3 m along y, origin
     for i in range(9):
         p.box((0, 0, -0.70 + i * 0.155), (0.13, 1.16, 0.140), "pbr_corrugated.rust" if i % 4 == 1 else METAL, 0.012, 1)
     p.box((-0.075, 0, 0.0), (0.01, 0.5, 0.16), HAZ, 0.0)
-    for y in (-0.05, 0.05):
-        p.cyl((0, y, 0.9), (0, y, 12.0), 0.014, METAL, n=6)
     return p.build()
 
 
