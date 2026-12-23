@@ -29,7 +29,7 @@ kit.MATS.update({WET: ((0.34, 0.35, 0.34), 0.45, 0.0, 2.5, None), "spl_dark": ((
 SAG = 2.4
 SILL, HEAD, HALF = 6.35, 8.05, 2.2  # the gate openings: bottom, top, half width
 GATES = [774.0, 789.0, 800.0, 811.0]
-JAMMED = 789.0
+JAMMED = (789.0, 800.0)  # these two stand half open and pour
 
 
 def sag(x):
@@ -134,7 +134,7 @@ def dam():
     grid(p, xs, ys, front, DAM, hole)
     for g in GATES:  # the openings: sill, head, cheeks
         a, b, deep = g - HALF, g + HALF, -31.0
-        for q, m in (([(a, SILL, front(a, SILL) + 0.0), (b, SILL, front(b, SILL)), (b, SILL + 0.04, deep), (a, SILL + 0.04, deep)], WET if g == JAMMED else DAM),
+        for q, m in (([(a, SILL, front(a, SILL) + 0.0), (b, SILL, front(b, SILL)), (b, SILL + 0.04, deep), (a, SILL + 0.04, deep)], WET if g in JAMMED else DAM),
                      ([(a, HEAD, deep), (b, HEAD, deep), (b, HEAD, front(b, HEAD)), (a, HEAD, front(a, HEAD))], DAM),
                      ([(a, SILL, front(a, SILL)), (a, SILL, deep), (a, HEAD, deep), (a, HEAD, front(a, HEAD))], DAM),
                      ([(b, SILL, deep), (b, SILL, front(b, SILL)), (b, HEAD, front(b, HEAD)), (b, HEAD, deep)], DAM)):
@@ -143,7 +143,7 @@ def dam():
             z = face(s, SILL - 0.6)
             p.ebox(s - 0.30, s + 0.30, SILL - 1.0, 8.60, z - 1.6, z + 0.34, DAM, 0.05, 1)
         z = face(g, SILL)
-        p.ebox(a - 0.02, b + 0.02, SILL - 0.34, SILL - 0.03, z - 0.5, z + 0.42, WET if g == JAMMED else DAM, 0.05, 1)  # the lip
+        p.ebox(a - 0.02, b + 0.02, SILL - 0.34, SILL - 0.03, z - 0.5, z + 0.42, WET if g in JAMMED else DAM, 0.05, 1)  # the lip
     # cornice, deck, lake side
     p.along(lambda x: face(x, 9.0), 760.0, 840.0, 4.0, 8.56, 8.97, -0.9, 0.36, DAM, 0.04)
     p.along(lambda x: face(x, 9.0), 760.0, 840.0, 4.0, 8.34, 8.56, -0.9, 0.18, DAM, 0.03)
@@ -176,6 +176,12 @@ def dam():
             p.ebox(g + s * 2.3 - 0.24, g + s * 2.3 + 0.24, 8.9, 13.05, z + 0.55, z + 1.0, DAM, 0.05, 1)
             p.ebox(g + s * 2.3 - 0.30, g + s * 2.3 + 0.30, 6.0, 13.05, z - 1.75, z - 1.2, DAM, 0.05, 1)
             p.ebox(g + s * 2.3 - 0.20, g + s * 2.3 + 0.20, 12.45, 13.02, z - 1.3, z + 0.7, DAM, 0.03, 1)
+    # what the middle gate pours runs into a trench at the dam's foot, and out through the culvert
+    for z0, z1 in ((-27.98, -27.72), (-26.72, -26.46)):
+        p.ebox(795.2, 804.8, 0.94, 1.07, z0, z1, DAM, 0.02, 1)
+    for x0, x1 in ((795.2, 795.46), (804.54, 804.8)):
+        p.ebox(x0, x1, 0.94, 1.07, -27.8, -26.6, DAM, 0.02, 1)
+    p.ebox(795.4, 804.6, 0.99, 1.012, -27.75, -26.7, "spl_dark", 0.0)
     # the terrace's edge over the lake: rubble masonry, broken toward the end
     x, k = 840.2, 0
     while x < 862.6:
@@ -217,6 +223,9 @@ def dam():
     for z in SLOTS:  # footings of the dock beams in the rock
         for x0, x1 in ((792.7, 794.10), (805.90, 807.3)):
             p.ebox(x0, x1, 3.95, 5.80, z - 0.52, z + 0.52, DAM, 0.07, 2)
+        if z != SLOTS[0]:  # on the fall's side the rock is gone: these two stand on piers in the water
+            p.ebox(793.05, 794.02, -4.0, 4.0, z - 0.33, z + 0.33, DAM, 0.06, 1)
+            p.ebox(792.95, 794.08, -0.35, 0.28, z - 0.40, z + 0.40, WET, 0.05, 1)
     return p.build()
 
 
@@ -243,7 +252,7 @@ def works():
             rail(p, [u, v], [tuple(u[i] + (v[i] - u[i]) * k / n for i in range(3)) for k in range(n + 1)], 1.0)
     r = random.Random(9)
     for g in GATES:
-        jam = g == JAMMED
+        jam = g in JAMMED
         up = 0.62 if jam else 0.0
         zg = -30.86
         p.ebox(g - HALF, g + HALF, SILL + 0.05 + up, HEAD + 0.1 + up * 0.2, zg - 0.10, zg, RUST, 0.0)
@@ -285,12 +294,15 @@ def works():
         p.cyl(E(g - 1.25, 11.95 + 0.17, z - 0.84), E(g + 1.25, 12.12, z - 0.84), 0.035, STEEL, n=8)
         p.ring(E(g - 0.55, 10.35, z + 0.22), (0, 1, 0), 0.24, 0.018, OXIDE, 20, 6)  # the hand wheel, on a pedestal
         p.ebox(g - 0.67, g - 0.43, 8.98, 10.5, z - 0.02, z + 0.18, PAINT, 0.02)
+    for k in range(46):  # the trench's grate
+        x = 795.55 + k * 0.2
+        p.ebox(x - 0.016, x + 0.016, 1.012, 1.055, -27.74, -26.70, METAL, 0.0)
     # rails over the valley-side parapet
     f = lambda x: face(x, 9.0) + 0.13
     xs = [764.9 + 2.075 * k for k in range(37)]
     rail(p, [(x, 9.5, f(x)) for x in xs[::3]], [(x, 9.45, f(x)) for x in xs], 0.62)
     # catwalks across the back of the chamber and the gorge
-    for x0, x1 in ((766.1, 781.9), (794.6, 805.4)):
+    for x0, x1 in ((766.1, 781.9), (794.6, 797.4), (802.6, 805.4)):  # (the middle one has been torn away by the water)
         y = 5.35 if x0 > 780 else 5.45
         w = lambda x: face(x, y - 0.4) + 0.08
         n = round((x1 - x0) / 1.6)
@@ -384,7 +396,54 @@ def panes():
     return p.build()
 
 
-ALL = {"spl_dam": dam, "spl_dam_works": works, "spl_hall": hall, "spl_hall_panes": panes}
+def board():  # the hall's gauge board, 4.4 m wide; its back is the plane y = 0, it faces -Y (engine +Z)
+    p = Dam("spl_gauge_board")
+    p.box((0, -0.10, 0.10), (4.5, 0.30, 0.20), DAM, 0.03, 1)
+    p.box((0, -0.14, 1.22), (4.4, 0.28, 2.04), PAINT, 0.03, 2)
+    p.box((0, -0.29, 1.62), (4.16, 0.02, 1.06), DARK, 0.004, 1)
+    for k in range(3):
+        x = -1.35 + 1.35 * k
+        p.lathe([(0.40, 0.0), (0.42, 0.02), (0.42, 0.07), (0.36, 0.08), (0.35, 0.03)], METAL, (0, -1, 0), (x, -0.30, 1.66), 36)
+        p.lathe([(0.355, 0.02), (0, 0.02)], "emit_dial", (0, -1, 0), (x, -0.30, 1.66), 36)
+        for i in range(11):
+            a = math.radians(225 - 27 * i)
+            d = Vector((math.cos(a), 0, math.sin(a)))
+            rot = Matrix.Rotation(-a + math.pi / 2, 3, "Y")
+            p.box(Vector((x, -0.326, 1.66)) + d * 0.295, (0.012, 0.006, 0.075 if i % 5 == 0 else 0.045), DARK if i < 9 else OXIDE, 0.0, 1, rot)
+    for k in range(9):  # switches and a lever
+        x = -1.92 + 0.30 * k
+        p.box((x, -0.30, 0.78), (0.11, 0.05, 0.15), DARK, 0.008, 1)
+        p.cyl((x, -0.32, 0.78), (x, -0.40, 0.78 + (0.05 if k % 3 else -0.05)), 0.014, STEEL, n=8)
+    p.box((1.45, -0.31, 0.72), (0.34, 0.06, 0.48), DARK, 0.01, 1)
+    p.beam((1.45, -0.34, 0.60), (1.45, -0.62, 0.92), 0.035, STEEL)
+    p.cyl((1.38, -0.62, 0.92), (1.52, -0.62, 0.92), 0.03, "pbr_painted_metal.red", n=10)
+    for x in (-1.9, -1.5, 1.8, 2.0):
+        p.cyl((x, -0.12, 2.2), (x, -0.12, 4.9), 0.035, METAL, n=10)
+    return p.build()
+
+
+def needle():  # turns round its origin
+    p = Dam("spl_needle")
+    p.box((0, -0.006, 0.105), (0.020, 0.008, 0.33), "pbr_painted_metal.red", 0.0)
+    p.cyl((0, 0.0, 0), (0, -0.02, 0), 0.032, DARK, n=14)
+    return p.build()
+
+
+def pendant():  # a factory lamp on a rod; origin at the ceiling
+    p = Dam("spl_pendant")
+    p.cyl((0, 0, 0.02), (0, 0, -0.95), 0.018, DARK, n=8)
+    p.cyl((0, 0, 0.0), (0, 0, -0.05), 0.09, METAL, n=14)
+    p.lathe([(0.0, -0.90), (0.07, -0.90), (0.09, -1.04), (0.20, -1.12), (0.44, -1.30), (0.45, -1.33), (0.42, -1.32), (0.19, -1.15), (0.0, -1.12)], PAINT, n=28)
+    return p.build()
+
+
+def bulb():
+    p = Dam("spl_pendant_bulb")
+    p.lathe([(0.0, -1.13), (0.10, -1.15), (0.17, -1.24), (0.13, -1.34), (0.0, -1.38)], "spl_pane", n=20)
+    return p.build()
+
+
+ALL = {"spl_gauge_board": board, "spl_needle": needle, "spl_pendant": pendant, "spl_pendant_bulb": bulb, "spl_dam": dam, "spl_dam_works": works, "spl_hall": hall, "spl_hall_panes": panes}
 
 
 def main(out, names):

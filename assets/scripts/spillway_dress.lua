@@ -9,6 +9,8 @@
 
 forge.include("assets/scripts/spillway_green.lua") -- SPILLWAY_GREEN: what grows, and where
 
+forge.include("assets/scripts/spillway_camp.lua") -- SPILLWAY_CAMP: what the crew left
+
 local function lcg(seed) -- deterministic scatter
     local s = seed
     return function(a, b)
@@ -60,7 +62,7 @@ function SPILLWAY_DRESS(K)
             n = n + 1
             local tree = g[1]:find("tree") ~= nil
             -- the low sun stands in the south-west: only what grows there throws its shadow into the canyon
-            local shades = tree and g[2] < 806 and g[4] > -44 or g[1]:find("bush") and g[3] < 3.5
+            local shades = tree and g[2] < 796 and g[4] > -32 or g[1]:find("bush") and g[3] < 3.5
             forge.scene.spawn("Dress spl " .. n, vec3(g[2], g[3], g[4]), vec3(g[6], g[6], g[6]), vec3(0, 0, 0), "", false, g[1],
                               { yaw = g[5], shadow = shades and true or false,
                                 draw_distance = not tree and (g[1]:find("grass") and 45 or 90) or nil })
@@ -72,7 +74,7 @@ function SPILLWAY_DRESS(K)
     put("spl_dam", 800, 0, 0, 0, 1, "mesh")
     put("spl_dam_works", 800, 0, 0, 0, 1)
     put("spl_hall", 800, 0, 0, 0, 1, "mesh")
-    put("spl_hall_panes", 800, 0, 0, 0, 1)
+    forge.scene.spawn("Dress Hall Panes", vec3(800, 0, 0), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_hall_panes") -- they glow once the runner turns
     put("spl_stains", 800, 0, 0, 0, 1)
     for i = 0, 9 do -- over the low parapet there are rails: nobody falls off the crest
         local function z(x) return -28.0 - 2.4 * math.max(0, 1 - ((x - 800) / 37) ^ 2) + 0.13 end
@@ -87,7 +89,8 @@ function SPILLWAY_DRESS(K)
         put("spl_pier", p[1], GY, p[2], 0, 1.0, { 0.46, 3.0, 0.46, 3.0 })
     end
     -- the turbine runner: sunk in the bay so the hub and blades break the water
-    put("spl_turbine", 828.0, -0.7, -17.0, 0, 1)
+    -- (named, because it turns: spillway.lua, updateTurbine)
+    forge.scene.spawn("Spl Turbine", vec3(828.0, -0.7, -17.0), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_turbine")
 
     -- ---- the plaza's paving: 4 m slabs with open joints over the flat ground; toward the walls soil and
     -- rubble lie on it. Each pour is turned and shaded a little differently, a few have settled.
@@ -124,6 +127,8 @@ function SPILLWAY_DRESS(K)
     for _, x in ipairs({ 767.1, 769.1, 771.1, 777.6, 779.6, 781.0 }) do -- the chamber's shore, open where the stones start
         put("spl_railing", x, GY, -8.85, 0, 1.0, { 1.0, 0.53, 0.05, 0.53 })
     end
+
+    SPILLWAY_CAMP.build(put)
 
     -- ---- the plaza: a salvage yard left by the caravan's last crew
     put("srf_container", 834.6, GY, 27.4, 8, 1.0, { 0.95, 1.4, 1.80, 1.4 })

@@ -1899,6 +1899,31 @@ The integrated GPU was not timed. The terrain is 177,000 triangles (25,000 befor
 A change to the terrain rewrites about 9 MB of models. Ground is no longer level everywhere: place things
 with surface_dress.lua's `ground(x, z)`.
 
+### The dam: the same rock, and water that moves
+
+**Context.** After the valley, the Spillway looked like the first grey box: flat rock skins on boxes, a
+straight wall for a dam, still water, and a turbine whose script turned an entity that did not exist.
+
+**Decision.**
+- *Rock.* `tools/gen_dam_rock.py` imports the valley's generator (noise, beds, reduction, material cuts) and
+  describes the canyon, the gorge's sides, the caravan's terrace and the reservoir's shores. The triangles are
+  the colliders. It checks heights, free air and that nobody can walk out, and writes what grows to
+  `spillway_green.lua`: on turf only, never on paving. The concrete of the three puzzles did not move.
+- *Dam.* `tools/blender/build_dam.py`: an arch, 2.4 m deep in plan at the crest and still the old plane at the
+  foot, so all sub-areas meet it as before. Low parapet with rails; an unseen collider keeps the player on it.
+- *Water.* The frame data has no clock and the engine was not to change, so materials with `occlusion` above 1
+  are running water in `mesh.frag`: 2 a surface (three ripple layers, froth, the sky's own reflection), 3 a
+  sheet (foam, falls). A script passes the time in the instance's metallic, 0..1 in 20 s, and the pace in its
+  roughness; every layer moves by whole repeats in a cycle, so the wrap does not show. Surfaces stay opaque:
+  see-through ones are sorted by their middle and would cover their own foam. `spillway_water.lua` drives it.
+- *Turbine.* `Spl Turbine` is the visible runner. Lamps, gauges, windows and the pool follow its speed.
+- *The crew.* `spillway_camp.lua`: a watch post, a boat half repaired, the trunk cable cut on a block, painted
+  warning lamps, gates wedged open, 47 days counted on a wall. No text.
+
+**Consequences.** Move a sub-area in spillway.lua: change it in the generators too. A clock in the frame data
+would let two water bodies run at different speeds without whole repeats; not needed so far. Falling into the
+reservoir now counts as falling into water.
+
 ## ADR-039: A voice, taught controls, and scenes that take the camera
 
 **Why.** The first play-through by hand: written hints go unnoticed, and the key list at the

@@ -131,8 +131,8 @@ def stains():
     for g in GATES:  # below the gate sills
         for k in range(3):
             x = g - 2.2 + 1.5 * k
-            low = 1.05 if g in (774.0, 800.0) else 5.2
-            if g != 789.0:
+            low = 1.05 if g == 774.0 else 5.2
+            if g not in (789.0, 800.0):
                 on_dam(x, x + 1.6, max(low, 5.95 - r.uniform(3.2, 5.0)), 5.98, "rust" if k == 1 else dark[k % 3])
     for x in (769.6, 778.8, 796.4, 803.6):  # below the drain spouts
         on_dam(x - 0.55, x + 0.55, r.uniform(2.0, 4.0), 7.82, dark[r.integers(3)])
@@ -314,10 +314,24 @@ def falls():
     path += [(float(y), float(z)) for y, z in zip(ys, zs)]
     top, z0 = path[-1]
     path += [(top - 0.10, z0 + 0.45)] + [(top - 0.10 - h, z0 + 0.45 + 0.62 * h ** 0.5) for h in (0.25, 0.7, 1.3, 2.0, 2.8, 3.6, 4.4) if top - h > 0.3] + [(-0.12, z0 + 0.45 + 0.62 * (top ** 0.5))]
+    # the middle gate's: over its lip and down the face into the trench behind the key's pedestal
+    lip2 = float(face(np.array(800.0), np.array(6.35)))
+    second = [(6.62, -30.75), (6.52, -30.2), (6.44, lip2 + 0.10), (6.34, lip2 + 0.46)]
+    for y in (6.0, 5.5, 4.9, 4.2, 3.4, 2.6, 1.8, 1.02):
+        second.append((y, max(float(face(np.array(800.0), np.array(y))) + 0.10, lip2 + 0.50 + 0.42 * (6.34 - y) ** 0.5)))
+    curtain(s, second, 800.0, ((0.0, 1.55, 2.6, 3.4), (0.09, 1.30, 2.9, 2.6)))
+    path = np.array(path)
+    print("  the water falls from y %.2f at z %.2f to z %.2f" % (top, z0, path[-1, 1]))
+    curtain(s, path, g - 0.1, ((0.0, 1.35, 1.55, 3.6), (0.10, 1.1, 1.75, 2.7)))
+    s.write()
+    return top, float(path[-1, 1]), second[-1][1]
+
+
+def curtain(s, path, mid, layers):
+    """Water along a (y, z) path; layer after layer, each a little further out: they pass each other."""
     path = np.array(path)
     d = np.r_[0, np.cumsum(np.hypot(*np.diff(path, axis=0).T))]
-    print("  the water falls from y %.2f at z %.2f to z %.2f" % (top, z0, path[-1, 1]))
-    for off, w0, w1, tile in ((0.0, 1.35, 1.55, 3.6), (0.10, 1.1, 1.75, 2.7)):  # two layers: they pass each other
+    for off, w0, w1, tile in layers:
         m, k = len(path), 7
         a = np.linspace(0, 1, k)
         t = np.gradient(path, axis=0)
@@ -325,7 +339,7 @@ def falls():
         nrm = np.stack([-t[:, 1], t[:, 0]], 1)
         nrm *= np.sign(nrm[:, :1] + 1e-6 + (np.abs(nrm[:, :1]) < 0.3) * nrm[:, 1:] * 9)
         half = w0 + (w1 - w0) * d / d[-1]
-        x = g - 0.1 + (a[None] * 2 - 1) * half[:, None]
+        x = mid + (a[None] * 2 - 1) * half[:, None]
         sag = 0.10 * np.sin(np.pi * a)[None] * off * 8
         y, z = path[:, :1] + nrm[:, :1] * (off + sag), path[:, 1:] + nrm[:, 1:] * (off + sag)
         s.p.append(np.stack([x - 800, np.broadcast_to(y, x.shape), np.broadcast_to(z, x.shape)], -1).reshape(-1, 3))
@@ -334,12 +348,10 @@ def falls():
         i = (np.arange(m - 1)[:, None] * k + np.arange(k - 1)[None]).ravel() + s.count
         s.t += [np.stack([i, i + k, i + 1], 1), np.stack([i + 1, i + k, i + k + 1], 1)]
         s.count += m * k
-    s.write()
-    return top, float(path[-1, 1])
 
 
 def foams():
-    _, zf = falls()
+    _, zf, zt = falls()
     # the gorge and the notch: still things in running water
     s = Sheet("spl_foam_gorge", "spl_foam")
     for l in shore(["spl_terr_gorge"], 0.0, lambda x, z: 786.5 < x < 806.6 and -16.6 < z < -6.2):
@@ -359,6 +371,9 @@ def foams():
     s.write()
     s = Sheet("spl_foam_boil", "spl_foam")
     ring(s, 788.9, zf + 0.1, 0.034, 0.05, 2.5, 3, 0.45, 1.0, 40)
+    s.patch(lambda u, v: (795.6 + 8.8 * u, np.full_like(u, 1.075), zt - 0.75 + 1.7 * v), 13, 3, (0, 0, 0, 1))  # and what splashes over the trench
+    s.uv[-1] = np.stack(np.meshgrid(np.linspace(0, 4, 13), np.linspace(0, 1, 3), indexing="ij"), -1).reshape(-1, 2)
+    s.n[-1] = np.tile([0.0, 1.0, 0.0], (39, 1))
     s.write()
     # the reservoir's shore
     s = Sheet("spl_foam_lake", "spl_foam")

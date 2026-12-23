@@ -38,7 +38,7 @@ FLOOR, TERRACE_Y, LAKE = 1.0, 9.0, 8.6
 # the rock on both sides of the gorge: x0, x1, z0, z1, top. The lane between them is x 794 .. 806.
 MASS_W, MASS_E = (783.0, 794.0, -28.6, -6.0, 5.6), (806.0, 813.0, -28.6, -6.0, 6.9)
 CHUTE = (786.6, 791.4)  # x: the jammed gate's water runs down the dam here and over the west rock ...
-FALL = (788.2, 795.0, -15.6, -9.9)  # ... and falls into this notch in the gorge's side (x0, x1, z0, z1)
+FALL = (788.2, 795.0, -15.6, -8.7)  # ... and falls into this notch in the gorge's side (x0, x1, z0, z1)
 HIDE = [(761.4, 766.4, 33.25, 36.6, 1.9), (759.4, 762.8, 33.45, 36.8, 2.8)]  # two steps up to a data core
 SPURS = [(817.5, 826.0, 28.6, 41.0, 6.2, 141), (833.4, 843.0, 9.5, 17.5, 8.2, 143), (757.0, 763.6, 9.0, 13.6, 4.2, 145)]
 # where the wall falls back and a cone of rubble comes down: x, z at the wall's foot, half width, depth, height, reach
@@ -456,10 +456,11 @@ def green(m, v, f, kind):
     scatter(soil & low & near & flat, 34, grass[2:], 1.3, (0.6, 1.0))
     scatter(turf & low & near & (n[:, 1] > 0.8), 20, ["srf_bush_a", "srf_bush_large", "srf_bush_detailed", "srf_plant_flat"], 2.0, (0.8, 1.4), 0.08)
     scatter(turf & ter & flat, 14, grass, 0.8, (0.7, 1.2))
-    scatter((c[:, 1] > 4.6) & (c[:, 1] < 17) & (n[:, 1] > 0.78) & (c[:, 2] > -29), 44, ["srf_bush_a", "srf_bush_large", "srf_bush_detailed"], 2.6, (1.0, 1.9), 0.12)
+    chute = (np.abs(c[:, 0] - 789) < 3.2) & (c[:, 2] < -9)
+    scatter((c[:, 1] > 4.6) & (c[:, 1] < 17) & (n[:, 1] > 0.78) & (c[:, 2] > -29) & ~chute, 36, ["srf_bush_a", "srf_bush_large", "srf_bush_detailed"], 2.6, (1.0, 1.9), 0.12)
     rim = (n[:, 1] > 0.80) & (c[:, 1] > 9.5) & ~ter & (ring > -11)
-    scatter(rim & (c[:, 2] > -60), 26, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_pine_a", "srf_tree_tall", "srf_tree_dead"], 4.0, (1.0, 1.6), 0.25)
-    scatter(rim & (c[:, 2] <= -60), 28, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_tall"], 6.0, (1.2, 2.0), 0.4)
+    scatter(rim & (c[:, 2] > -60), 19, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_pine_a", "srf_tree_tall", "srf_tree_dead"], 4.0, (1.0, 1.6), 0.25)
+    scatter(rim & (c[:, 2] <= -60), 18, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_tall"], 6.0, (1.2, 2.0), 0.4)
     path = os.path.join(gt.ROOT, "assets", "scripts", "spillway_green.lua")
     with open(path, "w", newline="\n") as o:
         o.write("-- Written by tools/gen_dam_rock.py, do not edit: what grows on the canyon's rock.\n"
