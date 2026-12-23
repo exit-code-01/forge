@@ -28,7 +28,7 @@ function B.build(center, y)
     if s or not forge.scene.has_model("boss_harvester") then return false end
     B.at = y(center.x, center.z - 9.0)
     forge.scene.spawn(NAME, B.at, vec3(1, 1, 1), none, "", false, "boss_harvester", { draw_distance = 300 })
-    forge.scene.spawn(NAME .. " Col", B.at + vec3(0, 2.5, 0), vec3(0.001, 0.001, 0.001), vec3(2.2, 2.5, 2.2), "metal", false, nil, { shadow = false })
+    forge.scene.spawn(NAME .. " Col", B.at + vec3(0, 2.5, 0), vec3(0.001, 0.001, 0.001), vec3(3.2, 2.5, 3.2), "metal", false, nil, { shadow = false })
     B.cradles = {}
     for i, q in ipairs({ { -11.5, 4.0 }, { 0.5, 10.5 }, { 12.0, 3.0 } }) do
         local at = y(center.x + q[1], center.z + q[2])
