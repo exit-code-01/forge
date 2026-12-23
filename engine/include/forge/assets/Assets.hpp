@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,12 @@ struct ImageData {
 // used in log/error text. Throws on failure.
 [[nodiscard]] ImageData loadImageFromMemory(const uint8_t* bytes, size_t size,
                                             const std::string& name);
+// A grey picture with 16 bits a pixel (height maps). nullopt (logged) if it cannot be read.
+struct Grey16 {
+    uint32_t width = 0, height = 0;
+    std::vector<uint16_t> values; // row 0 = top
+};
+[[nodiscard]] std::optional<Grey16> loadGrey16(const std::string& path);
 // The same without decoding: size from the header, the file kept in `file`, so
 // a texture already in the cache is never decoded (ADR-038). Throws if there is
 // no PNG/JPEG header to read.

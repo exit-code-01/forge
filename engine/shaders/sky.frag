@@ -9,6 +9,7 @@
 // the same colour. Output is linear HDR like mesh.frag: exposure, bloom and
 // ACES happen in the post chain.
 #include "common/frame.glsl"
+#include "common/haze.glsl"
 
 layout(location = 0) in vec2 vUv;
 
@@ -66,7 +67,10 @@ void main() {
     // horizon crosses as much of it as the far plane is away, and one that
     // climbs leaves it early: haze below, clear sky (and clouds) above.
     float path = min(frame.skyParams.z, 0.07 * frame.skyParams.z / max(dir.y, 1e-4));
-    float transmittance = exp(-frame.fogColor.a * path);
+    vec3 eye = frame.cameraPos.xyz;
+    float haze = frame.fogColor.a * path + hazeBetween(eye, eye + dir * frame.skyParams.z, frame.skyParams.z) -
+                 frame.fogColor.a * frame.skyParams.z; // (the second only for the mist on the ground)
+    float transmittance = exp(-haze);
     sky = mix(frame.fogColor.rgb, sky, transmittance);
 
     outColor = vec4(sky, 1.0);

@@ -59,6 +59,23 @@ ImageData loadImage(const std::string& path) {
     return out;
 }
 
+std::optional<Grey16> loadGrey16(const std::string& path) {
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    stbi_us* pixels = stbi_load_16(path.c_str(), &width, &height, &channels, STBI_grey);
+    if (pixels == nullptr) {
+        FORGE_ERROR("image import failed: {} ({})", path, stbi_failure_reason());
+        return std::nullopt;
+    }
+    Grey16 out;
+    out.width = static_cast<uint32_t>(width);
+    out.height = static_cast<uint32_t>(height);
+    out.values.assign(pixels, pixels + static_cast<size_t>(width) * static_cast<size_t>(height));
+    stbi_image_free(pixels);
+    return out;
+}
+
 ImageData loadImageFromMemory(const uint8_t* bytes, size_t size, const std::string& name) {
     int width = 0;
     int height = 0;

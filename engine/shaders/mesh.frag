@@ -14,6 +14,7 @@
 #include "common/draw.glsl"
 #include "common/frame.glsl"
 #include "common/surface.glsl"
+#include "common/haze.glsl"
 
 // Set in the pipeline of materials with an alpha cutoff only: a shader that
 // may discard loses the early depth test.
@@ -462,6 +463,44 @@ float macroShade(GpuMaterial mat) {
     return 1.0 + strengthAndScale.x * (2.0 * n - 1.0);
 }
 
+// Open ground: four materials by the shares the mesh carries. Where two meet, the one whose own
+// surface stands higher there wins, so gravel lies between grass and not under a grey veil.
+void readGround(GpuMaterial mat, vec3 n, inout Texels texels) {
+    vec4 share = vec4(vUv, vWorldTangent.w, 0.0);
+    share.w = max(1.0 - share.x - share.y - share.z, 0.0);
+    vec3 dpx = dFdx(vProjPos);
+    vec3 dpy = dFdy(vProjPos);
+    float far = clamp((distance(vWorldPos, frame.cameraPos.xyz) - 40.0) / 60.0, 0.0, 1.0);
+    vec4 ragged = vec4(valueNoise(vProjPos * 1.9), valueNoise(vProjPos * 2.7 + 11.3),
+                       valueNoise(vProjPos * 3.7 + 47.1), valueNoise(vProjPos * 0.9 + 5.9));
+    vec4 w = share * (0.35 + mix(1.3 * ragged, vec4(0.65), far));
+    float top = max(max(w.x, w.y), max(w.z, w.w));
+    w = max(w - 0.72 * top, 0.0) * step(0.004, share);
+    w /= w.x + w.y + w.z + w.w;
+    for (int i = 0; i < 4; ++i) {
+        if (w[i] <= 0.0) {
+            continue;
+        }
+        GpuMaterial layer = materials[mat.tex[i]];
+        Texels t = Texels(vec4(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+        if (i == 3 && n.y < 0.90) { // the last layer is rock: it stands on slopes, all three planes
+            vec3 planes = planeWeights();
+            for (int k = 0; k < 3; ++k) {
+                if (planes[k] > 0.0) {
+                    readMaps(layer, projectAlong(layer, k, dpx, dpy), n, planes[k], t);
+                }
+            }
+        } else {
+            readMaps(layer, projectAlong(layer, 1, dpx, dpy), n, 1.0, t);
+        }
+        texels.base += w[i] * vec4(t.base.rgb * layer.baseColor.rgb * macroShade(layer), 1.0);
+        bool mapped = (layer.flags.x & kMatOrmMap) != 0u;
+        texels.orm += w[i] * vec3(mapped ? mix(1.0, t.orm.r, layer.params.w) : 1.0,
+                                  layer.params.x * (mapped ? t.orm.g : 1.0), 0.0);
+        texels.normal += w[i] * ((layer.flags.x & kMatNormalMap) != 0u ? t.normal : n);
+    }
+}
+
 // See-through boxes with a `rim`: 1 in a band along the edges of the unit cube the
 // instance stretches, 0 on the open pane.
 float rimShare(GpuMaterial mat) {
@@ -598,6 +637,8 @@ void main() {
     } else if (waterIsSheet) {
         texels.base = vec4(1.0, 1.0, 1.0, waterSheet(mat, max(vTint.a, 0.0), max(vEmissive.a, 0.0)));
         texels.normal = geoNormal;
+    } else if ((mat.flags.x & kMatGround) != 0u) {
+        readGround(mat, geoNormal, texels);
     } else if ((mat.flags.x & kMatTriplanar) != 0u) {
         // Each plane bends the surface's own normal by its map in its own
         // directions, so the blend stays a normal of this surface.
@@ -748,14 +789,14 @@ void main() {
     }
 
     // Exponential distance fog, in linear HDR (before any tone mapping).
-    float density = frame.fogColor.a;
-    float transmittance = exp(-density * viewDist);
+    float haze = hazeBetween(frame.cameraPos.xyz, vWorldPos, viewDist);
+    float transmittance = exp(-haze);
     color = mix(frame.fogColor.rgb * (share * covered), color, transmittance); // haze indoors is unlit too
 
     // Emissive is added AFTER lighting, shadows and fog. It only fades at
     // half the fog rate: emitters are the game's colour language and must
     // read through haze, while still sinking into it at long range.
-    color += emissive * exp(-0.5 * density * viewDist);
+    color += emissive * exp(-0.5 * haze);
 
     if (kBlend) {
         // Where the map says there is nothing, nothing shines either. The blending

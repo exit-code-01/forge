@@ -28,6 +28,8 @@ MATS = [
     ("pbr_rock", "Rock058", 1024, False), ("pbr_rock_warm", "ph_rock_face_03", 2048, False), ("pbr_grass", "ph_leafy_grass", 2048, False),
     ("pbr_grass_short", "Grass004", 1024, False), ("pbr_soil", "ph_brown_mud_dry", 1024, False), ("pbr_gravel", "Gravel022", 1024, False),
     ("pbr_dam_concrete", "Concrete042A", 1024, False), ("pbr_rust", "ph_rusty_metal_02", 1024, False), ("pbr_bark", "Bark012", 1024, False),
+    ("pbr_wood_floor", "ph_forrest_ground_01", 1024, False), ("pbr_wood_path", "ph_brown_mud_leaves_01", 1024, False),
+    ("pbr_wood_moss", "ph_leaves_forest_ground", 1024, False),
 ]
 src, out, only = sys.argv[1], sys.argv[2], set(sys.argv[3:])
 

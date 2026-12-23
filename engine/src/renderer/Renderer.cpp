@@ -105,7 +105,7 @@ constexpr uint32_t kMaxTextures = Renderer::kMaxTextures;
 // dropped, with one warning. Every pass writes the indices of the items it
 // draws into DrawRefs, one run per (pipeline, material, mesh), and each run is
 // one instanced draw.
-constexpr uint32_t kMaxInstances = 8192;
+constexpr uint32_t kMaxInstances = 16384;
 constexpr uint32_t kMaxMaterials = 4 * kMaxTextures; // one per texture, and three times as many named
 // Each cascade, the prepass, the scene (see-through items twice), the motion pass and
 // each tile of the lamps' shadows may draw every instance once.
@@ -185,6 +185,8 @@ constexpr uint32_t kMatFlipBack = 32;
 constexpr uint32_t kMatMacro = 64;
 constexpr uint32_t kMatNoRepeat = 128;
 constexpr uint32_t kMatSheet = 256;
+constexpr uint32_t kMatGround = 512;
+constexpr uint32_t kMatSway = 1024;
 // GpuInstance::ids.w, as in common/draw.glsl.
 constexpr uint32_t kInstNoAo = 1;
 constexpr uint32_t kInstFleeting = 2;
@@ -607,6 +609,8 @@ struct Renderer::Impl {
     float fogDensity = 0.0f; // per meter; 0 = off
     float exposure = 1.0f;
     float glitch = 0.0f; // composite.frag: a dying eye, 0..1
+    glm::vec3 mist{0.0f}; // density, base height, thinning (setMist)
+    float clock = 0.0f; // seconds, for the wind (frame.lampShadows.y)
     float displayPower = 1.0f; // setBrightness
     float paperWhite = 200.0f; // nits, on an HDR screen: setHdrWhite
     float bloomIntensity = 0.6f;
@@ -3430,8 +3434,15 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
                   (out.tex.w != kWhite ? kMatEmissiveMap : 0u) |
                   (desc.doubleSided && flip ? kMatFlipBack : 0u) |
                   (desc.macro > 0.0f ? kMatMacro : 0u) | (desc.noRepeat ? kMatNoRepeat : 0u) |
-                  (desc.sheet > 1 ? kMatSheet : 0u);
-    out.flags.w = desc.sheet;
+                  (desc.sheet > 1 ? kMatSheet : 0u) | (desc.sway > 0.0f ? kMatSway : 0u);
+    out.flags.w = desc.sway > 0.0f ? std::bit_cast<uint32_t>(desc.sway) : desc.sheet;
+    if (desc.ground[0].valid() && desc.ground[1].valid() && desc.ground[2].valid() &&
+        desc.ground[3].valid()) { // tex then names materials, not textures
+        out.flags.x = kMatGround | kMatNormalMap | kMatOrmMap;
+        out.tex = {desc.ground[0].value, desc.ground[1].value, desc.ground[2].value,
+                   desc.ground[3].value};
+        out.params = {desc.roughness, 0.0f, 1.0f, 1.0f};
+    }
     // Light, dark and back is two cells of the noise: cells are half of macroTile.
     out.flags.y = glm::packHalf2x16(
         glm::vec2(std::clamp(desc.macro, 0.0f, 1.0f), 2.0f / std::max(desc.macroTile, 0.1f)));
@@ -3677,7 +3688,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
                                   : defaultGround,
         0.0f);
     ubo.counts = glm::vec4(static_cast<float>(impl.pointLightCount),
-                           static_cast<float>(impl.shadeBoxCount), 0.0f, 0.0f);
+                           static_cast<float>(impl.shadeBoxCount), impl.mist.x, impl.mist.z);
     for (size_t i = 0; i < impl.shadeBoxCount; ++i) {
         const ShadeBox& box = impl.shadeBoxes[i];
         ubo.shadeMin[i] = glm::vec4(box.min, box.ambient);
@@ -3686,10 +3697,11 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     const float sinceLast =
         std::chrono::duration<float>(recordStart - std::exchange(impl.lastFrame, recordStart))
             .count();
+    impl.clock = std::fmod(impl.clock + std::min(sinceLast, 0.1f), 3600.0f); // for the wind
     impl.lamps->choose({impl.pointLights.data(), impl.pointLightCount}, camera.position,
                        taaView.cut, sinceLast);
     ubo.lampShadows = glm::vec4(1.0f / static_cast<float>(std::max(impl.lamps->capacity(), 1u)),
-                                0.0f, 0.0f, 0.0f);
+                                impl.clock, impl.mist.y, 0.0f);
     for (uint32_t i = 0; i < impl.pointLightCount; ++i) {
         const PointLight& light = impl.pointLights[i];
         ubo.pointPosRadius[i] = glm::vec4(light.position, light.radius);
@@ -3833,6 +3845,10 @@ void Renderer::setPointLights(std::span<const PointLight> lights) {
 void Renderer::setFog(glm::vec3 color, float density) {
     m_impl->fogColor = glm::max(color, glm::vec3(0.0f));
     m_impl->fogDensity = std::max(density, 0.0f);
+}
+
+void Renderer::setMist(float density, float base, float thin) {
+    m_impl->mist = {std::max(density, 0.0f), base, std::clamp(thin, 0.005f, 5.0f)};
 }
 
 bool Renderer::hdr() const { return m_impl->swapchain != nullptr && m_impl->swapchain->hdr(); }

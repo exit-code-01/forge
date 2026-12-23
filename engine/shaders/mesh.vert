@@ -4,6 +4,7 @@
 // from the instance buffer (ADR-038).
 #include "common/draw.glsl"
 #include "common/frame.glsl"
+#include "common/wind.glsl"
 
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
@@ -27,6 +28,7 @@ void main() {
     uint id = drawRefs[gl_InstanceIndex];
     mat4 model = instances[id].model;
     vec4 world = model * vec4(inPosition, 1.0);
+    world.xyz = inTheWind(world.xyz, model[3].xyz, instances[id].ids.x);
     vWorldPos = world.xyz;
     // model = translate * rotate * scale: dividing by the squared scale first
     // makes this the inverse-transpose, right for stretched models too. Unit
@@ -35,7 +37,7 @@ void main() {
                        dot(model[2].xyz, model[2].xyz));
     vWorldNormal = normalize(mat3(model) * (inNormal / max(scale2, vec3(1e-12))));
     vec3 tangent = mat3(model) * inTangent.xyz; // zero when the mesh has none
-    vWorldTangent = vec4(tangent * inversesqrt(max(dot(tangent, tangent), 1e-12)), inTangent.w);
+    vWorldTangent = vec4(tangent * inversesqrt(max(dot(tangent, tangent), 1e-12)), inTangent.w); // (ground: w is a share)
     // Equals the world position for a box that is not turned and has not
     // moved since it was spawned, so neighbouring slabs line up.
     vec3 scale = sqrt(scale2);

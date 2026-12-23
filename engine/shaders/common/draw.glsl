@@ -34,6 +34,9 @@ const uint kMatNoRepeat = 128u;  // projected maps: shuffled patches instead of 
 const uint kMatSheet = 256u;     // the base map holds flags.w x flags.w pictures of a film: the
                                  // instance says which (emissive.r) and how strongly (emissive.g)
 
+const uint kMatGround = 512u;    // open ground: tex names four materials, shared by weight
+const uint kMatSway = 1024u;     // moves in the wind: flags.w = metres at 1 m height (float bits)
+
 layout(std430, set = 0, binding = 3) readonly buffer Instances { GpuInstance instances[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Materials { GpuMaterial materials[]; };
 layout(std430, set = 0, binding = 5) readonly buffer DrawRefs { uint drawRefs[]; };

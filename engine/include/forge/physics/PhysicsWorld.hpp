@@ -149,6 +149,8 @@ public:
     // `ghost` (then only the player and loose things feel it).
     BodyId addWalker(const glm::vec3& center, float radius, float cylinderHalfHeight,
                      bool ghost = true);
+    // A post that never moves (a tree's trunk): an upright capsule.
+    BodyId addPillar(const glm::vec3& center, float radius, float cylinderHalfHeight);
     // Ground from a grid of heights, `count` x `count` samples `cell` metres apart, the first at
     // `corner` (y is added to each), rows along +z. A sample at or below kNoGround is a hole.
     static constexpr float kNoGround = -10000.0f;

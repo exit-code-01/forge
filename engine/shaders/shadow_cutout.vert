@@ -3,6 +3,8 @@
 // shadow.vert for materials with an alpha cutoff: also hands cutout.frag what
 // it needs to find the holes (as mesh.vert does for the scene pass).
 #include "common/draw.glsl"
+#include "common/frame.glsl"
+#include "common/wind.glsl"
 
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
@@ -25,5 +27,6 @@ void main() {
     vProjPos = inPosition * scale + instances[id].anchor.xyz;
     vProjNormal = inNormal / max(scale, vec3(1e-6));
     vMaterial = instances[id].ids.x;
-    gl_Position = push.lightViewProj * (model * vec4(inPosition, 1.0));
+    vec3 world = (model * vec4(inPosition, 1.0)).xyz;
+    gl_Position = push.lightViewProj * vec4(inTheWind(world, model[3].xyz, instances[id].ids.x), 1.0);
 }

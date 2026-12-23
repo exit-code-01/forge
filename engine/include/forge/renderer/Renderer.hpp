@@ -316,6 +316,10 @@ public:
     void setPointLights(std::span<const PointLight> lights);
     // Depth fog: exponential, density per meter (0 disables). color is linear.
     void setFog(glm::vec3 color, float density);
+    // Mist that lies on the ground, on top of the haze and in its colour: `density` per metre at
+    // height `base` (world y), and `thin` = by how much it thins out per metre up (0.2: gone after
+    // some 15 m). density 0 = none.
+    void setMist(float density, float base, float thin);
     // Scene exposure multiplier applied before the ACES tone map (default 1).
     [[nodiscard]] bool hdr() const; // the window shows an HDR picture
     // The player's screen: 1 = as made, above lifts the dark parts, below sinks them.
@@ -464,6 +468,12 @@ struct MaterialDesc {
     // occlusion. With doubleSided its far side shows through the near one. Replaces
     // the alphaCutoff.
     float opacity = 1.0f;
+    // Open ground (world::Ground): four other materials share the surface, by the weights its
+    // mesh carries (uv.x, uv.y, tangent.w, and the rest). Set all four; nothing else here counts
+    // but the factors of roughness and occlusion.
+    std::array<MaterialHandle, 4> ground{};
+    // Moves in the wind: metres at 1 m over its foot (grass 0.08, a tree 0.012). Grows with height.
+    float sway = 0.0f;
     // See-through boxes (the unit cube, stretched): a more solid band this many
     // metres wide along every edge, so that a clear pane can be seen. 0 = none.
     float rim = 0.0f;

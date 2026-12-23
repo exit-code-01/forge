@@ -486,6 +486,16 @@ BodyId PhysicsWorld::addWalker(const glm::vec3& center, float radius, float cyli
     return {id.GetIndexAndSequenceNumber()};
 }
 
+BodyId PhysicsWorld::addPillar(const glm::vec3& center, float radius, float cylinderHalfHeight) {
+    JPH::BodyCreationSettings settings(new JPH::CapsuleShape(cylinderHalfHeight, radius),
+                                       JPH::RVec3(center.x, center.y, center.z),
+                                       JPH::Quat::sIdentity(), JPH::EMotionType::Static,
+                                       layers::kNonMoving);
+    const JPH::BodyID id = m_impl->system->GetBodyInterface().CreateAndAddBody(
+        settings, JPH::EActivation::DontActivate);
+    return {id.GetIndexAndSequenceNumber()};
+}
+
 BodyId PhysicsWorld::addHeightField(const std::vector<float>& heights, uint32_t count, float cell,
                                     const glm::vec3& corner, float friction) {
     std::vector<float> samples(heights);

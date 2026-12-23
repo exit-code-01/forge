@@ -27,6 +27,7 @@
 #include "forge/renderer/VulkanContext.hpp"
 #include "forge/scripting/ScriptEngine.hpp"
 #include "forge/ui/EditorUi.hpp"
+#include "forge/world/World.hpp"
 
 #include <imgui.h>
 
@@ -1236,6 +1237,9 @@ int main() {
         } scripted;
         // ---- UNIT-7 from outside (ADR-046). The body belongs to the third-person view; what it
         // is told to do (forge.body.*) counts in both, or a blow would be a different one.
+        forge::world::Ground ground;
+        forge::world::Scatter scatter;
+        bool worldShown = false;
         sandbox::Body unit(physics);
         sandbox::ChaseCamera chase(physics);
         struct Sight {
@@ -2050,6 +2054,93 @@ int main() {
             t.fields["charge"] = lastThrow.charge;
             t.fields["count"] = lastThrow.count;
             return t;
+        });
+        // ---- Open country (World.hpp): one ground and what grows on it, loaded once, on the way there.
+        // load{ dir=, at=vec3, size=metres (cell 1 m), low=, high=, layers={4 surfaces}, levels=vec3,
+        //       species={ {models={..}, until={..}, shadow=, lean=, trunk=, trunk_high=, shrink=, tint_a=, tint_b=} } }
+        script.expose("world.load", [&](const Args& a) -> Value {
+            const forge::Table& t = a[0].table();
+            if (ground.loaded()) {
+                return true;
+            }
+            forge::world::Ground::Desc d;
+            const std::string dir = t["dir"].text();
+            d.heights = dir + "/height.png";
+            d.cover = dir + "/cover.png";
+            d.corner = t["at"].vector();
+            d.cell = t["cell"].number(1.0f);
+            d.low = t["low"].number();
+            d.high = t["high"].number(100.0f);
+            d.levels = t["levels"].vector(d.levels);
+            if (renderer) {
+                forge::MaterialDesc m;
+                const auto& layers = t["layers"].table().list;
+                for (size_t i = 0; i < 4 && i < layers.size(); ++i) {
+                    m.ground[i] = surfaceOf(layers[i].text()).material;
+                }
+                m.roughness = 1.0f;
+                d.material = renderer->addMaterial(m);
+            }
+            if (!ground.load(d, renderer ? &*renderer : nullptr, physics)) {
+                return false;
+            }
+            std::vector<forge::world::Scatter::Species> species;
+            for (const Value& v : t["species"].table().list) {
+                const forge::Table& s = v.table();
+                forge::world::Scatter::Species one;
+                for (const Value& name : s["models"].table().list) {
+                    const auto it = modelByName.find(name.text());
+                    if (it == modelByName.end()) {
+                        FORGE_WARN("world.load: no model '{}'", name.text());
+                        continue;
+                    }
+                    one.models.push_back(&models[it->second]);
+                }
+                for (const Value& u : s["until"].table().list) {
+                    one.until.push_back(u.number());
+                }
+                one.shadow = s["shadow"].number();
+                one.lean = s["lean"].number();
+                one.trunk = s["trunk"].number();
+                one.trunkHigh = s["trunk_high"].number(3.0f);
+                one.shrink = s["shrink"].number();
+                one.tintA = s["tint_a"].vector(glm::vec3(1.0f));
+                one.tintB = s["tint_b"].vector(one.tintA);
+                species.push_back(std::move(one));
+            }
+            return scatter.load(dir + "/scatter.bin", d.corner, std::move(species), ground, physics);
+        });
+        script.expose("render.set_mist", [&](const Args& a) -> Value { // density at its base, base y, thinning per metre
+            if (renderer) {
+                renderer->setMist(a[0].number(), a[1].number(), a[2].number(0.2f));
+            }
+            return {};
+        });
+        script.expose("world.loaded", [&](const Args&) -> Value { return ground.loaded(); });
+        script.expose("world.show", [&](const Args& a) -> Value { // only drawn where one can see it
+            worldShown = a[0].truth(true);
+            return {};
+        });
+        script.expose("world.height", [&](const Args& a) -> Value { // x, z -> y, or nil
+            const auto h = ground.height(a[0].number(), a[1].number());
+            return h ? Value(*h) : Value();
+        });
+        script.expose("world.normal", [&](const Args& a) -> Value {
+            return ground.normal(a[0].number(), a[1].number());
+        });
+        script.expose("world.cover", [&](const Args& a) -> Value { // x, z, channel 0..3
+            return ground.cover(a[0].number(), a[1].number(), static_cast<int>(a[2].number()));
+        });
+        script.expose("world.trunks", [&](const Args&) -> Value { // {vec3(x, z, radius)...}
+            forge::Table out;
+            for (const glm::vec3& p : scatter.trunks()) {
+                out.list.emplace_back(p);
+            }
+            return out;
+        });
+        script.expose("world.clear", [&](const Args& a) -> Value { // at, radius, species index (1..) or nil
+            return scatter.clear(a[0].vector(), a[1].number(1.0f),
+                                 static_cast<int>(a[2].number(0.0f)) - 1, physics);
         });
         // ---- Machines that walk (Mobs.hpp).
         script.expose("mob.add", [&](const Args& a) -> Value { return mobs.add(a[0].text(), a[1].table()); });
@@ -4080,6 +4171,12 @@ int main() {
                     mr.lastJointOffset = jointOffset;
                     mr.lastDrawn = frameNumber;
                 });
+                if (worldShown && ground.loaded()) {
+                    const forge::world::Eye seen{camPos, camFwd, coneCos, coneSin, farPlane,
+                                                 forge::Renderer::shadowDistance() + 12.0f};
+                    ground.draw(seen, frameItems);
+                    scatter.draw(seen, frameItems);
+                }
                 // Local lights: nearest-first to the camera, capped.
                 frameLights.clear();
                 for (const auto& [id, light] : lights) {

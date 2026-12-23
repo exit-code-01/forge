@@ -148,6 +148,8 @@ void MaterialLibrary::set(Section& section, const std::string& where, const std:
         readNumber(section.alphaCutoff);
     } else if (key == "opacity") {
         readNumber(section.opacity);
+    } else if (key == "sway") {
+        readNumber(section.sway);
     } else if (key == "rim") {
         readNumber(section.rim);
     } else if (key == "double_sided") {
@@ -193,6 +195,7 @@ forge::MaterialDesc MaterialLibrary::describe(const Section& section,
     desc.backNormal = section.backNormal;
     desc.opacity = section.opacity.value_or(file != nullptr ? file->opacity : 1.0f);
     desc.rim = section.rim;
+    desc.sway = section.sway;
     desc.baseColor =
         map(section.base, desc.alphaCutoff > 0.0f ? TextureKind::Cutout : TextureKind::Color,
             desc.baseColor, desc.alphaCutoff);

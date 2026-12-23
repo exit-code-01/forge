@@ -19,7 +19,8 @@ layout(set = 0, binding = 0) uniform FrameData {
     vec4 fogColor;       // rgb: linear fog color, a: density per meter (0 = off)
     vec4 ambientSky;     // rgb: irradiance-ish tint for normals pointing up
     vec4 ambientGround;  // rgb: same, for normals pointing down
-    vec4 counts;         // x: number of active point lights, y: of shade boxes
+    vec4 counts;         // x: number of active point lights, y: of shade boxes,
+                         // z: ground mist per metre at its base, w: how it thins out upward
     vec4 pointPosRadius[kMaxPointLights]; // xyz: world position, w: radius
     vec4 pointColor[kMaxPointLights];     // rgb * HDR intensity, a: its shadows (LampShadows::code)
     // Sky (ADR-030), read by sky.frag.
@@ -38,7 +39,8 @@ layout(set = 0, binding = 0) uniform FrameData {
     mat4 prevViewProj;   // world -> clip in the last frame, without its jitter
     vec4 jitter;         // xy: how far this frame's picture is shifted, in pixels, z: a different
                          // number in each frame, 0..1, w: 1 = frames are averaged over time
-    vec4 lampShadows;    // x: 1 / how many lights have a row of tiles in the shadow image
+    vec4 lampShadows;    // x: 1 / how many lights have a row of tiles in the shadow image,
+                         // y: seconds, for the wind, z: height of the mist's base
     // Rooms the open sky does not reach (ADR-038), read by mesh.frag.
     vec4 shadeMin[kMaxShadeBoxes]; // xyz: world corner, w: share of the ambient light inside
     vec4 shadeMax[kMaxShadeBoxes]; // xyz: world corner, w: metres over which it fades outside

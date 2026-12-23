@@ -46,6 +46,8 @@ add_library(forge_engine STATIC
     src/platform/DisplayHdr.cpp
     src/platform/Input.cpp
     src/physics/PhysicsWorld.cpp
+    src/world/Ground.cpp
+    src/world/Scatter.cpp
     src/assets/MeshLoader.cpp
     src/assets/ImageLoader.cpp
     src/assets/GltfLoader.cpp
