@@ -111,6 +111,13 @@ chk("and there is a way through it now", function()
     return p ~= nil and #p > 0, p and #p
 end)
 
+-- the drum legs
+act(function() local m = PACK.mem() m.plans.drum, m.hearts.winch, m.made.drum, m.legs = true, true, true, "drum" noFoes() local r = HOOK.rings[1] go(r.at, 0, 9) forge.player.set_yaw(0, 24) end) wait(0.8)
+chk("a ring in sight can be hooked", function() local t = HOOK.target() return t == HOOK.rings[1], t and t.name end)
+act(function() mem.y = forge.player.position().y mem.ok = HOOK.throw() end)
+untilC("the hook pulls one up", function() return mem.ok and forge.player.position().y > mem.y + 3 end, 3)
+untilC("and lets go", function() return not HOOK.pulling() end, 3)
+
 -- dying, saving
 act(function() go(D.places.mill, 0, 6) PACK.mem().have.scrap = 4 end) wait(0.6)
 act(function() COMBAT.mem().hull = 5 mem.r = COMBAT.take(30, forge.player.position() + vec3(2, 0, 0)) end)

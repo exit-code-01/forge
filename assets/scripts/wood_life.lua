@@ -466,6 +466,10 @@ function W.dress()
     end
     forge.nav.finish()
     COMBAT.onPulse = W.pulsed
+    -- rings for the hook: up to things one sees from elsewhere
+    for _, r in ipairs({ { P.lookout, 0, 0, 5.6, 0, 1.0, 5.2 }, { P.mill, 10.2, 0, 5.4, 6, 0, 5.4 }, { P.moth, 4.8, 0, 3.8, 2.2, 0, 3.6 }, { P.station, -6.4, -5, 4.6, -3, -5, 5.0 } }) do
+        HOOK.ring({ at = off(r[1], r[2], r[3], r[4]), land = off(r[1], r[5], r[6], r[7] + 0.95) })
+    end
 end
 W.SPOTS = { -- kind, how many, x, z, a plan with it
     { "scrap", 2, P.mill.x + 9, P.mill.z + 6 }, { "wire", 2, P.mill.x - 8, P.mill.z - 7 }, { "scrap", 3, P.mill.x - 14, P.mill.z + 9 }, { "glass", 1, P.nursery.x + 12, P.nursery.z + 14 }, { "glass", 1, P.nursery.x - 14, P.nursery.z + 9 },

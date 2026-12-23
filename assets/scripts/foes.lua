@@ -176,7 +176,7 @@ function F.damage(id, dmg, how)
     if f.hull <= 0 then dies(f, how) return "dead" end
     forge.mob.shove(f.name, dir * (how.push or 0))
     if (how.stagger or 0) > 0 then F.stagger(id, how.stagger)
-    elseif f.kind == "lopper" and f.state ~= "leap" then F.stagger(id, 0.28) end
+    elseif f.kind == "lopper" and f.state ~= "leap" then F.stagger(id, 0.62) end -- (long enough for the next blow)
     return "hit"
 end
 

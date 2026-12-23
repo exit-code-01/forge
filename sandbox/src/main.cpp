@@ -1980,6 +1980,21 @@ int main() {
             }
             return ok;
         });
+        script.expose("body.model", [&](const Args& a) -> Value { // other legs, the same clips
+            const auto it = modelByName.find(a[0].text());
+            if (!scene.alive(unitEntity) || it == modelByName.end() || !models[it->second].skeleton) {
+                return false;
+            }
+            auto& mr = scene.get<MeshRendererC>(unitEntity);
+            if (mr.model != it->second) {
+                mr.model = it->second;
+                scene.get<AnimatorC>(unitEntity).animator =
+                    forge::anim::Animator(models[it->second].skeleton, models[it->second].clips);
+                unit.unbind();
+                unit.warp(glm::radians(player.yaw));
+            }
+            return true;
+        });
         script.expose("body.stop", [&](const Args& a) -> Value {
             if (auto* an = unitAnimator()) {
                 unit.stop(*an, a[0].number(0.18f));
@@ -2564,9 +2579,10 @@ int main() {
                     if (level > 0.3f) {
                         const float by = 1.0f - std::exp2(-dtReal / 0.07f);
                         const float yaw = glm::degrees(std::atan2(to.x, -to.z));
-                        const float pitch = std::clamp(
-                            glm::degrees(std::atan2(to.y, level)) - (sight.third ? 7.0f : 0.0f),
-                            -50.0f, 40.0f);
+                        // From behind the shoulder one looks over both, not down on the nearer one.
+                        const float slope = glm::degrees(std::atan2(to.y, level));
+                        const float pitch = sight.third ? std::clamp(0.35f * slope - 6.0f, -20.0f, 14.0f)
+                                                        : std::clamp(slope, -50.0f, 40.0f);
                         player.yaw += std::remainder(yaw - player.yaw, 360.0f) * by;
                         player.pitch += (pitch - player.pitch) * by;
                     }

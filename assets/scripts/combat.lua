@@ -359,7 +359,7 @@ function C.update(dt, pp)
                 if t > cut then
                     chainT = 0.45
                     if wants.dodge or wants.strike then act = nil
-                    elseif wish() and t > cut + 0.08 then act = nil forge.body.stop(0.2) end
+                    elseif wish() and t > cut + 0.08 then act = nil forge.body.stop(0.2) end -- (walking on cuts the rest short)
                 end
             end
         elseif k == "charge" then
