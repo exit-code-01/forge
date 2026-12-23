@@ -65,11 +65,14 @@ function W.stand(p, up) return vec3(p.x, W.y(p.x, p.z) + (up or 1.0), p.z) end
 -- ---- light and mist: a pale autumn morning; the mist goes with the lamps ------------------------------------
 local shown = nil
 function W.dark() local n = 0 for _ in pairs(WOOD_MEM.lamps) do n = n + 1 end return n end
+local function mix(a, b, k) return a * (1 - k) + b * k end
+local late = 0.0 -- 0 the pale morning .. 1 evening: it comes while one sits by the stove (W.sit)
 local function mood(k) -- k: 0 all lamps burn .. 1 all dark
-    forge.render.set_light(vec3(5.2, 4.3, 3.1) * (0.75 + 0.45 * k), vec3(0.62, 0.42, 0.52))
-    forge.render.set_sky({ zenith = vec3(0.20, 0.28, 0.42), horizon = vec3(0.70, 0.68, 0.62), ground = vec3(0.10, 0.11, 0.09), sun_size = 1.6, sun_intensity = 5.0, sun_halo = 0.5 })
-    forge.render.set_ambient(vec3(0.36, 0.42, 0.48), vec3(0.10, 0.10, 0.07))
-    forge.render.set_fog(vec3(0.46, 0.49, 0.50), 0.0075 - 0.0035 * k)
+    local e = late * late * (3 - 2 * late)
+    forge.render.set_light(mix(vec3(5.2, 4.3, 3.1) * (0.75 + 0.45 * k), vec3(2.3, 0.95, 0.34), e), mix(vec3(0.62, 0.42, 0.52), vec3(-0.80, 0.20, 0.45), e))
+    forge.render.set_sky({ zenith = mix(vec3(0.20, 0.28, 0.42), vec3(0.035, 0.055, 0.13), e), horizon = mix(vec3(0.70, 0.68, 0.62), vec3(0.52, 0.24, 0.13), e), ground = vec3(0.10, 0.11, 0.09) * (1 - 0.7 * e), sun_size = 1.6, sun_intensity = 5.0, sun_halo = 0.5 })
+    forge.render.set_ambient(mix(vec3(0.36, 0.42, 0.48), vec3(0.085, 0.11, 0.19), e), mix(vec3(0.10, 0.10, 0.07), vec3(0.03, 0.025, 0.025), e))
+    forge.render.set_fog(mix(vec3(0.46, 0.49, 0.50), vec3(0.155, 0.125, 0.145), e), 0.0075 - 0.0035 * k)
     local mine = PACK and PACK.wears("lantern") and 0.5 or 1.0 -- (it keeps off whoever carries one)
     forge.render.set_mist((0.050 * (1 - k) + 0.004) * mine, -4.0, 0.16)
     forge.render.set_view_distance(340 + 160 * k)
@@ -97,8 +100,10 @@ LAND.define({ id = "wood",
     tube = function(from) return W.tube and W.tube(from) end,
     update = function(dt, pp)
         local want = W.dark() / 3
-        if math.abs(want - shown) > 0.001 then
+        local hour = W.evening or 0
+        if math.abs(want - shown) > 0.001 or math.abs(hour - late) > 0.001 then
             shown = shown + (want > shown and 1 or -1) * math.min(dt * 0.12, math.abs(want - shown))
+            late = late + (hour > late and 1 or -1) * math.min(dt * 0.085, math.abs(hour - late)) -- (some twelve seconds)
             mood(shown)
         end
         if W.update then W.update(dt, pp) end

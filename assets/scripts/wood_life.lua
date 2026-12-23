@@ -507,7 +507,20 @@ function W.unplug()
     W.knocks = 0.0
     VAULT.autosave()
 end
-function W.sit() W.evening = (W.evening or 0) > 0.5 and 0 or 1 W.say(M().home.wren and "hw.music" or "hb.2") end
+function W.sit() -- in the chair by the stove: the light goes, or comes back
+    W.evening = (W.evening or 0) > 0.5 and 0 or 1
+    W.seated = 0.0
+    if W.evening == 1 then W.say(M().home.wren and "hw.music" or "hb.2") end
+end
+local function sitting(dt) -- one looks out of the door for as long as the light takes
+    W.seated = W.seated + dt
+    local c = off(S, -3.0, -6.9, 1.25)
+    local t = W.seated
+    local v = forge.player.velocity()
+    if t > 13 or t > 1.0 and v:length() > 0.8 then W.seated = nil forge.hud.set_bars(0) return end
+    forge.hud.set_bars(math.min(t, 1) * 0.5)
+    forge.camera.shot(vec3(c.x, c.y + 0.02 * math.sin(t * 0.8), c.z + 0.6), vec3(c.x + 2.5 + 0.12 * t, c.y + 0.25, c.z - 9), 58)
+end
 
 -- ---- every frame ----------------------------------------------------------------------------------------------------------------------------------
 function W.update(dt, pp)
@@ -526,6 +539,7 @@ function W.update(dt, pp)
     updateDrops(dt, pp)
     updateTill(dt)
     gestures()
+    if W.seated then sitting(dt) end
     if pp.y - 0.9 < D.water - 1.15 and not CINEMA.active then VAULT.respawn("water", D.water) return end -- the lake is deep
     -- the lamps breathe; the one in the hollow turns
     for _, l in ipairs(W.LAMPS) do
@@ -536,7 +550,8 @@ function W.update(dt, pp)
         end
     end
     forge.render.light("wood_stove", off(S, -4.6, -7.0, 0.8), vec3(7, 3.0, 0.8) * (0.8 + 0.2 * math.sin(m.clock * 7.3)) * (m.talk.bram and 1 or 0.15), 7)
-    if m.home.wren then forge.render.light("wood_string", off(S, 1, -5.4, 2.8), vec3(5.0, 3.4, 1.6), 9) end
+    local late = W.evening == 1 and 1.6 or 1.0
+    if m.home.wren then forge.render.light("wood_string", off(S, 1, -5.4, 2.8), vec3(5.0, 3.4, 1.6) * late, 9 * late) end
     -- the lake cabin: stones in the basket
     if m.stones < 3 and flat(pp, P.cabin_lake) < 30 then
         local n, b = 0, off(P.cabin_lake, 3.4, -1.6)
@@ -644,6 +659,6 @@ function W.load(text)
         elseif WOOD_MEM[k] ~= nil or k == "asked" or k == "greeted" or k == "crossed" then WOOD_MEM[k] = value(v) end
     end
 end
-function W.reset() WOOD_MEM = fresh() speaking, trail = nil, nil guide.s, guide.shown = 6, 0 W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil BOSS.reset() end
+function W.reset() WOOD_MEM = fresh() speaking, trail = nil, nil guide.s, guide.shown = 6, 0 W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil W.evening, W.seated = 0, nil BOSS.reset() end
 W.tube = function(from) return from and flat(from, P.yard) < 40 and REBORN.tubes.wood_gate or REBORN.tubes.wood end
 quests()
