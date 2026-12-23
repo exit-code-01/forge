@@ -2047,8 +2047,8 @@ int main() {
                 }
                 for (const std::string& name : pressed) {
                     if (name == "stats") {
-                        FORGE_INFO("book: map {:.3f} ms, {} pieces", book.mapMs(),
-                                   book.mapDrawn());
+                        FORGE_INFO("book: map {:.3f} ms, lines made anew {:.3f} ms, {} pieces",
+                                   book.mapMs(), book.redrawMs(), book.mapDrawn());
                     } else if (book.isOpen()) {
                         book.key(name);
                         bookTookKeys = true;

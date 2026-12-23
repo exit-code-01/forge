@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -21,68 +22,96 @@ namespace {
 
 constexpr float kDrawSeconds = 0.7f;
 
-// Writes soft-edged lines into a draw list, in batches.
+// Writes soft-edged lines into a mesh of its own, in batches small enough for
+// 16-bit indices: thin lines are three rows of vertices, wide ones four.
 class Pen {
 public:
-    Pen(ImDrawList* d, float pixel) : m_d(d), m_px(pixel), m_uv(ImGui::GetFontTexUvWhitePixel()) {}
-    ~Pen() { end(); }
-    Pen(const Pen&) = delete;
-    Pen& operator=(const Pen&) = delete;
+    Pen(Book::Mesh& mesh, float pixel)
+        : m_mesh(mesh), m_px(pixel), m_uv(ImGui::GetFontTexUvWhitePixel()) {
+        m_mesh.v.clear();
+        m_mesh.i.clear();
+        m_mesh.batches.clear();
+    }
 
     void line(ImVec2 a, ImVec2 b, ImU32 ca, ImU32 cb, float width) {
-        float dx = b.x - a.x;
-        float dy = b.y - a.y;
+        const float dx = b.x - a.x;
+        const float dy = b.y - a.y;
         const float len2 = dx * dx + dy * dy;
         if (len2 < 1e-6f) {
             return;
         }
-        if (m_left == 0) {
-            end();
-            m_d->PrimReserve(kBatch * 18, kBatch * 8);
-            m_left = kBatch;
-        }
-        --m_left;
         const float inv = 1.0f / std::sqrt(len2);
         const float nx = -dy * inv;
         const float ny = dx * inv;
-        const float in = std::max(width - m_px, 0.0f) * 0.5f;
-        const float out = in + m_px;
         const ImU32 za = ca & ~IM_COL32_A_MASK;
         const ImU32 zb = cb & ~IM_COL32_A_MASK;
-        const auto base = static_cast<ImDrawIdx>(m_d->_VtxCurrentIdx);
+        const bool thin = width <= 1.6f;
+        const int across = thin ? 3 : 4;
+        if (m_mesh.batches.empty() || m_mesh.batches.back().vertices > 60000) {
+            m_mesh.batches.push_back({0, 0});
+        }
+        Book::Mesh::Batch& batch = m_mesh.batches.back();
+        const auto base = static_cast<uint16_t>(batch.vertices);
         const auto v = [&](ImVec2 p, float off, ImU32 c) {
-            m_d->PrimWriteVtx({p.x + nx * off, p.y + ny * off}, m_uv, c);
+            m_mesh.v.push_back({{p.x + nx * off, p.y + ny * off}, m_uv, c});
         };
-        v(a, out, za);
-        v(a, in, ca);
-        v(a, -in, ca);
-        v(a, -out, za);
-        v(b, out, zb);
-        v(b, in, cb);
-        v(b, -in, cb);
-        v(b, -out, zb);
-        for (int i = 0; i < 3; ++i) {
-            const int q[6] = {i, i + 1, i + 5, i, i + 5, i + 4};
-            for (const int k : q) {
-                m_d->PrimWriteIdx(static_cast<ImDrawIdx>(base + k));
+        if (thin) {
+            const float out = std::max(width, m_px);
+            v(a, out, za);
+            v(a, 0.0f, ca);
+            v(a, -out, za);
+            v(b, out, zb);
+            v(b, 0.0f, cb);
+            v(b, -out, zb);
+        } else {
+            const float in = std::max(width - m_px, 0.0f) * 0.5f;
+            const float out = in + m_px;
+            v(a, out, za);
+            v(a, in, ca);
+            v(a, -in, ca);
+            v(a, -out, za);
+            v(b, out, zb);
+            v(b, in, cb);
+            v(b, -in, cb);
+            v(b, -out, zb);
+        }
+        const size_t at = m_mesh.i.size();
+        m_mesh.i.resize(at + static_cast<size_t>(across - 1) * 6);
+        uint16_t* out = m_mesh.i.data() + at;
+        for (int k = 0; k + 1 < across; ++k) {
+            const int q[6] = {k, k + 1, k + across + 1, k, k + across + 1, k + across};
+            for (const int n : q) {
+                *out++ = static_cast<uint16_t>(base + n);
             }
         }
-    }
-
-    void end() {
-        if (m_left > 0) {
-            m_d->PrimUnreserve(m_left * 18, m_left * 8);
-            m_left = 0;
-        }
+        batch.vertices += across * 2;
+        batch.indices += (across - 1) * 6;
     }
 
 private:
-    static constexpr int kBatch = 1024;
-    ImDrawList* m_d;
+    Book::Mesh& m_mesh;
     float m_px;
     ImVec2 m_uv;
-    int m_left = 0;
 };
+
+// The mesh onto the draw list, as it stands.
+void stamp(ImDrawList* d, const Book::Mesh& mesh) {
+    const ImDrawVert* v = mesh.v.data();
+    const uint16_t* i = mesh.i.data();
+    for (const Book::Mesh::Batch& b : mesh.batches) {
+        d->PrimReserve(b.indices, b.vertices);
+        const auto base = static_cast<ImDrawIdx>(d->_VtxCurrentIdx);
+        std::memcpy(d->_VtxWritePtr, v, static_cast<size_t>(b.vertices) * sizeof(ImDrawVert));
+        for (int k = 0; k < b.indices; ++k) {
+            d->_IdxWritePtr[k] = static_cast<ImDrawIdx>(base + i[k]);
+        }
+        d->_VtxWritePtr += b.vertices;
+        d->_IdxWritePtr += b.indices;
+        d->_VtxCurrentIdx += static_cast<unsigned int>(b.vertices);
+        v += b.vertices;
+        i += b.indices;
+    }
+}
 
 // A soft round of light: full in the middle, nothing at the edge.
 void haze(ImDrawList* d, ImVec2 c, float radius, ImU32 colour) {
@@ -247,6 +276,7 @@ void Book::build(Sheet& s, const std::string& fog) {
     s.fog = fog;
     s.built = true;
     s.pieces.clear();
+    m_mesh.sheet = nullptr; // new fog: draw afresh
     std::vector<float> seen;
     for (const auto& [kind, points] : s.lines) {
         float along = 0.0f;
@@ -376,8 +406,15 @@ void Book::drawSheet(ImDrawList* d, const Rect& r, Sheet& s) {
     const float y0 = r.y - 8.0f;
     const float x1 = r.x + r.w + 8.0f;
     const float y1 = r.y + r.h + 8.0f;
+    // While nothing moves, the lines of the last frame are stamped down again.
+    const std::array<float, 8> view{off.x, off.y, scale, r.x, r.y, r.w, r.h, pixel};
+    const bool still = m_drawT >= kDrawSeconds && m_alpha >= 1.0f;
+    if (still && m_mesh.sheet == &s && m_mesh.view == view) {
+        stamp(d, m_mesh);
+    } else {
+    const auto begun = std::chrono::steady_clock::now();
     int drawn = 0;
-    Pen pen(d, pixel);
+    Pen pen(m_mesh, pixel);
     for (const Piece& piece : s.pieces) {
         ImVec2 p = screen(piece.a);
         ImVec2 q = screen(piece.b);
@@ -450,8 +487,13 @@ void Book::drawSheet(ImDrawList* d, const Rect& r, Sheet& s) {
             break;
         }
     }
-    pen.end();
+    stamp(d, m_mesh);
     m_mapDrawn = drawn;
+    m_redrawMs =
+        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - begun).count();
+    m_mesh.sheet = still ? &s : nullptr;
+    m_mesh.view = view;
+    }
 
     // the names: on a shade of their own, and lifted clear of any sign on them
     std::vector<Rect> written;

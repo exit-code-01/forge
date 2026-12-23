@@ -11,6 +11,7 @@
 
 #include <imgui.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -24,6 +25,18 @@ class GameUi;
 
 class Book {
 public:
+    // The map's lines as last made: stamped again while nothing moves.
+    struct Mesh {
+        struct Batch {
+            int vertices, indices;
+        };
+        std::vector<ImDrawVert> v;
+        std::vector<uint16_t> i; // from their batch's first vertex
+        std::vector<Batch> batches;
+        const void* sheet = nullptr; // whose it is, if it may be used again
+        std::array<float, 8> view{};
+    };
+
     Book(forge::ScriptEngine& script, const GameUi& ui) : m_script(script), m_ui(ui) {}
 
     // Every <folder>/<sheet>.map, once.
@@ -40,8 +53,10 @@ public:
     void key(const std::string& name);
     void draw(ImDrawList* draw, ImVec2 display, float dt);
 
-    // The map's CPU time (running mean) and how many pieces of line it last drew.
+    // The map's CPU time (running mean), the lines' share the last time they were made
+    // anew (not stamped), and how many pieces of line that was.
     [[nodiscard]] float mapMs() const { return m_mapMs; }
+    [[nodiscard]] float redrawMs() const { return m_redrawMs; }
     [[nodiscard]] int mapDrawn() const { return m_mapDrawn; }
 
 private:
@@ -153,7 +168,8 @@ private:
     bool m_follow = true; // scroll to the selection
     bool m_dragging = false;
     Rect m_mapRect;
-    float m_mapMs = 0.0f;
+    Mesh m_mesh;
+    float m_mapMs = 0.0f, m_redrawMs = 0.0f;
     int m_mapDrawn = 0;
 };
 
