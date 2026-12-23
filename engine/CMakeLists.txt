@@ -56,6 +56,7 @@ add_library(forge_engine STATIC
     src/audio/Audio.cpp
     src/renderer/VulkanContext.cpp
     src/renderer/VulkanDevice.cpp
+    src/renderer/DxgiPresent.cpp
     src/renderer/VulkanSwapchain.cpp
     src/renderer/VulkanBuffer.cpp
     src/renderer/VulkanTexture.cpp
@@ -105,7 +106,7 @@ target_link_libraries(forge_engine
         glm::glm        # math types will appear in the public API
 )
 if(WIN32)
-    target_link_libraries(forge_engine PRIVATE dxgi) # is the screen in HDR? (ADR-040)
+    target_link_libraries(forge_engine PRIVATE dxgi d3d11) # HDR screens (ADR-040, ADR-043)
 endif()
 
 # Dev convenience, NOT in ALL: recompiles GLSL -> .spv in the SOURCE tree

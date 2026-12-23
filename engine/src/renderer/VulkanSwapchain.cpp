@@ -1,5 +1,6 @@
 // engine/src/renderer/VulkanSwapchain.cpp
 #include "VulkanSwapchain.hpp"
+#include "DxgiPresent.hpp"
 #include "VulkanDevice.hpp"
 #include "forge/core/Log.hpp"
 
@@ -42,8 +43,9 @@ VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& caps, uint32_t width, ui
 
 } // namespace
 
-VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surface, uint32_t width,
-                                 uint32_t height, bool vsync, bool hdr)
+VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, GLFWwindow* window,
+                                 VkSurfaceKHR surface, uint32_t width, uint32_t height, bool vsync,
+                                 bool hdr)
     : m_device(device.device()) {
     VkSurfaceCapabilitiesKHR caps{};
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical(), surface, &caps);
@@ -54,6 +56,22 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
     m_extent = chooseExtent(caps, width, height);
     if (m_extent.width == 0 || m_extent.height == 0) {
         throw SwapchainRetry("surface is 0x0 (minimised)");
+    }
+
+    if (hdr && !m_hdr) { // the screen may still take it, only not from this driver (ADR-043)
+        m_dxgi = DxgiPresent::create(device, window, m_extent, vsync);
+    }
+    if (m_dxgi != nullptr) {
+        m_hdr = true;
+        m_format = DxgiPresent::kFormat;
+        m_presentMode = vsync ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
+        for (uint32_t i = 0; i < DxgiPresent::kImages; ++i) {
+            m_images.push_back(m_dxgi->image(i));
+        }
+        makeViews();
+        FORGE_INFO("swapchain: {}x{}, {} images, R16G16B16A16_SFLOAT, HDR, through DXGI, {}",
+                   m_extent.width, m_extent.height, m_images.size(), vsync ? "FIFO" : "MAILBOX");
+        return;
     }
 
     uint32_t imageCount = caps.minImageCount + 1;
@@ -115,8 +133,19 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
     m_images.resize(actualCount);
     vkGetSwapchainImagesKHR(m_device, m_swapchain, &actualCount, m_images.data());
 
-    m_views.resize(actualCount);
-    for (uint32_t i = 0; i < actualCount; ++i) {
+    makeViews();
+
+    FORGE_INFO("swapchain: {}x{}, {} images, format {}, {}", m_extent.width, m_extent.height,
+               actualCount,
+               m_hdr                                 ? "R16G16B16A16_SFLOAT, HDR"
+               : m_format == VK_FORMAT_B8G8R8A8_SRGB ? "B8G8R8A8_SRGB"
+                                                     : "fallback",
+               m_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "FIFO");
+}
+
+void VulkanSwapchain::makeViews() {
+    m_views.resize(m_images.size());
+    for (size_t i = 0; i < m_images.size(); ++i) {
         VkImageViewCreateInfo viewInfo{};
         viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         viewInfo.image = m_images[i];
@@ -127,13 +156,51 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
             throw std::runtime_error("vkCreateImageView failed for swapchain image");
         }
     }
+}
 
-    FORGE_INFO("swapchain: {}x{}, {} images, format {}, {}", m_extent.width, m_extent.height,
-               actualCount,
-               m_hdr                                 ? "R16G16B16A16_SFLOAT, HDR"
-               : m_format == VK_FORMAT_B8G8R8A8_SRGB ? "B8G8R8A8_SRGB"
-                                                     : "fallback",
-               m_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "FIFO");
+VkResult VulkanSwapchain::acquire(VkSemaphore available, uint32_t& index) {
+    if (m_dxgi != nullptr) {
+        index = m_dxgi->acquire();
+        return VK_SUCCESS;
+    }
+    return vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX, available, VK_NULL_HANDLE,
+                                 &index);
+}
+
+VkSemaphoreSubmitInfo VulkanSwapchain::waitFor(VkSemaphore available, uint32_t index) const {
+    VkSemaphoreSubmitInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    info.semaphore = m_dxgi != nullptr ? m_dxgi->fence() : available;
+    info.value = m_dxgi != nullptr ? m_dxgi->freeAt(index) : 0;
+    info.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    return info;
+}
+
+VkSemaphoreSubmitInfo VulkanSwapchain::signals(VkSemaphore finished) {
+    VkSemaphoreSubmitInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    info.semaphore = m_dxgi != nullptr ? m_dxgi->fence() : finished;
+    info.value = m_dxgi != nullptr ? m_dxgi->drawnAt() : 0;
+    info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    return info;
+}
+
+VkResult VulkanSwapchain::present(VkQueue queue, VkSemaphore finished, uint32_t index) {
+    if (m_dxgi != nullptr) {
+        return m_dxgi->present(index) ? VK_SUCCESS : VK_ERROR_OUT_OF_DATE_KHR;
+    }
+    VkPresentInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &finished;
+    info.swapchainCount = 1;
+    info.pSwapchains = &m_swapchain;
+    info.pImageIndices = &index;
+    return vkQueuePresentKHR(queue, &info);
+}
+
+VkImageLayout VulkanSwapchain::finalLayout() const {
+    return m_dxgi != nullptr ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 }
 
 VulkanSwapchain::~VulkanSwapchain() {

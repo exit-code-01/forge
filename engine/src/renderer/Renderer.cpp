@@ -608,6 +608,7 @@ struct Renderer::Impl {
     float exposure = 1.0f;
     float glitch = 0.0f; // composite.frag: a dying eye, 0..1
     float displayPower = 1.0f; // setBrightness
+    float paperWhite = 200.0f; // nits, on an HDR screen: setHdrWhite
     float bloomIntensity = 0.6f;
     Sky sky; // ADR-030; defaults = the indoor facility sky
     // Ambient override (ADR-033): weight 0 = the key-derived default.
@@ -1800,8 +1801,8 @@ bool Renderer::Impl::recreateSwapchain() {
     swapchain.reset(); // old swapchain must die before the surface is reused
 
     try {
-        swapchain = std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height,
-                                                      vsync, wantHdr);
+        swapchain = std::make_unique<VulkanSwapchain>(*device, window.nativeHandle(), surface,
+                                                      extent.width, extent.height, vsync, wantHdr);
     } catch (const SwapchainRetry& e) {
         // Pending rebuild: no swapchain, no targets; drawFrame skips frames
         // (this returns false) until a later attempt succeeds.
@@ -2715,7 +2716,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         .source = texelOf(litExtent(), taaOn() && !settings.showAo ? kTaaSharpening : 0.0f),
         // (FXAA reads 8 bits: nothing above white gets that far)
         .display = glm::vec4(
-            swapchain->hdr() && !fxaaOn() ? std::max(screen.peak / screen.white, 1.0f) : 1.0f,
+            swapchain->hdr() && !fxaaOn() ? std::max(screen.peak / paperWhite, 1.0f) : 1.0f,
             glitch,
             // The glitch's clock: it only steps, so wrapping every ten minutes does not show.
             glitch > 0.0f
@@ -2762,7 +2763,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         vkCmdBeginRendering(cmd, &info);
         setArea(windowSize);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hdrScalePipeline);
-        const PostPush push{.params = glm::vec4(screen.white / 80.0f, 0.0f, 0.0f, 0.0f)};
+        const PostPush push{.params = glm::vec4(paperWhite / 80.0f, 0.0f, 0.0f, 0.0f)};
         vkCmdPushConstants(cmd, postLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PostPush),
                            &push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -2772,7 +2773,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
 
     // Hand the image to the presentation engine.
     transitionImage(cmd, swapchain->image(imageIndex), VK_IMAGE_ASPECT_COLOR_BIT,
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, swapchain->finalLayout(),
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
                     VK_ACCESS_2_NONE);
@@ -3006,7 +3007,8 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     m_impl->wantHdr =
         config.hdr == HdrUse::Force || (config.hdr == HdrUse::Auto && m_impl->screen.on);
     m_impl->swapchain = std::make_unique<VulkanSwapchain>(
-        *m_impl->device, m_impl->surface, extent.width, extent.height, true, m_impl->wantHdr);
+        *m_impl->device, window.nativeHandle(), m_impl->surface, extent.width, extent.height, true,
+        m_impl->wantHdr);
     FORGE_INFO("screen: HDR {} in the system, white {:.0f} nits, peak {:.0f} nits; picture in {}",
                m_impl->screen.on ? "on" : "off", m_impl->screen.white, m_impl->screen.peak,
                m_impl->swapchain->hdr() ? "HDR" : "SDR");
@@ -3524,8 +3526,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
 
     uint32_t imageIndex = 0;
     const VkResult acquire =
-        vkAcquireNextImageKHR(dev, impl.swapchain->handle(), UINT64_MAX, impl.imageAvailable[frame],
-                              VK_NULL_HANDLE, &imageIndex);
+        impl.swapchain->acquire(impl.imageAvailable[frame], imageIndex);
     impl.stats.waitMs = msSince(waitStart);
     const auto recordStart = Clock::now();
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -3535,7 +3536,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
         return;
     }
     if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
-        throw std::runtime_error("vkAcquireNextImageKHR failed");
+        throw std::runtime_error("acquiring a swapchain image failed");
     }
 
     // The fence proved the GPU is done with this frame slot — its UBO is
@@ -3751,14 +3752,10 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
         impl.lastJoints.clear();
     }
 
-    VkSemaphoreSubmitInfo waitInfo{};
-    waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    waitInfo.semaphore = impl.imageAvailable[frame];
-    waitInfo.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkSemaphoreSubmitInfo signalInfo{};
-    signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    signalInfo.semaphore = impl.renderFinished[imageIndex];
-    signalInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    const VkSemaphoreSubmitInfo waitInfo =
+        impl.swapchain->waitFor(impl.imageAvailable[frame], imageIndex);
+    const VkSemaphoreSubmitInfo signalInfo =
+        impl.swapchain->signals(impl.renderFinished[imageIndex]);
     VkCommandBufferSubmitInfo cmdInfo{};
     cmdInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
     cmdInfo.commandBuffer = cmd;
@@ -3779,21 +3776,14 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     impl.stats.recordMs = msSince(recordStart);
     const auto presentStart = Clock::now();
 
-    const VkSwapchainKHR swapchainHandle = impl.swapchain->handle();
-    VkPresentInfoKHR present{};
-    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    present.waitSemaphoreCount = 1;
-    present.pWaitSemaphores = &impl.renderFinished[imageIndex];
-    present.swapchainCount = 1;
-    present.pSwapchains = &swapchainHandle;
-    present.pImageIndices = &imageIndex;
-    const VkResult presented = vkQueuePresentKHR(impl.device->presentQueue(), &present);
+    const VkResult presented = impl.swapchain->present(
+        impl.device->presentQueue(), impl.renderFinished[imageIndex], imageIndex);
     impl.stats.presentMs = msSince(presentStart);
     if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR ||
         acquire == VK_SUBOPTIMAL_KHR) {
         impl.needRecreate = true; // rebuild at the TOP of the next frame
     } else if (presented != VK_SUCCESS) {
-        throw std::runtime_error("vkQueuePresentKHR failed");
+        throw std::runtime_error("presenting failed");
     }
 
     impl.frameIndex = (frame + 1) % kFramesInFlight;
@@ -3849,6 +3839,8 @@ bool Renderer::hdr() const { return m_impl->swapchain != nullptr && m_impl->swap
 void Renderer::setBrightness(float brightness) {
     m_impl->displayPower = 1.0f / std::clamp(brightness, 0.4f, 2.5f);
 }
+
+void Renderer::setHdrWhite(float nits) { m_impl->paperWhite = std::clamp(nits, 80.0f, 500.0f); }
 
 void Renderer::setExposure(float exposure) { m_impl->exposure = std::max(exposure, 0.0f); }
 void Renderer::setGlitch(float amount) { m_impl->glitch = std::clamp(amount, 0.0f, 1.0f); }

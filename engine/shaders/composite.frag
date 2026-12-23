@@ -48,6 +48,11 @@ vec3 acesFilmic(vec3 color) {
 // in-shader Reinhard put them (tuned against before/after captures).
 const float kAcesPreScale = 1.25;
 
+// Display P3 to sRGB primaries, both linear.
+const mat3 kWideToSrgb = mat3(1.2249, -0.0420, -0.0197,
+                              -0.2247, 1.0419, -0.0786,
+                              0.0, 0.0, 1.0979);
+
 // Interleaved gradient noise (Jimenez): a FIXED screen-space pattern, so the
 // dither below never shimmers frame to frame.
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
@@ -177,9 +182,13 @@ void main() {
 
     vec3 light = max(hdr, vec3(0.0)) * (push.params.w * kAcesPreScale);
     vec3 color = acesFilmic(light);
-    if (push.display.x > 1.0) { // HDR: the same picture up to white; what glows goes on above it
-        float hottest = max(light.r, max(light.g, light.b));
-        color *= 1.0 + (push.display.x - 1.0) * smoothstep(0.8, 9.0, hottest);
+    // HDR: the same picture in the dark and the middle. What is bright goes through the same
+    // curve with more room above it: a flame gets brighter there where it had to turn white.
+    float room = push.display.x;
+    float glow = 0.0;
+    if (room > 1.0) {
+        glow = smoothstep(0.35, 2.5, max(light.r, max(light.g, light.b)));
+        color = mix(color, acesFilmic(light / room) * room, glow);
     }
 
     // The player's own setting for their screen: lifts or sinks the dark end most.
@@ -192,5 +201,8 @@ void main() {
 
     // Alpha: the brightness as the eye sees it, for fxaa.frag. The window ignores it.
     color = max(color, vec3(0.0));
-    outColor = vec4(color, sqrt(dot(color, vec3(0.2126, 0.7152, 0.0722))));
+    if (glow > 0.0) { // such a screen shows deeper colours than sRGB has: below 0 or above, in its terms
+        color = mix(color, kWideToSrgb * color, 0.7 * glow);
+    }
+    outColor = vec4(color, sqrt(max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 0.0)));
 }

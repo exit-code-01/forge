@@ -53,13 +53,13 @@ QueueFamilies findQueueFamilies(VkPhysicalDevice gpu, VkSurfaceKHR surface) {
     return out;
 }
 
-bool hasSwapchainExtension(VkPhysicalDevice gpu) {
+bool hasExtension(VkPhysicalDevice gpu, const char* name) {
     uint32_t count = 0;
     vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> extensions(count);
     vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, extensions.data());
     for (const auto& ext : extensions) {
-        if (std::strcmp(ext.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
+        if (std::strcmp(ext.extensionName, name) == 0) {
             return true;
         }
     }
@@ -99,7 +99,7 @@ int scoreGpu(VkPhysicalDevice gpu, VkSurfaceKHR surface, const VkPhysicalDeviceP
         FORGE_TRACE("skipping {}: no graphics+present queues for our surface", props.deviceName);
         return -1;
     }
-    if (!hasSwapchainExtension(gpu)) {
+    if (!hasExtension(gpu, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
         FORGE_TRACE("skipping {}: no VK_KHR_swapchain", props.deviceName);
         return -1;
     }
@@ -203,14 +203,28 @@ VulkanDevice::VulkanDevice(VkInstance instance, VkSurfaceKHR surface,
     m_caps.limits = bestProps.limits;
     vkGetPhysicalDeviceMemoryProperties(m_physical, &m_memory);
 
-    const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    // Pictures shared with Direct3D (ADR-043), where the driver can: the names are written
+    // out because their header wants windows.h. The shared fence is a timeline semaphore.
+    VkPhysicalDeviceVulkan12Features features12{};
+    features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+#ifdef _WIN32
+    if (hasExtension(m_physical, "VK_KHR_external_memory_win32") &&
+        hasExtension(m_physical, "VK_KHR_external_semaphore_win32")) {
+        extensions.push_back("VK_KHR_external_memory_win32");
+        extensions.push_back("VK_KHR_external_semaphore_win32");
+        features12.timelineSemaphore = VK_TRUE; // (every Vulkan 1.2 GPU has it)
+        features13.pNext = &features12;
+        m_caps.sharesWithDirect3d = true;
+    }
+#endif
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.pNext = &features2; // features go through pNext in the 1.1+ style
     createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueInfos.size());
     createInfo.pQueueCreateInfos = queueInfos.data();
-    createInfo.enabledExtensionCount = 1;
-    createInfo.ppEnabledExtensionNames = extensions;
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    createInfo.ppEnabledExtensionNames = extensions.data();
 
     if (vkCreateDevice(m_physical, &createInfo, nullptr, &m_device) != VK_SUCCESS) {
         throw std::runtime_error("vkCreateDevice failed");

@@ -446,6 +446,7 @@ struct GameSettings {
     std::string scale = "auto";
     float brightness = 1.0f; // the player's screen, see Renderer::setBrightness
     bool hdr = true;         // use HDR when the system has the screen in it (from the next start)
+    float hdrWhite = 1.0f;   // on an HDR screen in place of brightness: 1 = 200 nits for white
     bool hdrRefused = false; // this GPU gave no HDR picture although the system was in it: do not
                              // switch the screen for nothing; the player's switch asks again
     bool setupDone = false;  // the pages shown before the very first title screen
@@ -534,6 +535,8 @@ GameSettings loadSettings(const char* path) {
                 s.brightness = std::clamp(std::stof(value), 0.5f, 1.8f);
             } else if (key == "hdr") {
                 s.hdr = value == "1";
+            } else if (key == "hdr_white") {
+                s.hdrWhite = std::clamp(std::stof(value), 0.5f, 2.0f);
             } else if (key == "hdr_refused") {
                 s.hdrRefused = value == "1";
             } else if (key == "setup_done") {
@@ -582,6 +585,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
         << "brightness=" << s.brightness << "\n"
         << "hdr=" << (s.hdr ? 1 : 0) << "\n"
+        << "hdr_white=" << s.hdrWhite << "\n"
         << "hdr_refused=" << (s.hdrRefused ? 1 : 0) << "\n"
         << "setup_done=" << (s.setupDone ? 1 : 0) << "\n"
         << "subtitles=" << (s.subtitles ? 1 : 0) << "\n"
@@ -2747,6 +2751,12 @@ int main() {
                                 bright.minValue = 0.5f;
                                 bright.maxValue = 1.8f;
                                 bright.step = 0.05f;
+                            } else {
+                                MenuItem& white = row("HDR brightness", nullptr);
+                                white.value = &settings.hdrWhite;
+                                white.minValue = 0.5f;
+                                white.maxValue = 2.0f;
+                                white.step = 0.05f;
                             }
                             if (!setup) {
                                 const auto toggleHdr = [&]() {
@@ -3295,6 +3305,7 @@ int main() {
             audio.setSpeechVolume(settings.voiceVolume);
             if (renderer) {
                 renderer->setBrightness(renderer->hdr() ? 1.0f : settings.brightness);
+                renderer->setHdrWhite(200.0f * settings.hdrWhite);
             }
             audio.update(); // reap finished one-shot voices (loops persist)
 

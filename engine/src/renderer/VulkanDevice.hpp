@@ -22,6 +22,7 @@ struct DeviceCaps {
     bool samplerAnisotropy = false;
     bool textureCompressionBC = false;
     bool storageFormats = false; // shaders can write R8 and RG16F images, among others (for AO)
+    bool sharesWithDirect3d = false; // images and fences made by Direct3D (DxgiPresent)
     VkPhysicalDeviceLimits limits{};
 };
 

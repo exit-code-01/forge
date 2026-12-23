@@ -319,6 +319,9 @@ public:
     [[nodiscard]] bool hdr() const; // the window shows an HDR picture
     // The player's screen: 1 = as made, above lifts the dark parts, below sinks them.
     void setBrightness(float brightness);
+    // An HDR screen only: how bright ordinary white is, in nits (default 200, the usual level
+    // for games). Not what Windows uses for its own windows: that is often set far lower.
+    void setHdrWhite(float nits);
     void setExposure(float exposure);
     // A dying machine eye over the finished scene (composite.frag), 0..1: torn bands, parted
     // colours, lines, dropouts; above 0.85 the picture folds into a line and goes out. 0 = off.
