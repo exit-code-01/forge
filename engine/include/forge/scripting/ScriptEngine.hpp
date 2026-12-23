@@ -162,6 +162,8 @@ public:
     std::function<void(glm::vec3 velocity)> onPushPlayer;
     std::function<glm::vec3()> onPlayerVelocity;
     std::function<bool()> onPlayerGrounded;
+    // One frame of walking input in place of the keys (tests, cutscenes).
+    std::function<void(glm::vec3 direction, bool jumpHeld, bool sprint)> onDrivePlayer;
     std::function<std::string()> onPlayerHolding; // entity name or ""
     std::function<void()> onPlayerDrop;
     // Local lights by id (the host picks the nearest N each frame), fog,

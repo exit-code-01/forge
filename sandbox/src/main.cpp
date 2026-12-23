@@ -1093,10 +1093,19 @@ int main() {
             float jumpBuffer = 0.0f;
             float bobPhase = 0.0f;
             float bobAmp = 0.0f;
-            float landDip = 0.0f;
+            float landDip = 0.0f; // the knees: a spring the landing pushes down
+            float landDipSpeed = 0.0f;
+            float armLag = 0.0f; // the glove trails behind the body in the air
             float fallSpeed = 0.0f;
             float stuckTime = 0.0f; // held crate wedged far from the glove
         } player;
+        struct ScriptedWalk { // forge.player.drive: stands in for the keys for a frame
+            glm::vec3 direction{0.0f};
+            bool jumpHeld = false;
+            bool jumpWasHeld = false;
+            bool sprint = false;
+            bool active = false;
+        } scripted;
         float cameraShake = 0.0f; // decays; scripts add via forge.camera.shake
         float shakeClock = 0.0f;
         forge::ecs::Entity aimEntity = forge::ecs::kNullEntity; // glove target glow
@@ -1398,6 +1407,12 @@ int main() {
         script.onPushPlayer = [&](glm::vec3 velocity) { physics.pushCharacter(velocity); };
         script.onPlayerVelocity = [&]() { return physics.characterVelocity(); };
         script.onPlayerGrounded = [&]() { return physics.characterGrounded(); };
+        script.onDrivePlayer = [&](glm::vec3 direction, bool jumpHeld, bool sprint) {
+            scripted.direction = {direction.x, 0.0f, direction.z};
+            scripted.jumpHeld = jumpHeld;
+            scripted.sprint = sprint;
+            scripted.active = true;
+        };
         script.onPlayerHolding = [&]() {
             if (!player.holding) {
                 return std::string();
@@ -1895,23 +1910,37 @@ int main() {
                     if (input.isKeyDown(forge::Key::A)) {
                         move -= right;
                     }
+                    bool sprint = input.isKeyDown(forge::Key::LeftShift);
+                    bool jumpHeld = input.isKeyDown(forge::Key::Space);
+                    bool jumpPressed = input.wasKeyPressed(forge::Key::Space);
+                    if (scripted.active) {
+                        move = scripted.direction;
+                        sprint = scripted.sprint;
+                        jumpHeld = scripted.jumpHeld;
+                        jumpPressed = jumpHeld && !scripted.jumpWasHeld;
+                        scripted.active = false;
+                        scripted.jumpWasHeld = jumpHeld;
+                    } else {
+                        scripted.jumpWasHeld = false;
+                    }
                     if (move != glm::vec3(0.0f)) {
                         move = glm::normalize(move);
                     }
-                    const float speed = input.isKeyDown(forge::Key::LeftShift) ? 7.0f : 4.5f;
+                    const float speed = sprint ? 7.0f : 4.5f;
                     // Jump buffering: a press up to 0.12 s early still fires on
                     // touchdown; coyote time (in PhysicsWorld) covers late ones.
-                    if (input.wasKeyPressed(forge::Key::Space)) {
+                    if (jumpPressed) {
                         player.jumpBuffer = 0.12f;
                     } else {
                         player.jumpBuffer = std::max(player.jumpBuffer - dt, 0.0f);
                     }
                     const auto moveStart = PerfClock::now();
                     const bool jumpedNow =
-                        physics.moveCharacter(move * speed, player.jumpBuffer > 0.0f, dt);
+                        physics.moveCharacter(move * speed, player.jumpBuffer > 0.0f, dt, jumpHeld);
                     physicsMsFrame += msSince(moveStart);
                     if (jumpedNow) {
                         player.jumpBuffer = 0.0f;
+                        player.landDipSpeed += 0.8f; // push off
                         audio.play("assets/sounds/jump.wav");
                     }
 
@@ -1920,11 +1949,11 @@ int main() {
                     // deeper camera dip.
                     const bool grounded = physics.characterGrounded();
                     if (grounded && !player.wasGrounded) {
-                        const float hit = std::clamp(player.fallSpeed / 9.0f, 0.0f, 1.0f);
+                        const float hit = std::clamp(player.fallSpeed / 13.0f, 0.0f, 1.0f);
                         if (hit > 0.12f) {
                             audio.play("assets/sounds/land.wav", 0.45f + 0.55f * hit,
                                        1.1f - 0.25f * hit);
-                            player.landDip = std::max(player.landDip, 0.16f * hit);
+                            player.landDipSpeed += 4.2f * hit;
                         }
                     }
                     if (!grounded) {
@@ -1949,7 +1978,18 @@ int main() {
                     }
                     const float blend = std::min(dt * 9.0f, 1.0f);
                     player.bobAmp += ((stepping ? 1.0f : 0.0f) - player.bobAmp) * blend;
-                    player.landDip *= std::exp(-dt * 9.0f);
+                    // The dip bends over ~0.05 s and straightens over ~0.3 s.
+                    for (float left = dt; left > 0.0f; left -= 1.0f / 240.0f) {
+                        const float h = std::min(left, 1.0f / 240.0f);
+                        player.landDipSpeed -=
+                            (220.0f * player.landDip + 24.0f * player.landDipSpeed) * h;
+                        player.landDip += player.landDipSpeed * h;
+                    }
+                    const float drift =
+                        grounded
+                            ? 0.0f
+                            : std::clamp(-0.006f * physics.characterVelocity().y, -0.045f, 0.06f);
+                    player.armLag += (drift - player.armLag) * std::min(dt * 12.0f, 1.0f);
                     cameraShake *= std::exp(-dt * 7.0f);
                     shakeClock += dt;
                 }
@@ -2116,6 +2156,7 @@ int main() {
                     sprintLean +=
                         ((sprinting ? 1.0f : 0.0f) - sprintLean) * std::min(dt * 8.0f, 1.0f);
                     off.y -= 0.05f * sprintLean;
+                    off.y += player.armLag - 0.45f * player.landDip;
                     // Charge pose (week 12): wrist coils back with the charge;
                     // at full power the glove trembles — the kinesthetic tell
                     // that pairs with the audio plateau + click.
@@ -2140,9 +2181,10 @@ int main() {
                     // Resting pose leans a few degrees in and down — a hand at
                     // ease, not a rifle sight. Clip curves add on top; charge
                     // cocks the wrist up, sprint rolls the forearm in.
-                    gt.eulerDeg = glm::vec3(player.pitch - 4.0f + 9.0f * charge01,
-                                            -player.yaw - 10.0f, 8.0f * sprintLean) +
-                                  clipEuler;
+                    gt.eulerDeg =
+                        glm::vec3(player.pitch - 4.0f + 9.0f * charge01 + 70.0f * player.armLag,
+                                  -player.yaw - 10.0f, 8.0f * sprintLean) +
+                        clipEuler;
                 }
             } else {
                 // ---- Editor orbit camera (unchanged from P7).

@@ -104,6 +104,8 @@ struct PhysicsWorld::Impl {
     bool characterJumped = false;  // a jump is in flight (no double coyote)
     glm::vec3 characterPush{0.0f}; // one-frame external velocity
     glm::vec3 characterLastVelocity{0.0f};
+    glm::vec3 characterStride{0.0f}; // own horizontal velocity: what input has built up so far
+    glm::vec3 characterCarry{0.0f};  // horizontal velocity of the ground last stood on
 
     // Kinematic targets: consumed tick by tick inside update().
     std::unordered_map<uint32_t, glm::vec3> kinematicTargets;
@@ -438,12 +440,26 @@ void PhysicsWorld::createCharacter(const glm::vec3& position, float radius,
                2.0f * (cylinderHalfHeight + radius));
 }
 
-bool PhysicsWorld::moveCharacter(const glm::vec3& horizontalVelocity, bool jump, float dtSeconds) {
+bool PhysicsWorld::moveCharacter(const glm::vec3& horizontalVelocity, bool jump, float dtSeconds,
+                                 bool jumpHeld) {
+    // The jump (ADR-038): as high as it always was (1.55 m, which the levels are
+    // built for), but 0.84 s long instead of 1.12: up fast, down faster. A tap
+    // reaches about 1 m.
     constexpr float kCoyoteSeconds = 0.1f;
-    constexpr float kJumpSpeed = 5.5f;
+    constexpr float kRiseGravity = 15.0f;
+    constexpr float kFallGravity = 21.0f;
+    constexpr float kReleasedGravity = 30.0f; // still rising, button let go
+    constexpr float kJumpSpeed = 6.82f;       // sqrt(2 * kRiseGravity * 1.55)
+    constexpr float kMaxFallSpeed = 30.0f;
+    // How fast the stride follows the input, m/s^2.
+    constexpr float kGroundGrip = 60.0f; // walking pace in 0.08 s
+    constexpr float kAirSteer = 22.0f;
+    constexpr float kAirDrag = 7.0f; // no input in the air: momentum fades slowly
     JPH::CharacterVirtual& character = *m_impl->character;
+    // (For a frame or two after take-off the ground is still within reach.)
+    const bool rising = m_impl->characterJumped && m_impl->characterVerticalVelocity > 0.0f;
     const bool grounded =
-        character.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
+        !rising && character.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
 
     // Moving ground (kinematic platforms): inherit its velocity while we
     // stand on it, so a carousel CARRIES the player instead of sliding out
@@ -451,35 +467,54 @@ bool PhysicsWorld::moveCharacter(const glm::vec3& horizontalVelocity, bool jump,
     character.UpdateGroundVelocity();
     JPH::Vec3 ground = JPH::Vec3::sZero();
     bool jumped = false;
+    float& vertical = m_impl->characterVerticalVelocity;
+    float fallen = 0.0f; // mean vertical velocity over this step: same arc at any frame rate
     if (grounded) {
         ground = character.GetGroundVelocity();
+        m_impl->characterCarry = {ground.GetX(), 0.0f, ground.GetZ()};
         m_impl->characterAirTime = 0.0f;
         m_impl->characterJumped = false;
-        m_impl->characterVerticalVelocity = 0.0f;
+        vertical = 0.0f;
     } else {
         m_impl->characterAirTime += dtSeconds;
-        m_impl->characterVerticalVelocity -= 9.81f * dtSeconds;
+        const float gravity = vertical <= 0.0f                       ? kFallGravity
+                              : m_impl->characterJumped && !jumpHeld ? kReleasedGravity
+                                                                     : kRiseGravity;
+        const float before = vertical;
+        vertical = std::max(vertical - gravity * dtSeconds, -kMaxFallSpeed);
+        fallen = 0.5f * (before + vertical);
     }
+
+    glm::vec3& stride = m_impl->characterStride;
+    const glm::vec3 wish{horizontalVelocity.x, 0.0f, horizontalVelocity.z};
+    const glm::vec3 change = wish - stride;
+    const float grip = grounded ? kGroundGrip : (wish == glm::vec3(0.0f) ? kAirDrag : kAirSteer);
+    const float missing = glm::length(change);
+    stride = missing <= grip * dtSeconds ? wish : stride + change * (grip * dtSeconds / missing);
     // Coyote time: the jump still fires just after walking off an edge.
     if (jump && !m_impl->characterJumped &&
         (grounded || m_impl->characterAirTime <= kCoyoteSeconds)) {
-        m_impl->characterVerticalVelocity = kJumpSpeed;
+        vertical = kJumpSpeed;
+        fallen = kJumpSpeed - 0.5f * kRiseGravity * dtSeconds;
+        vertical -= kRiseGravity * dtSeconds;
         m_impl->characterJumped = true;
         jumped = true;
     }
     const glm::vec3 push = m_impl->characterPush;
     m_impl->characterPush = glm::vec3(0.0f);
-    const float wantY = m_impl->characterVerticalVelocity + push.y +
-                        (jumped ? std::max(ground.GetY(), 0.0f) : ground.GetY());
-    character.SetLinearVelocity(JPH::Vec3(horizontalVelocity.x + push.x + ground.GetX(), wantY,
-                                          horizontalVelocity.z + push.z + ground.GetZ()));
+    const glm::vec3 carry = m_impl->characterCarry;
+    const float wantY = fallen + push.y + (jumped ? std::max(ground.GetY(), 0.0f) : ground.GetY());
+    character.SetLinearVelocity(
+        JPH::Vec3(stride.x + push.x + carry.x, wantY, stride.z + push.z + carry.z));
+    const JPH::RVec3 from = character.GetPosition();
 
     // ExtendedUpdate = move + slide + stick-to-floor + walk-stairs, the
     // whole character-controller kitchen in one Jolt call.
     JPH::CharacterVirtual::ExtendedUpdateSettings updateSettings;
     updateSettings.mWalkStairsStepUp = JPH::Vec3(0.0f, 0.35f, 0.0f);
-    if (jumped || wantY > 0.5f) {
-        // Leaving the ground on purpose: stick-to-floor would yank us back.
+    if (!grounded || jumped || wantY > 0.5f) {
+        // In the air, or leaving the ground on purpose: stick-to-floor would yank
+        // us down (Jolt counts a ceiling as support, too).
         updateSettings.mStickToFloorStepDown = JPH::Vec3::sZero();
     }
     character.ExtendedUpdate(dtSeconds, m_impl->system->GetGravity(), updateSettings,
@@ -487,14 +522,26 @@ bool PhysicsWorld::moveCharacter(const glm::vec3& horizontalVelocity, bool jump,
                              m_impl->system->GetDefaultLayerFilter(layers::kMoving),
                              JPH::BodyFilter{}, JPH::ShapeFilter{}, *m_impl->tempAllocator);
 
-    // Head-bonk fix: the solver clips our velocity against a ceiling, but the
-    // integrator above kept its own upward speed — without this the player
-    // hangs under a door frame until gravity eats the stale jump velocity.
-    const JPH::Vec3 actual = character.GetLinearVelocity();
-    if (m_impl->characterVerticalVelocity > 0.0f && actual.GetY() < wantY * 0.5f) {
-        m_impl->characterVerticalVelocity = 0.0f;
+    // What stood in the way? Jolt leaves the velocity as we set it, so only the
+    // distance covered tells. A ceiling ends the rise (else the player hangs
+    // under a door frame); a wall met in the air takes the speed toward it.
+    if (dtSeconds > 1e-5f) {
+        const JPH::Vec3 moved = JPH::Vec3(character.GetPosition() - from) / dtSeconds;
+        if (vertical > 0.0f && moved.GetY() < wantY * 0.5f) {
+            vertical = 0.0f;
+        }
+        if (!grounded && !jumped) {
+            const glm::vec3 own{moved.GetX() - push.x - carry.x, 0.0f,
+                                moved.GetZ() - push.z - carry.z};
+            if (glm::dot(own, stride) <= 0.0f) {
+                stride = glm::vec3(0.0f);
+            } else if (glm::length(own) < 0.98f * glm::length(stride)) {
+                stride = own;
+            }
+        }
     }
-    m_impl->characterLastVelocity = {actual.GetX(), actual.GetY(), actual.GetZ()};
+    const JPH::Vec3 asked = character.GetLinearVelocity();
+    m_impl->characterLastVelocity = {asked.GetX(), asked.GetY(), asked.GetZ()};
     return jumped;
 }
 
@@ -512,6 +559,8 @@ void PhysicsWorld::setCharacterPosition(const glm::vec3& position) {
     m_impl->character->SetLinearVelocity(JPH::Vec3::sZero());
     m_impl->characterVerticalVelocity = 0.0f; // else the next frame re-applies the fall
     m_impl->characterPush = glm::vec3(0.0f);
+    m_impl->characterStride = glm::vec3(0.0f);
+    m_impl->characterCarry = glm::vec3(0.0f);
     m_impl->characterAirTime = 0.0f;
     m_impl->characterJumped = false;
 }

@@ -112,7 +112,7 @@ chk("c0 stone S3 top -2.2", function() local t = topAt(774.2, -18.6); return t a
 chk("c0 chamber top step reaches the shore (y 1.0)", function() local t = topAt(774.0, -23.75); return t and math.abs(t - 1.0) < 0.03, t end)
 chk("c0 chamber floor under the water (-4)", function() local t = topAt(768.0, -15.0); return t and math.abs(t + 4.0) < 0.03, t end)
 chk("c0 gorge platform y = 1.0", function() local t = topAt(800.0, -20.0); return t and math.abs(t - 1.0) < 0.03, t end)
-chk("c0 gorge floor (-4)", function() local t = topAt(797.0, -10.0); return t and math.abs(t + 4.0) < 0.03, t end)
+chk("c0 gorge floor (-4)", function() local t = topAt(795.4, -11.8); return t and math.abs(t + 4.0) < 0.03, t end)
 chk("c0 crest at y = 9", function() local t = topAt(800.0, -32.0); return t and math.abs(t - 9.0) < 0.03, t end)
 chk("c0 stairs landing at y = 9", function() local t = topAt(762.0, -23.4); return t and math.abs(t - 9.0) < 0.05, t end)
 chk("c0 first stair step 0.3 above the plaza", function() local t = topAt(762.0, -7.2); return t and math.abs(t - 1.296) < 0.05, t end)

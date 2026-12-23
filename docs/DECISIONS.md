@@ -1779,6 +1779,24 @@ weak ride to the dam were on their list.
 **Consequences.** The ride takes about 14 s instead of 5. Any crate counts on the sluice
 plate now, not only the three beside it.
 
+### The jump
+
+Asked for after the first play-through. The old jump was one fixed arc under 9.81 m/s^2:
+1.12 s in the air, no way to jump lower, full speed and full stop within a frame.
+- Same height as before (1.55 m: the levels' ledges are built for it), 0.84 s long: gravity
+  15 on the way up, 21 on the way down, 30 while rising with the button let go (a tap: 1 m).
+  A walking jump covers 3.8 m (was 5.0), a sprinting one 5.9 m (was 7.8).
+- The stride has inertia: 60 m/s^2 on the ground, 22 steering in the air, 7 with no input.
+  A jump keeps the speed of the platform it leaves.
+- The arc uses the mean speed of each step, so the height no longer depends on frame rate.
+- Two old faults: the ceiling check read Jolt's velocity, which is only ever what we asked
+  for, so it never fired and the player hung under door frames (it now measures the distance
+  covered); and stick-to-floor worked in the air and could snap the player down 0.5 m.
+- The camera dips on a spring instead of dropping in one frame; the glove trails in the air.
+- `forge.player.drive(direction, jump_held, sprint)` walks for one frame as the keys would;
+  Lua coroutines are on. `tools/dev/test_jump.lua` (17 checks, not part of the gate) uses
+  both and crosses the Spillway's docks on foot.
+
 ### R12, first part: see-through surfaces
 
 **Context.** glTF `alphaMode` BLEND was ignored, and the glass panes of the puzzles were solid
