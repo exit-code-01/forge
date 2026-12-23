@@ -2404,6 +2404,7 @@ VAULT = {
     fillLight = function() return curLight * FILL_UP, curLight * FILL_DOWN end,
     isWon = function() return won end,
     cp = function() return curCp end,
+    autosave = function() autosave() end,
     -- A module checkpoint (respawn point). Past the facility, the LATEST one
     -- reached is what Continue resumes (sub-areas are not a line).
     setCp = function(n, quiet)

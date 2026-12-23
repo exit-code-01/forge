@@ -2104,3 +2104,31 @@ the pattern for the next locations, and the place where they can load.
 
 While it rides, the cart's collider is put away and the player is carried by script at their own
 offset from it: on a slope the character controller drifted on the moving body.
+
+## ADR-045: Things, plans and bodies one can change
+
+**Rules in Lua, pixels in C++.** `pack.lua` knows what one has, `book.lua` says what stands on each
+page (`BOOK.view(page)` returns a table, `BOOK.act(action, id)` does something), `sandbox/src/Book*`
+draws it and owns keys, mouse and opening. While it is open the world stands still, as in the menu.
+Tests drive the rules without the screen (`test_pack.lua`) and the screen without the rules
+(`test_book.lua`, with a made-up BOOK).
+
+**The ledger.** What every plan still open costs must always be within reach: carried, stored, with
+the body that waits, or lying in the land one is in. What was destroyed beyond that is owed and comes
+back, one or two at a time, at an empty spot more than 22 m from the player. So nobody can get
+stuck, and nobody can farm for ever: once nothing is owed, nothing comes back. Checked with two
+thousand turns of chance. Things left in another land count as out of reach.
+
+**What dying takes** depends on the death (`FATE`): fire, the void and the shafts take everything,
+arcs leave it with the body, water carries it ashore. Great parts, plans and their one-time pieces
+are never lost. Gear is, and one piece of it can take a death for you (`PACK.guard`).
+
+**Maps** are text files of lines in world metres (`assets/maps`, `tools/gen_maps.py`), drawn as
+lines at any size; the fog is one bit per cell, kept in the save as hex. SPARK's position lifts it too.
+
+**The dam's crest** has given way between x 822 and 830.5. The legs that carry one across are printed
+in a capsule by the stairs, once KEEPER's lock on it is broken (`capsule.lua`). A burst is a push for
+0.3 s, renewed every frame, that also holds one up; without it the gap is too wide (tested).
+A save from before all this that is past the crossing is given the legs.
+
+Named materials: 3,072 now (the table was full at 1,024: each part of a model takes one).

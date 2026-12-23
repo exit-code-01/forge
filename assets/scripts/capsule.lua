@@ -121,11 +121,12 @@ local function updateLock(dt, pp)
             forge.audio.play_at("assets/sounds/clunk.wav", C.LOCK, 1.0, 0.7)
             forge.hud.toast("The capsule is open", 4.0)
             M().after = 1.6
+            VAULT.autosave()
         end
     end
     local wave = 0.75 + 0.25 * math.sin((m.calm + 0.0) * (3 + 14 * m.k))
     forge.scene.setEmissive("Tube Lock Eye", vec3(5.0 * (1 - m.k) + 0.4 * m.k, 2.1 * (1 - m.k) + 1.4 * m.k, 0.3 * (1 - m.k) + 5.0 * m.k) * wave)
-    REBORN.setRing(TUBE, vec3(0.9 * (live and 1 - m.k or 0), 0.38 * (live and 1 - m.k or 0), 0.95 * m.k) * wave)
+    if live or m.k > 0 then REBORN.setRing(TUBE, vec3(0.9 * (live and 1 - m.k or 0), 0.38 * (live and 1 - m.k or 0), 0.95 * m.k) * wave) end
 end
 
 -- ---- stepping in: this body is set aside, another one is made ---------------------------------------
@@ -183,6 +184,7 @@ function C.stepIn(key, part)
             forge.render.clear_light("capsule")
             REBORN.woken(t)
             if part == "strider" then say("k.legs") end
+            VAULT.autosave()
         end }
     CINEMA.play(scene)
     scene.frame(0.0)
@@ -247,6 +249,7 @@ function C.update(dt, pp)
             forge.audio.play("assets/sounds/pickup.wav", 1.0, 0.8)
             forge.hud.toast("A plan: STRIDER.   A drive coil.", 4.5)
             say("k.plan")
+            VAULT.autosave()
         end
     end
     if not PACK.mem().plans.strider then
