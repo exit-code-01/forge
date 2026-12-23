@@ -2422,6 +2422,7 @@ forge.include("assets/scripts/teach.lua")  -- TEACH: each control shown once, wh
 forge.include("assets/scripts/story.lua")  -- STORY: waking up, KEEPER's escape
 forge.include("assets/scripts/title.lua")  -- TITLE: the name, in light
 forge.include("assets/scripts/reborn.lua") -- REBORN: dying, and the spare bodies
+forge.include("assets/scripts/cable.lua")  -- CABLE: the ride through the data cable
 forge.include("assets/scripts/missions.lua")
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
