@@ -31,13 +31,19 @@ public:
     float stat(ImDrawList* draw, ImVec2 at, const std::string& label,
                const std::string& value) const;
     // "E  Talk": the first word sits in a key cap.
-    void prompt(ImDrawList* draw, ImVec2 centreTop, const std::string& text) const;
+    void prompt(ImDrawList* draw, ImVec2 centreTop, const std::string& text, bool pad) const;
+
+    // Controls by action, side by side: the keys, or with `pad` the Xbox buttons, and
+    // what they do.
+    void lesson(ImDrawList* draw, ImVec2 centreTop, const std::vector<std::string>& actions,
+                float alpha, bool pad) const;
     // Right-aligned at (right, top): title + objective lines ("[x] ", "[ ] " or plain).
     void missionPanel(ImDrawList* draw, float right, float top, const std::string& title,
                       const std::vector<std::string>& lines) const;
-    // One subtitle line, bottom centre: speaker in amber, then the text.
+    // One subtitle, bottom centre: the speaker in their colour, then the text, in as many
+    // rows as it takes. lift: how much higher than usual (above a cutscene's lower bar).
     void subtitle(ImDrawList* draw, ImVec2 display, const std::string& speaker,
-                  const std::string& text, float alpha) const;
+                  const std::string& text, float alpha, float size, float lift) const;
     // Bottom left: key caps with what they do.
     void legend(ImDrawList* draw, ImVec2 at,
                 const std::vector<std::pair<const char*, const char*>>& keys) const;
@@ -46,7 +52,15 @@ public:
                 float alpha) const;
 
     // ---- Menus: style and backdrop around an ordinary ImGui window.
-    void beginMenuStyle(ImVec2 display) const;
+    // bare: no panel, dark only toward the left (the title, over the living picture).
+    void beginMenuStyle(ImVec2 display, bool bare) const;
+    // The card before the title; at: 0..1 through its time.
+    void nameCard(ImDrawList* draw, ImVec2 display, float at) const;
+    // Three marks on black, as dark as the game shows them at this brightness (a power).
+    void brightnessMarks(float power) const;
+    // Every control the player has learnt (their actions, separated by spaces); a sealed
+    // row for each one still to come.
+    void controlList(const std::string& known, bool pad) const;
     void endMenuStyle() const;
     void menuTitle(const char* text, bool large = false) const;
     void menuSection(const char* text) const;

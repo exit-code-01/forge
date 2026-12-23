@@ -11,7 +11,8 @@ layout(set = 0, binding = 1) uniform sampler2D uBloom; // RGBA16F, half res (cha
 
 layout(push_constant) uniform Push {
     vec4 params; // xy: bloom texel size, z: bloom strength (0 = off, < 0 = show uScene as it is), w: exposure
-    vec4 source; // xy: uScene's texel size, z: sharpening, 0..1 (after temporal anti-aliasing)
+    vec4 source; // xy: uScene's texel size, z: sharpening, 0..1 (after temporal anti-aliasing),
+                 // w: the player's brightness as a power, 1 = as made
 }
 push;
 
@@ -100,6 +101,9 @@ void main() {
     }
 
     vec3 color = acesFilmic(max(hdr, vec3(0.0)) * (push.params.w * kAcesPreScale));
+
+    // The player's own setting for their screen: lifts or sinks the dark end most.
+    color = pow(max(color, vec3(0.0)), vec3(push.source.w));
 
     // About +-0.5 LSB of dither, scaled to follow the sRGB encode's slope:
     // wide bloom gradients in dark rooms band visibly in 8 bits without it.

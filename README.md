@@ -159,7 +159,7 @@ Known limits today:
 - Metal and water reflect the sky's colours, not the room around them.
 - New areas have been checked by scripts and screenshots more than by human players.
 
-Next up: spoken hints with subtitles, guide lights in the world, and reflections. The full list of gaps is in
+Next up: guide lights in the world, controller support, reflections, and a fourth level. The full list of gaps is in
 [docs/ENGINE_GAPS.md](docs/ENGINE_GAPS.md).
 
 ## Taking part

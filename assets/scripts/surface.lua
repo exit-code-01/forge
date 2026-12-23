@@ -95,6 +95,7 @@ local function setLocation(loc, instant)
         m.blendT = instant and 1.5 or 0
         applyMood(instant and 1 or 0, m.keyFrom)
         forge.log("location: the Surface" .. (instant and " (instant)" or " (blend)"))
+        if not instant and not m.powered then VOICE.say("s.in", { once = true, after = 3.0, ttl = 20.0 }) end
     else
         m.blendT = 0
         applyMood(0, K.keyLight())
@@ -597,6 +598,8 @@ local function seatedCount()
     return n
 end
 S.seatedCount = seatedCount
+S.viewDistance = SUR.far
+function S.leave() setLocation("facility") end -- (back to the title)
 
 local function setPowerLook(on)
     local col = on and vec3(0.3, 2.2, 0.6) or vec3(0, 0, 0)
@@ -669,6 +672,7 @@ local function pinCell(cellName, quiet)
             end
         end
     end
+    if not quiet then VOICE.say("s.f" .. seatedCount(), { once = true, after = 0.8, ttl = 20.0 }) end
     if seatedCount() >= 3 then powerUp(quiet) end
 end
 
@@ -917,6 +921,7 @@ local function updateRide(dt, pp)
         if d17 and d17.want and onFreightLift(pp) and forge.player.grounded() then
             r.phase, r.t = "close", 1.2
             K.state.ascending = true -- Door 17 shuts behind you
+            VOICE.say("lift.in", { once = true, after = 2.2 })
             forge.audio.play("assets/sounds/clunk.wav", 0.9)
             forge.audio.play("assets/sounds/door_hiss.wav", 0.7)
             forge.hud.set_hint("")
@@ -1244,6 +1249,9 @@ function S.update(dt, pp)
         applyMood(m.blendT / 1.5, m.keyFrom)
     end
     updateRide(dt, pp)
+    if m.loc == "surface" and not m.powered and Missions.status("signal") >= 1 then
+        VOICE.nag({ dt = dt, mark = seatedCount(), every = 85.0, list = { "s.n1", "s.n2", "s.n3", "s.n4" } })
+    end
     updateDoor(dt)
     if m.titleT then
         m.titleT = m.titleT - dt
@@ -1270,7 +1278,11 @@ function S.update(dt, pp)
     if m.powerT > 0 then -- the tower answers: a flicker into full power
         m.powerT = m.powerT - dt
         local k = 0.6 + 0.4 * math.sin(m.powerT * 30.0)
-        forge.scene.setEmissive("Srf Beacon", vec3(0.6 * k, 4.0 * k, 1.0 * k))
+        if m.transmitted then -- amber: what went out through it left its colour
+            if not CINEMA.active then forge.scene.setEmissive("Srf Beacon", vec3(2.6 * k, 1.1 * k, 0.15 * k)) end
+        else
+            forge.scene.setEmissive("Srf Beacon", vec3(0.6 * k, 4.0 * k, 1.0 * k))
+        end
     end
     if m.winT then
         m.winT = m.winT - dt
@@ -1338,7 +1350,10 @@ function S.resume(cp)
         K.state.bells.bS = true
         forge.scene.setTexture("Srf Bell", "metal_green")
     end
-    if Missions.status("signal") == 2 then m.transmitted = true end
+    if Missions.status("signal") == 2 then
+        m.transmitted = true
+        STORY.towerAmber()
+    end
     forge.log("surface: resumed at checkpoint " .. cp .. " (" .. seatedCount() .. " cells seated)")
     if SPILLWAY and SPILLWAY.ownsCp(cp) then SPILLWAY.resume(cp) end
 end

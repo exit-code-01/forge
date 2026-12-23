@@ -93,11 +93,20 @@ local function pushHud()
     end
     local m = mem(def.id)
     local lines = {}
+    -- An ordered mission shows what is done and what is next. That more follows, but not what.
+    local open, more = 0, 0
     for _, o in ipairs(def.objectives) do
         if not (o.hidden and o.hidden()) then
-            lines[#lines + 1] = (m.done[o.id] and "[x] " or "[ ] ") .. textOf(o)
+            local done = m.done[o.id]
+            if def.ordered and not done and not o.optional then open = open + 1 end
+            if def.ordered and not done and not o.optional and open > 1 then
+                more = more + 1
+            else
+                lines[#lines + 1] = (done and "[x] " or "[ ] ") .. textOf(o)
+            end
         end
     end
+    if more > 0 then lines[#lines + 1] = "[ ] - - -" end
     local title = def.title .. (def.sub and ("  -  " .. def.sub) or "")
     if m.st == 2 then title = title .. "  (done)" end
     local key = title .. "|" .. table.concat(lines, "|")

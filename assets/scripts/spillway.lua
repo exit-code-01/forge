@@ -1063,9 +1063,7 @@ function Z.onSignal(quiet)
     setCartLamp(true)
     M().cartLit = true
     if not quiet then
-        forge.audio.play("assets/sounds/prism.wav", 1.0)
-        forge.hud.say("WREN", "They answered! The caravan is stuck past the Spillway - the old dam's gates jammed. "
-                      .. "Take the rail cart by the tower.", 7.0)
+        STORY.escape()
     end
 end
 function Z.wrenLine() -- what Wren says on the Surface once the signal is sent

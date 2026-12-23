@@ -5,7 +5,9 @@
 #include <cfloat>
 #include <cmath>
 #include <filesystem>
+#include <sstream>
 #include <system_error>
+#include <vector>
 
 namespace sandbox {
 
@@ -146,9 +148,73 @@ float GameUi::stat(ImDrawList* draw, ImVec2 at, const std::string& label,
     return 23.0f;
 }
 
-void GameUi::prompt(ImDrawList* draw, ImVec2 centreTop, const std::string& text) const {
+namespace {
+struct Control { // one action: what it is called, its key, its Xbox button
+    const char* action;
+    const char* label;
+    const char* key;
+    const char* button;
+};
+constexpr Control kControls[] = {
+    {"look", "look around", "MOUSE", "RS"},
+    {"move", "move", "WASD", "LS"},
+    {"sprint", "sprint", "SHIFT", "LB"},
+    {"jump", "jump  (hold for higher)", "SPACE", "A"},
+    {"grab", "take hold", "LMB", "RT"},
+    {"throw", "throw  (hold to charge)", "LMB", "RT"},
+    {"drop", "set down", "RMB", "LT"},
+    {"park", "drone: stay / come", "Q", "Y"},
+    {"send", "drone: go there", "F", "RB"},
+    {"use", "use", "E", "X"},
+    {"respawn", "start this room again", "R", "VIEW"},
+    {"pause", "pause", "ESC", "MENU"},
+};
+const Control* findControl(const std::string& action) {
+    for (const Control& c : kControls) {
+        if (action == c.action) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+void GameUi::lesson(ImDrawList* draw, ImVec2 centreTop, const std::vector<std::string>& actions,
+                    float alpha, bool pad) const {
+    constexpr float kKey = 13.0f;
+    constexpr float kText = 15.0f;
+    constexpr float kBetween = 26.0f;
+    float total = -kBetween;
+    std::vector<const Control*> row;
+    for (const std::string& a : actions) {
+        if (const Control* c = findControl(a)) {
+            row.push_back(c);
+            const float cap = std::max(
+                measure(m_semibold, kKey, pad ? c->button : c->key).x + 10.0f, kKey + 6.0f);
+            total += cap + 8.0f + measure(m_regular, kText, c->label).x + kBetween;
+        }
+    }
+    if (row.empty() || alpha <= 0.0f) {
+        return;
+    }
+    band(draw, centreTop.x, centreTop.y - 6.0f, {total + 14.0f, kKey + 18.0f}, 0.85f * alpha);
+    float x = centreTop.x - total * 0.5f;
+    for (const Control* c : row) {
+        x += keyCap(draw, {x, centreTop.y}, kKey, pad ? c->button : c->key, alpha) + 8.0f;
+        write(draw, m_regular, kText, {x, centreTop.y + 0.5f}, white(0.92f * alpha), c->label);
+        x += measure(m_regular, kText, c->label).x + kBetween;
+    }
+}
+
+void GameUi::prompt(ImDrawList* draw, ImVec2 centreTop, const std::string& text, bool pad) const {
     const auto split = text.find(' ');
-    const std::string key = text.substr(0, split);
+    std::string key = text.substr(0, split);
+    for (const Control& c : kControls) { // scripts write the key; a controller shows its button
+        if (pad && key == c.key) {
+            key = c.button;
+            break;
+        }
+    }
     std::string rest = split == std::string::npos ? std::string() : text.substr(split);
     rest.erase(0, rest.find_first_not_of(' '));
     constexpr float kKey = 14.0f;
@@ -209,18 +275,43 @@ void GameUi::missionPanel(ImDrawList* draw, float right, float top, const std::s
 }
 
 void GameUi::subtitle(ImDrawList* draw, ImVec2 display, const std::string& speaker,
-                      const std::string& text, float alpha) const {
-    constexpr float kSize = 18.0f;
+                      const std::string& text, float alpha, float size, float lift) const {
     const ImVec2 ws =
-        speaker.empty() ? ImVec2{0.0f, 0.0f} : measure(m_semibold, kSize, speaker + "   ");
-    const ImVec2 ts = measure(m_regular, kSize, text);
-    const float x = (display.x - ws.x - ts.x) * 0.5f;
-    const float y = display.y - 96.0f;
-    band(draw, display.x * 0.5f, y - 7.0f, {ws.x + ts.x + 10.0f, ts.y + 14.0f}, alpha);
-    if (!speaker.empty()) {
-        write(draw, m_semibold, kSize, {x, y}, amber(alpha), speaker);
+        speaker.empty() ? ImVec2{0.0f, 0.0f} : measure(m_semibold, size, speaker + "   ");
+    // Broken into rows at words, none wider than 62 % of the screen, all of them level.
+    const float most = display.x * 0.62f - ws.x;
+    const float whole = measure(m_regular, size, text).x;
+    const float want =
+        whole <= most ? most : std::min(most, whole / std::ceil(whole / most) * 1.12f);
+    std::vector<std::string> rows{""};
+    std::istringstream words(text);
+    for (std::string word; words >> word;) {
+        const std::string longer = rows.back().empty() ? word : rows.back() + " " + word;
+        if (!rows.back().empty() && measure(m_regular, size, longer).x > want) {
+            rows.push_back(word);
+        } else {
+            rows.back() = longer;
+        }
     }
-    write(draw, m_regular, kSize, {x + ws.x, y}, white(0.97f * alpha), text);
+    float widest = 0.0f;
+    for (const std::string& r : rows) {
+        widest = std::max(widest, measure(m_regular, size, r).x);
+    }
+    const float pitch = size * 1.32f;
+    const float tall = pitch * static_cast<float>(rows.size());
+    const float x = (display.x - ws.x - widest) * 0.5f;
+    float y = display.y - 72.0f - lift - tall;
+    band(draw, display.x * 0.5f, y - 7.0f, {ws.x + widest + 10.0f, tall + 12.0f}, alpha);
+    if (!speaker.empty()) {
+        const ImU32 color = speaker == "WREN"    ? rgba(150, 226, 168, alpha)
+                            : speaker == "SPARK" ? blue(alpha)
+                                                 : amber(alpha);
+        write(draw, m_semibold, size, {x, y}, color, speaker);
+    }
+    for (const std::string& r : rows) {
+        write(draw, m_regular, size, {x + ws.x, y}, white(0.97f * alpha), r);
+        y += pitch;
+    }
 }
 
 void GameUi::legend(ImDrawList* draw, ImVec2 at,
@@ -243,13 +334,73 @@ float GameUi::toast(ImDrawList* draw, float centreX, float y, const std::string&
     return s.y + 18.0f;
 }
 
-void GameUi::beginMenuStyle(ImVec2 display) const {
+void GameUi::nameCard(ImDrawList* draw, ImVec2 display, float at) const {
+    const float alpha = std::clamp(std::min(at / 0.28f, (1.0f - at) / 0.24f), 0.0f, 1.0f);
+    const auto line = [&](ImFont* font, float size, float y, const std::string& text, float spacing,
+                          float strength) {
+        const float w = measure(font, size, text, spacing).x;
+        write(draw, font, size, {(display.x - w) * 0.5f, y}, white(strength * alpha * alpha), text,
+              spacing);
+    };
+    const float y = display.y * 0.5f;
+    line(m_regular, 14.0f, y - 42.0f, "MADE WITH", 5.0f, 0.55f);
+    line(m_light, 46.0f, y - 18.0f, "FORGE", 14.0f + 5.0f * at, 1.0f);
+}
+
+void GameUi::brightnessMarks(float power) const {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    constexpr float kTall = 92.0f;
+    draw->AddRectFilled(at, {at.x + w, at.y + kTall}, IM_COL32(0, 0, 0, 255));
+    constexpr float kDark[3] = {0.0009f, 0.0032f, 0.0170f}; // light, 0..1, before the setting
+    for (int i = 0; i < 3; ++i) {
+        const float light = std::pow(kDark[i], power);
+        const ImVec2 c{at.x + w * (0.22f + 0.28f * static_cast<float>(i)), at.y + kTall * 0.5f};
+        const ImU32 ink = ImGui::GetColorU32(ImVec4(light, light, light, 1.0f));
+        draw->AddRectFilled({c.x - 17.0f, c.y - 17.0f}, {c.x + 17.0f, c.y + 17.0f}, ink, 3.0f);
+        draw->AddRectFilled({c.x - 7.0f, c.y - 7.0f}, {c.x + 7.0f, c.y + 7.0f},
+                            IM_COL32(0, 0, 0, 255), 1.0f);
+    }
+    ImGui::Dummy({w, kTall + 6.0f});
+}
+
+void GameUi::controlList(const std::string& known, bool pad) const {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const std::string list = " " + known + " ";
+    constexpr float kRow = 25.0f;
+    for (const Control& c : kControls) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const bool has = list.find(" " + std::string(c.action) + " ") != std::string::npos;
+        if (has) {
+            const char* cap = pad ? c.button : c.key;
+            write(draw, m_regular, 15.0f, {at.x + 14.0f, at.y + 2.0f}, white(0.85f), c.label);
+            const float cw = std::max(measure(m_semibold, 13.0f, cap).x + 10.0f, 19.0f);
+            keyCap(draw, {at.x + w - cw - 14.0f, at.y + 1.0f}, 13.0f, cap, 1.0f);
+        } else { // there is more; not what
+            write(draw, m_regular, 15.0f, {at.x + 14.0f, at.y + 2.0f}, white(0.30f), "- - -");
+            const std::string text = "not recovered yet";
+            const float tw = measure(m_regular, 13.0f, text).x;
+            write(draw, m_regular, 13.0f, {at.x + w - tw - 14.0f, at.y + 3.0f}, white(0.26f), text);
+        }
+        ImGui::Dummy({w, kRow - 5.0f});
+    }
+}
+
+void GameUi::beginMenuStyle(ImVec2 display, bool bare) const {
     ImDrawList* back = ImGui::GetBackgroundDrawList();
     const ImU32 edge = rgba(3, 5, 7, 0.80f);
     const ImU32 mid = rgba(3, 5, 7, 0.42f);
-    back->AddRectFilledMultiColor({0.0f, 0.0f}, {display.x * 0.5f, display.y}, edge, mid, mid,
-                                  edge);
-    back->AddRectFilledMultiColor({display.x * 0.5f, 0.0f}, display, mid, edge, edge, mid);
+    if (bare) {
+        const ImU32 none = rgba(3, 5, 7, 0.0f);
+        back->AddRectFilledMultiColor({0.0f, 0.0f}, {display.x * 0.62f, display.y},
+                                      rgba(3, 5, 7, 0.93f), none, none, rgba(3, 5, 7, 0.93f));
+    } else {
+        back->AddRectFilledMultiColor({0.0f, 0.0f}, {display.x * 0.5f, display.y}, edge, mid, mid,
+                                      edge);
+        back->AddRectFilledMultiColor({display.x * 0.5f, 0.0f}, display, mid, edge, edge, mid);
+    }
 
     ImGui::PushFont(m_regular, m_regular != nullptr ? 17.0f : 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {34.0f, 28.0f});
@@ -260,8 +411,8 @@ void GameUi::beginMenuStyle(ImVec2 display) const {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.0f, 5.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 2.5f);
     // (blending is in linear light: dark panels need near-black at high alpha)
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, rgba(2, 3, 5, 0.93f));
-    ImGui::PushStyleColor(ImGuiCol_Border, white(0.05f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, rgba(2, 3, 5, bare ? 0.0f : 0.93f));
+    ImGui::PushStyleColor(ImGuiCol_Border, white(bare ? 0.0f : 0.05f));
     ImGui::PushStyleColor(ImGuiCol_Separator, white(0.13f));
     ImGui::PushStyleColor(ImGuiCol_Text, white(0.95f));
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, white(0.46f));

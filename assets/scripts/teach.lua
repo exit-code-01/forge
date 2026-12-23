@@ -1,0 +1,63 @@
+-- teach.lua - each control is shown once, when it is first needed (ADR-039).
+-- The host draws the key or button (forge.hud.teach takes actions, not keys).
+TEACH = {}
+local T = TEACH
+local known, shown, shownT, moved, lastP, calm = {}, nil, 0.0, 0.0, nil, 0.0
+
+-- In order of need; the first that applies is shown. room: from there on; a player who
+-- starts further on (a saved game) knows it. least: seconds it stays at least.
+local LESSONS = {
+    { id = "drop",  show = { "throw", "drop" }, room = 0, when = function(c) return c.holding end, done = function(c) return not c.holding end },
+    { id = "move",  show = { "look", "move" }, room = 0, done = function() return moved > 2.5 end },
+    { id = "grab",  show = { "grab" }, room = 0, when = function(c) return c.crateNear end, done = function(c) return c.holding end },
+    { id = "jump",  show = { "jump" }, room = 1, done = function(c) return c.vy > 2.5 end, most = 14 },
+    { id = "sprint", show = { "sprint" }, room = 4, done = function(c) return c.speed > 5.6 end, most = 14 },
+    { id = "park",  show = { "park" }, room = 5, done = function(c) return c.parked end },
+    { id = "send",  show = { "send" }, room = 12, done = function(c) return c.stationed end },
+}
+function T.reset() known, shown, shownT, moved, lastP, calm = {}, nil, 0.0, 0.0, nil, 0.0 forge.hud.teach({}) end
+
+function T.update(dt, c)
+    local p = c.place
+    if lastP then
+        local d = math.sqrt((p.x - lastP.x) ^ 2 + (p.z - lastP.z) ^ 2)
+        if d < 1.0 then moved = moved + d end
+    end
+    lastP = p
+    calm = calm + dt
+    local want = nil
+    if not c.busy then
+        for _, l in ipairs(LESSONS) do
+            if c.room > l.room + 1 then known[l.id] = true end
+            if not known[l.id] and c.room >= l.room and (not l.when or l.when(c) or (shown == l and l.id ~= "grab")) then want = l break end
+        end
+    end
+    -- stuck: the way to start over
+    if not want and not c.busy and c.stuck >= 2 and calm > 60.0 then want = { id = "respawn", show = { "respawn" }, most = 8 } end
+    if shown and shown.id == "respawn" and (shownT < 8.0) then want = shown end
+    if (want and want.id) ~= (shown and shown.id) then
+        shown, shownT = want, 0.0
+        forge.hud.teach(want and want.show or {})
+        if want and want.id == "respawn" then calm = 0.0 end
+    end
+    if shown then
+        shownT = shownT + dt
+        local least = shown.least or 1.2
+        if shownT > least and ((shown.done and shown.done(c)) or (shown.most and shownT > shown.most)) then
+            known[shown.id] = true
+            if shown.id ~= "respawn" then calm = 0.0 end
+            shown = nil
+            forge.hud.teach({})
+        end
+    end
+end
+
+-- What the Settings page may name (actions). The rest shows as sealed rows.
+function T.knownList()
+    local r = VAULT.cp and VAULT.cp() or 1
+    local list = { "look", "move", "sprint", "jump", "grab", "throw", "drop", "respawn", "pause" }
+    if r >= 6 then list[#list + 1] = "park" end   -- Room 5
+    if r >= 13 then list[#list + 1] = "send" end  -- Room 12
+    if r > (VAULT.facilityCps or 18) then list[#list + 1] = "use" end
+    return table.concat(list, " ")
+end

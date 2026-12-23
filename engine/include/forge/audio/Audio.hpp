@@ -62,6 +62,14 @@ public:
     void setVolume(SoundHandle handle, float volume);
     void stop(SoundHandle handle);
 
+    // The one spoken line (ADR-039): everything else gets quieter while it lasts,
+    // and a new line cuts the old one off. False: no device or no such file.
+    bool speak(const std::string& path, float volume = 1.0f);
+    void setSpeechVolume(float volume); // the player's knob, on top of speak()'s volume
+    void hush(float fadeSeconds = 0.15f);
+    [[nodiscard]] bool speaking() const;
+    void pauseSpeech(bool paused); // it waits with the game
+
     // Master gain over every voice (week 10 settings menu). Per-voice
     // volumes still apply on top — this is the user's one knob.
     void setMasterVolume(float volume);

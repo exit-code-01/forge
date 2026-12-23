@@ -865,6 +865,28 @@ local function roomHint(z)
 end
 local curHint = nil
 
+-- For the hint director: the room the player is in (0 = the first, 18 = the lift), whether its
+-- way on is open, and how much is held, rung, filled or broken in the whole facility.
+local function roomOf(z)
+    if z <= winZ then return 18 end
+    local r = 0
+    for n = 2, VAULT.facilityCps do if z <= checkpoints[n].z then r = n - 1 end end
+    return r
+end
+local function roomSolved(r)
+    if r == 0 then return forge.scene.getPosition("Exit Door").y > 1.9 end
+    local d = doors2["Door " .. r]
+    return d == nil or d.want == true
+end
+local function progressMark()
+    local n = 0
+    for _, t in ipairs({ state.plates, state.bells, state.sockets, state.lasers }) do
+        for _, v in pairs(t) do if v == true then n = n + 1 end end
+    end
+    for _, gl in pairs(glasses2) do if gl.broken then n = n + 1 end end
+    return n
+end
+
 
 local function moveTowards(from, to, maxStep)
     local d = vec3(to.x - from.x, to.y - from.y, to.z - from.z)
@@ -1739,6 +1761,7 @@ local function respawnPlayer()
     forge.player.teleport(checkpoints[curCp].pos)
     forge.audio.play("assets/sounds/land.wav")
     forge.log("respawn at checkpoint " .. curCp)
+    if VOICE and curCp <= VAULT.facilityCps then VOICE.fall(VOICE.clock or 0.0) end
 end
 
 -- Send a throwable home: release it from the glove and from SPARK first.
@@ -2316,6 +2339,10 @@ VAULT = {
     end,
 }
 Missions, Interact, SURFACE, SPILLWAY = nil, nil, nil, nil -- a failed module stays OFF (no stale mix)
+forge.include("assets/scripts/voice.lua")  -- VOICE: spoken lines and the hint director (ADR-039)
+forge.include("assets/scripts/cinema.lua") -- CINEMA: scenes that take the camera
+forge.include("assets/scripts/teach.lua")  -- TEACH: each control shown once, when it is needed
+forge.include("assets/scripts/story.lua")  -- STORY: waking up, KEEPER's escape
 forge.include("assets/scripts/missions.lua")
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
@@ -2448,6 +2475,7 @@ end
 -- reset — no scene rebuild — that returns every mutable thing to its start:
 -- player, crates, puzzle latches, drone, and re-spawns any shattered glass.
 function resetGame()
+    if VOICE then VOICE.reset() TEACH.reset() end
     forge.player.teleport(startPos)
     curCp = 1
     won = false
@@ -2531,6 +2559,9 @@ end
 
 function onUpdate(dt)
     local pp = forge.player.position()
+    VOICE.clock = (VOICE.clock or 0.0) + dt
+    VOICE.update(dt)
+    CINEMA.update(dt)
 
     -- ---- Checkpoints + void recovery (respawn player and lost crates) ----
     updateRespawn(pp)
@@ -2555,14 +2586,34 @@ function onUpdate(dt)
     if outdoors then
         curHint = nil -- the location sets its own; re-push on the way back
     else
-        local h = roomHint(pp.z)
+        -- KEEPER speaks the hints; the written one appears with the last, plain one.
+        local room = roomOf(pp.z)
+        VOICE.guide({ dt = dt, at = "r" .. room, solved = roomSolved(room), mark = progressMark(), place = pp })
+        local h = ""
+        if room == 18 or VOICE.hintShown == "r" .. room then h = roomHint(pp.z):gsub("^R%d+: ", "") end
         if bellThunks >= 3 and pp.z <= -139.4 and pp.z > -157.4 then
+            VOICE.say("r11.h2", { once = true })
             h = "the glove can push HARDER - HOLD the throw, listen for the click"
         end
         if h ~= curHint then
             curHint = h
             forge.hud.set_hint(h)
         end
+    end
+
+    -- ---- Controls, each shown when it is first needed ----
+    do
+        local near = false
+        for _, c in ipairs(roomCrates) do
+            local at = forge.scene.getPosition(c.name)
+            local dx, dy, dz = at.x - pp.x, at.y - pp.y, at.z - pp.z
+            if dx * dx + dy * dy + dz * dz < 10.0 then near = true break end
+        end
+        local v = forge.player.velocity()
+        TEACH.update(dt, { place = pp, room = outdoors and 30 or roomOf(pp.z), busy = CINEMA.active or won,
+                           holding = forge.player.holding() ~= nil, crateNear = near, vy = v.y,
+                           speed = math.sqrt(v.x * v.x + v.z * v.z), parked = drone.parkedAt ~= nil,
+                           stationed = drone.station ~= nil, stuck = outdoors and 0 or VOICE.guideState().step })
     end
 
     -- ---- Tutorial (bespoke) ----

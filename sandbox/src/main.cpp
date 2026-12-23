@@ -443,6 +443,11 @@ struct GameSettings {
     // ADR-038: the scene's size in percent of the window's, or auto. Auto: as the
     // graphics tier has it, for both.
     std::string scale = "auto";
+    float brightness = 1.0f;             // the player's screen, see Renderer::setBrightness
+    bool setupDone = false;              // the pages shown before the very first title screen
+    bool subtitles = true;               // ADR-039: for lines that are spoken; others always show
+    std::string subtitleSize = "normal"; // small | normal | large
+    float voiceVolume = 1.0f;
     int savedCheckpoint = 1; // legacy Continue (pre save slots): >1 and no save file
     // Script-owned numbers (best time, data cores...) via forge.game.save.
     std::map<std::string, double> values;
@@ -453,6 +458,7 @@ constexpr const char* kSettingsPath = "settings.ini";
 // ---- Graphics tiers (ADR-038): the setting's values, in menu order.
 constexpr std::array<const char*, 4> kGfxNames{"auto", "low", "medium", "high"};
 
+constexpr std::array<const char*, 3> kSubtitleSizes{"small", "normal", "large"};
 constexpr std::array<const char*, 4> kAaNames{"auto", "off", "fxaa", "taa"};
 constexpr std::array<const char*, 5> kScaleNames{"auto", "50", "67", "80", "100"};
 
@@ -517,6 +523,16 @@ GameSettings loadSettings(const char* path) {
                 s.fullscreen = value == "1";
             } else if (key == "vsync") {
                 s.vsync = value == "1";
+            } else if (key == "brightness") {
+                s.brightness = std::clamp(std::stof(value), 0.5f, 1.8f);
+            } else if (key == "setup_done") {
+                s.setupDone = value == "1";
+            } else if (key == "subtitles") {
+                s.subtitles = value == "1";
+            } else if (key == "subtitle_size") {
+                s.subtitleSize = oneOf(kSubtitleSizes, value) ? value : "normal";
+            } else if (key == "voice") {
+                s.voiceVolume = std::clamp(std::stof(value), 0.0f, 1.0f);
             } else if (key == "show_fps") {
                 s.showFps = value == "1";
             } else if (key == "gfx") {
@@ -553,6 +569,11 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
         << "vsync=" << (s.vsync ? 1 : 0) << "\n"
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
+        << "brightness=" << s.brightness << "\n"
+        << "setup_done=" << (s.setupDone ? 1 : 0) << "\n"
+        << "subtitles=" << (s.subtitles ? 1 : 0) << "\n"
+        << "subtitle_size=" << s.subtitleSize << "\n"
+        << "voice=" << s.voiceVolume << "\n"
         << "gfx=" << s.gfx << "\n"
         << "ao=" << (s.ao ? 1 : 0) << "\n"
         << "aa=" << s.aa << "\n"
@@ -1153,7 +1174,22 @@ int main() {
             std::string text;
             float left = 0.0f;
             float total = 1.0f;
+            bool voiced = false;
         } sayLine;
+        struct Cinema { // forge.camera.shot and forge.hud.set_bars (ADR-039)
+            glm::vec3 eye{0.0f};
+            glm::vec3 target{0.0f};
+            float fov = 50.0f;
+            bool shot = false; // for the next frame
+            bool on = false;   // this frame's picture is one
+            float bars = 0.0f;
+            float lids = 1.0f;
+        } cinema;
+        struct Lesson { // controls shown at the bottom, by action (ADR-039)
+            std::vector<std::string> wanted, shown;
+            float alpha = 0.0f;
+        } lesson;
+        const bool usingPad = false; // the device touched last; no controller support yet
         float fadeAlpha = 0.0f;
         float viewDistance = 100.0f;
 
@@ -1168,7 +1204,23 @@ int main() {
         cursorForState(); // start on the title screen: cursor free
 
         // ---- Menus + save slots (ADR-035).
-        enum class MenuScreen { Main, Save, Load, Options };
+        // Options leads to its four pages. Setup*: the same settings, shown one page after
+        // the other before the first title screen; everything stays changeable later.
+        enum class MenuScreen {
+            Main,
+            Save,
+            Load,
+            Options,
+            Picture,
+            Sound,
+            Subtitles,
+            Controls,
+            SetupPicture,
+            SetupSound,
+            SetupControls
+        };
+        // The name card before the title: seconds it has been up, below 0 = over.
+        float cardTime = autoPlay ? -1.0f : 0.0f;
         MenuScreen menuScreen = MenuScreen::Main;
         int menuSel = 0;
         int confirmSlot = -1;  // Save screen: slot awaiting the overwrite yes/no
@@ -1682,8 +1734,18 @@ int main() {
             missionTitle = title;
             missionLines = lines;
         };
-        script.onSay = [&](const std::string& speaker, const std::string& text, float seconds) {
-            sayLine = {speaker, text, std::max(seconds, 0.1f), std::max(seconds, 0.1f)};
+        script.onCameraShot = [&](glm::vec3 eye, glm::vec3 target, float fov) {
+            cinema.eye = eye;
+            cinema.target = target;
+            cinema.fov = std::clamp(fov, 15.0f, 100.0f);
+            cinema.shot = true;
+        };
+        script.onSetLids = [&](float open) { cinema.lids = std::clamp(open, 0.0f, 1.0f); };
+        script.onTeach = [&](const std::vector<std::string>& actions) { lesson.wanted = actions; };
+        script.onSetBars = [&](float amount) { cinema.bars = std::clamp(amount, 0.0f, 1.0f); };
+        script.onSay = [&](const std::string& speaker, const std::string& text, float seconds,
+                           bool voiced) {
+            sayLine = {speaker, text, std::max(seconds, 0.1f), std::max(seconds, 0.1f), voiced};
         };
         script.onSetFade = [&](float alpha) { fadeAlpha = std::clamp(alpha, 0.0f, 1.0f); };
         script.onIsDev = [&]() { return devMode; };
@@ -1849,6 +1911,10 @@ int main() {
                     disarmCharge(); // at the state change itself
                 } else if (confirmSlot >= 0) {
                     confirmSlot = -1;
+                } else if (menuScreen >= MenuScreen::SetupPicture) {
+                    // (the first settings end with their last page)
+                } else if (menuScreen >= MenuScreen::Picture) {
+                    openMenu(MenuScreen::Options);
                 } else if (menuScreen != MenuScreen::Main) {
                     openMenu(MenuScreen::Main);
                 } else if (gameState == GameState::Paused) {
@@ -2016,6 +2082,11 @@ int main() {
                 camera.target = eye + look;
                 camera.fovYDegrees = 60.0f + 5.0f * sprintLean; // sprint opens the lens
                 audio.setListener(eye, right);
+                if (cinema.shot) {
+                    camera.position = cinema.eye;
+                    camera.target = cinema.target;
+                    camera.fovYDegrees = cinema.fov;
+                }
                 camEye = eye; // script-visible aim ray (forge.player.look)
                 camLook = look;
 
@@ -2038,7 +2109,7 @@ int main() {
                 // Week 12: the throw moved from press-edge to RELEASE-edge so
                 // a held LMB charges. A press while holding arms the charge;
                 // the release that ends the GRAB press must never throw.
-                if (simRun && input.wasMousePressed(forge::MouseButton::Left)) {
+                if (simRun && !cinema.shot && input.wasMousePressed(forge::MouseButton::Left)) {
                     if (player.holding) { // charge-press: throw arms on release
                         player.chargePress = true;
                         player.chargeTime = 0.0f;
@@ -2185,6 +2256,11 @@ int main() {
                     }
                     auto& gt = scene.get<TransformC>(gloveEntity);
                     gt.position = eye + right * off.x + upv * off.y + look * off.z;
+                    cinema.on = cinema.shot;
+                    if (cinema.shot) { // nobody holds this camera
+                        gt.position = glm::vec3(0.0f, -1000.0f, 0.0f);
+                        cinema.shot = false;
+                    }
                     // Resting pose leans a few degrees in and down — a hand at
                     // ease, not a rifle sight. Clip curves add on top; charge
                     // cocks the wrist up, sprint rolls the forearm in.
@@ -2240,6 +2316,15 @@ int main() {
                     const ImGuiIO& io = ImGui::GetIO();
                     ImDrawList* draw = ImGui::GetForegroundDrawList();
                     const ImVec2 center{io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f};
+                    // A cutscene shows its bars and its subtitles; the rest is clipped away.
+                    const bool bare = cinema.bars > 0.02f || cinema.on;
+                    const float barTall = io.DisplaySize.y * 0.105f * cinema.bars;
+                    const auto clipAway = [&]() {
+                        draw->PushClipRect({-2.0f, -2.0f}, {-1.0f, -1.0f}, false);
+                    };
+                    if (bare) {
+                        clipAway();
+                    }
                     if (reticleMode == "command" && reticleValue > 0.01f) {
                         // SPARK-blue flash: an F command was acknowledged.
                         const auto a = static_cast<int>(230.0f * reticleValue);
@@ -2276,34 +2361,77 @@ int main() {
                             IM_COL32(0, 0, 0, static_cast<int>(255.0f * fadeAlpha)));
                     }
                     if (!hudPrompt.empty()) {
-                        gameUi.prompt(draw, {center.x, center.y + 44.0f}, hudPrompt);
+                        gameUi.prompt(draw, {center.x, center.y + 44.0f}, hudPrompt, usingPad);
                     }
                     gameUi.missionPanel(draw, io.DisplaySize.x - 16.0f, 16.0f, missionTitle,
                                         missionLines);
+                    if (bare) {
+                        draw->PopClipRect();
+                        const ImVec2 all = io.DisplaySize;
+                        draw->AddRectFilled({0.0f, 0.0f}, {all.x, barTall}, IM_COL32(0, 0, 0, 255));
+                        draw->AddRectFilled({0.0f, all.y - barTall}, all, IM_COL32(0, 0, 0, 255));
+                        gameUi.legend(
+                            draw, {all.x - 104.0f, all.y - std::max(0.5f * barTall, 26.0f) - 8.0f},
+                            {{"SPACE", "skip"}});
+                    }
                     if (sayLine.left > 0.0f) {
-                        gameUi.subtitle(draw, io.DisplaySize, sayLine.speaker, sayLine.text,
-                                        std::clamp(sayLine.left / 0.4f, 0.0f, 1.0f));
+                        if (!sayLine.voiced || settings.subtitles) {
+                            const float size = settings.subtitleSize == "small"   ? 15.0f
+                                               : settings.subtitleSize == "large" ? 25.0f
+                                                                                  : 19.0f;
+                            gameUi.subtitle(draw, io.DisplaySize, sayLine.speaker, sayLine.text,
+                                            std::clamp(sayLine.left / 0.3f, 0.0f, 1.0f), size,
+                                            0.55f * barTall);
+                        }
                         sayLine.left -= simRun ? dt : 0.0f;
                     }
-                    // Context-sensitive legend: the verbs that apply right now.
-                    const ImVec2 legendAt{16.0f, io.DisplaySize.y - 32.0f};
-                    if (player.holding) {
-                        gameUi.legend(draw, legendAt,
-                                      {{"LMB", "hold to charge, release to throw"},
-                                       {"RMB", "set down"},
-                                       {"F", "send SPARK to catch"}});
-                    } else {
-                        gameUi.legend(draw, legendAt,
-                                      {{"WASD", "move"},
-                                       {"SHIFT", "sprint"},
-                                       {"SPACE", "jump"},
-                                       {"LMB", "grab"},
-                                       {"Q", "park drone"},
-                                       {"F", "send drone"},
-                                       {"E", "use"},
-                                       {"R", "respawn"},
-                                       {"ESC", "pause"}});
+                    if (bare) {
+                        clipAway();
                     }
+                    if (cinema.lids < 0.999f) { // eyelids: a lens-shaped opening, soft at its edge
+                        const ImVec2 all = io.DisplaySize;
+                        ImDrawList* lids = ImGui::GetBackgroundDrawList();
+                        // Smoothed edges would leave a hairline between the columns.
+                        const ImDrawListFlags before = lids->Flags;
+                        lids->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+                        constexpr int kColumns = 48;
+                        for (int layer = 0; layer < 6; ++layer) {
+                            const float soft = static_cast<float>(layer) * 0.018f * all.y;
+                            const auto gap = [&](int i) {
+                                const float u =
+                                    2.0f * static_cast<float>(i) / static_cast<float>(kColumns) -
+                                    1.0f;
+                                return cinema.lids * all.y * 0.80f * (1.0f - 0.42f * u * u) - soft;
+                            };
+                            const ImU32 ink = IM_COL32(0, 0, 0, layer == 5 ? 255 : 70);
+                            for (int i = 0; i < kColumns; ++i) {
+                                const float x0 =
+                                    all.x * static_cast<float>(i) / static_cast<float>(kColumns);
+                                const float x1 = all.x * static_cast<float>(i + 1) /
+                                                 static_cast<float>(kColumns);
+                                const float a = std::max(gap(i), 0.0f);
+                                const float b = std::max(gap(i + 1), 0.0f);
+                                const float mid = 0.5f * all.y;
+                                lids->AddQuadFilled({x0, 0.0f}, {x1, 0.0f}, {x1, mid - b},
+                                                    {x0, mid - a}, ink);
+                                lids->AddQuadFilled({x0, mid + a}, {x1, mid + b}, {x1, all.y},
+                                                    {x0, all.y}, ink);
+                            }
+                        }
+                        lids->Flags = before;
+                    }
+                    // A control is shown when it is first needed (forge.hud.teach), not always.
+                    if (lesson.shown != lesson.wanted) {
+                        lesson.alpha -= dt * 5.0f;
+                        if (lesson.alpha <= 0.0f) {
+                            lesson.alpha = 0.0f;
+                            lesson.shown = lesson.wanted;
+                        }
+                    } else {
+                        lesson.alpha = std::min(lesson.alpha + dt * 4.0f, 1.0f);
+                    }
+                    gameUi.lesson(draw, {center.x, io.DisplaySize.y - 58.0f}, lesson.shown,
+                                  lesson.alpha, usingPad);
                     // Stat lines (script-owned: timer, data cores), top-left.
                     float statY = 14.0f;
                     for (const auto& [key, value] : stats) {
@@ -2317,6 +2445,9 @@ int main() {
                         toast.left -= simRun ? dt : 0.0f;
                     }
                     std::erase_if(toasts, [](const Toast& t) { return t.left <= 0.0f; });
+                    if (bare) {
+                        draw->PopClipRect();
+                    }
                 }
 
                 // ---- F3 frame-time overlay (ADR-036), HUD style, bottom-left
@@ -2378,7 +2509,28 @@ int main() {
                 // select, Enter activates, Left/Right (A/D) adjust sliders and
                 // toggles, Esc backs out (handled at the top of the frame).
                 menuToastLeft = std::max(menuToastLeft - dt, 0.0f);
-                if (playMode && gameState != GameState::Playing) {
+                if (playMode && gameState == GameState::Title) {
+                    script.runString("if STORY then STORY.title(" + std::to_string(dt) + ") end");
+                    if (cardTime < 0.0f && !settings.setupDone && !devMode &&
+                        menuScreen == MenuScreen::Main) {
+                        openMenu(MenuScreen::SetupPicture);
+                    }
+                }
+                if (playMode && gameState == GameState::Title && cardTime >= 0.0f) {
+                    cardTime += dt;
+                    constexpr float kCard = 4.2f;
+                    const bool skip = input.wasKeyPressed(forge::Key::Space) ||
+                                      input.wasKeyPressed(forge::Key::Enter) ||
+                                      input.wasKeyPressed(forge::Key::Escape) ||
+                                      input.wasMousePressed(forge::MouseButton::Left);
+                    const ImVec2 all = ImGui::GetIO().DisplaySize;
+                    ImGui::GetForegroundDrawList()->AddRectFilled({0.0f, 0.0f}, all,
+                                                                  IM_COL32(0, 0, 0, 255));
+                    gameUi.nameCard(ImGui::GetForegroundDrawList(), all, cardTime / kCard);
+                    if (cardTime > kCard || (skip && cardTime > 0.3f)) {
+                        cardTime = -1.0f;
+                    }
+                } else if (playMode && gameState != GameState::Playing) {
                     if (slotsDirty) {
                         refreshSlots();
                         // ADR-037: the script owns the format, so it says
@@ -2406,7 +2558,8 @@ int main() {
                         cursorForState();
                     };
                     const auto newGame = [&]() {
-                        script.runString("resetGame()"); // soft restart the run
+                        script.runString(
+                            "resetGame() if STORY then STORY.wake() end"); // soft restart
                         startPlaying();
                     };
                     // Play only on a load that worked (ADR-037): loadGame
@@ -2428,6 +2581,7 @@ int main() {
                         confirmSlot = -1;
                     };
                     const auto quitToTitle = [&]() {
+                        script.runString("if STORY then STORY.toTitle() end");
                         gameState = GameState::Title;
                         openMenu(MenuScreen::Main);
                         cursorForState();
@@ -2488,97 +2642,170 @@ int main() {
                         }
                         row("Back", back);
                     } else if (menuScreen == MenuScreen::Options) {
-                        const auto toggleFs = [&]() { setFullscreen(!window.isFullscreen()); };
-                        row(std::string("Fullscreen    ") + (window.isFullscreen() ? "On" : "Off"),
-                            toggleFs)
-                            .adjust = [toggleFs](int) { toggleFs(); };
-                        MenuItem& sens = row("Mouse sensitivity", nullptr);
-                        sens.value = &settings.mouseSensitivity;
-                        sens.minValue = 0.05f;
-                        sens.maxValue = 0.35f;
-                        sens.step = 0.01f;
-                        const auto toggleInvert = [&]() {
-                            settings.invertY = !settings.invertY;
-                            saveSettings(kSettingsPath, settings);
-                        };
-                        row(std::string("Invert Y    ") + (settings.invertY ? "On" : "Off"),
-                            toggleInvert)
-                            .adjust = [toggleInvert](int) { toggleInvert(); };
-                        MenuItem& vol = row("Volume", nullptr);
-                        vol.value = &settings.masterVolume;
-                        // ADR-036: VSync On = FIFO; Off = MAILBOX (no tearing,
-                        // lower latency) where the GPU offers it.
-                        const auto toggleVsync = [&]() {
-                            sessionVsync = !sessionVsync;
-                            settings.vsync = sessionVsync; // the player's choice is what persists
-                            if (renderer) {
-                                renderer->setVsync(sessionVsync);
-                            }
-                            saveSettings(kSettingsPath, settings);
-                        };
-                        row(std::string("VSync    ") + (sessionVsync ? "On" : "Off"), toggleVsync)
-                            .adjust = [toggleVsync](int) { toggleVsync(); };
-                        const auto toggleFps = [&]() {
-                            settings.showFps = !settings.showFps;
-                            saveSettings(kSettingsPath, settings);
-                        };
-                        row(std::string("Show FPS    ") + (settings.showFps ? "On" : "Off"),
-                            toggleFps)
-                            .adjust = [toggleFps](int) { toggleFps(); };
-                        // ADR-038: each cycles through its values.
-                        const auto applyGraphics = [&]() {
-                            if (renderer) {
-                                renderer->setRenderSettings(renderSettings());
-                            }
-                            saveSettings(kSettingsPath, settings);
-                        };
-                        const auto stepGfx = [&, applyGraphics](int dir) {
-                            sessionGfx = stepName(kGfxNames, sessionGfx, dir);
-                            settings.gfx = sessionGfx; // the player's choice is what persists
-                            applyGraphics();
-                        };
-                        const auto stepAa = [&, applyGraphics](int dir) {
-                            sessionAa = stepName(kAaNames, sessionAa, dir);
-                            settings.aa = sessionAa;
-                            applyGraphics();
-                        };
-                        const auto stepScale = [&, applyGraphics](int dir) {
-                            sessionScale = stepName(kScaleNames, sessionScale, dir);
-                            settings.scale = sessionScale;
-                            applyGraphics();
-                        };
-                        std::string gfxLabel = "Graphics    ";
-                        if (sessionGfx == "auto") {
-                            const bool high = renderer && renderer->recommendedTier() ==
-                                                              forge::GraphicsTier::High;
-                            gfxLabel += high ? "Auto (High)" : "Auto (Low)";
-                        } else {
-                            gfxLabel += sessionGfx == "low"      ? "Low"
-                                        : sessionGfx == "medium" ? "Medium"
-                                                                 : "High";
-                        }
-                        row(gfxLabel, [stepGfx]() { stepGfx(1); }).adjust = stepGfx;
-                        if (renderer) { // Auto: what the graphics tier has
-                            const forge::RenderSettings live = renderSettings();
-                            std::string aaLabel =
-                                live.antiAliasing == forge::AntiAliasing::Taa    ? "TAA"
-                                : live.antiAliasing == forge::AntiAliasing::Fxaa ? "FXAA"
-                                                                                 : "Off";
-                            std::string scaleLabel =
-                                std::to_string(std::lround(live.renderScale * 100.0f)) + " %";
-                            if (sessionAa == "auto") {
-                                aaLabel = "Auto (" + aaLabel + ")";
-                            }
-                            if (sessionScale == "auto") {
-                                scaleLabel = "Auto (" + scaleLabel + ")";
-                            }
-                            row("Anti-aliasing    " + aaLabel, [stepAa]() { stepAa(1); }).adjust =
-                                stepAa;
-                            row("Render scale    " + scaleLabel, [stepScale]() {
-                                stepScale(1);
-                            }).adjust = stepScale;
-                        }
+                        row("Picture", [&]() { openMenu(MenuScreen::Picture); });
+                        row("Sound", [&]() { openMenu(MenuScreen::Sound); });
+                        row("Subtitles", [&]() { openMenu(MenuScreen::Subtitles); });
+                        row("Controls", [&]() { openMenu(MenuScreen::Controls); });
                         row("Back", back);
+                    } else if (menuScreen >= MenuScreen::Picture) {
+                        const bool setup = menuScreen >= MenuScreen::SetupPicture;
+                        const auto next = [&](MenuScreen screen) {
+                            row("Next", [&, screen]() { openMenu(screen); });
+                        };
+                        const auto toOptions = [&]() { openMenu(MenuScreen::Options); };
+                        if (menuScreen == MenuScreen::Picture ||
+                            menuScreen == MenuScreen::SetupPicture) {
+                            MenuItem& bright = row("Brightness", nullptr);
+                            bright.value = &settings.brightness;
+                            bright.minValue = 0.5f;
+                            bright.maxValue = 1.8f;
+                            bright.step = 0.05f;
+                            const auto toggleFs = [&]() { setFullscreen(!window.isFullscreen()); };
+                            row(std::string("Fullscreen    ") +
+                                    (window.isFullscreen() ? "On" : "Off"),
+                                toggleFs)
+                                .adjust = [toggleFs](int) { toggleFs(); };
+                            if (!setup) {
+                                // ADR-036: VSync On = FIFO; Off = MAILBOX (no tearing,
+                                // lower latency) where the GPU offers it.
+                                const auto toggleVsync = [&]() {
+                                    sessionVsync = !sessionVsync;
+                                    settings.vsync =
+                                        sessionVsync; // the player's choice is what persists
+                                    if (renderer) {
+                                        renderer->setVsync(sessionVsync);
+                                    }
+                                    saveSettings(kSettingsPath, settings);
+                                };
+                                row(std::string("VSync    ") + (sessionVsync ? "On" : "Off"),
+                                    toggleVsync)
+                                    .adjust = [toggleVsync](int) { toggleVsync(); };
+                                const auto toggleFps = [&]() {
+                                    settings.showFps = !settings.showFps;
+                                    saveSettings(kSettingsPath, settings);
+                                };
+                                row(std::string("Show FPS    ") + (settings.showFps ? "On" : "Off"),
+                                    toggleFps)
+                                    .adjust = [toggleFps](int) { toggleFps(); };
+                                // ADR-038: each cycles through its values.
+                                const auto applyGraphics = [&]() {
+                                    if (renderer) {
+                                        renderer->setRenderSettings(renderSettings());
+                                    }
+                                    saveSettings(kSettingsPath, settings);
+                                };
+                                const auto stepGfx = [&, applyGraphics](int dir) {
+                                    sessionGfx = stepName(kGfxNames, sessionGfx, dir);
+                                    settings.gfx =
+                                        sessionGfx; // the player's choice is what persists
+                                    applyGraphics();
+                                };
+                                const auto stepAa = [&, applyGraphics](int dir) {
+                                    sessionAa = stepName(kAaNames, sessionAa, dir);
+                                    settings.aa = sessionAa;
+                                    applyGraphics();
+                                };
+                                const auto stepScale = [&, applyGraphics](int dir) {
+                                    sessionScale = stepName(kScaleNames, sessionScale, dir);
+                                    settings.scale = sessionScale;
+                                    applyGraphics();
+                                };
+                                std::string gfxLabel = "Graphics    ";
+                                if (sessionGfx == "auto") {
+                                    const bool high = renderer && renderer->recommendedTier() ==
+                                                                      forge::GraphicsTier::High;
+                                    gfxLabel += high ? "Auto (High)" : "Auto (Low)";
+                                } else {
+                                    gfxLabel += sessionGfx == "low"      ? "Low"
+                                                : sessionGfx == "medium" ? "Medium"
+                                                                         : "High";
+                                }
+                                row(gfxLabel, [stepGfx]() { stepGfx(1); }).adjust = stepGfx;
+                                if (renderer) { // Auto: what the graphics tier has
+                                    const forge::RenderSettings live = renderSettings();
+                                    std::string aaLabel =
+                                        live.antiAliasing == forge::AntiAliasing::Taa    ? "TAA"
+                                        : live.antiAliasing == forge::AntiAliasing::Fxaa ? "FXAA"
+                                                                                         : "Off";
+                                    std::string scaleLabel =
+                                        std::to_string(std::lround(live.renderScale * 100.0f)) +
+                                        " %";
+                                    if (sessionAa == "auto") {
+                                        aaLabel = "Auto (" + aaLabel + ")";
+                                    }
+                                    if (sessionScale == "auto") {
+                                        scaleLabel = "Auto (" + scaleLabel + ")";
+                                    }
+                                    row("Anti-aliasing    " + aaLabel, [stepAa]() {
+                                        stepAa(1);
+                                    }).adjust = stepAa;
+                                    row("Render scale    " + scaleLabel, [stepScale]() {
+                                        stepScale(1);
+                                    }).adjust = stepScale;
+                                }
+                            }
+                            if (setup) {
+                                next(MenuScreen::SetupSound);
+                            }
+                        }
+                        if (menuScreen == MenuScreen::Sound ||
+                            menuScreen == MenuScreen::SetupSound) {
+                            MenuItem& vol = row("Volume", nullptr);
+                            vol.value = &settings.masterVolume;
+                            MenuItem& voice = row("Voice volume", nullptr);
+                            voice.value = &settings.voiceVolume;
+                        }
+                        if (menuScreen == MenuScreen::Subtitles ||
+                            menuScreen == MenuScreen::SetupSound) {
+                            const auto toggleSubtitles = [&]() {
+                                settings.subtitles = !settings.subtitles;
+                                saveSettings(kSettingsPath, settings);
+                            };
+                            row(std::string("Subtitles    ") + (settings.subtitles ? "On" : "Off"),
+                                toggleSubtitles)
+                                .adjust = [toggleSubtitles](int) { toggleSubtitles(); };
+                            const auto stepSubtitles = [&](int dir) {
+                                settings.subtitleSize =
+                                    stepName(kSubtitleSizes, settings.subtitleSize, dir);
+                                saveSettings(kSettingsPath, settings);
+                            };
+                            row(std::string("Subtitle size    ") +
+                                    (settings.subtitleSize == "small"   ? "Small"
+                                     : settings.subtitleSize == "large" ? "Large"
+                                                                        : "Normal"),
+                                [stepSubtitles]() { stepSubtitles(1); })
+                                .adjust = stepSubtitles;
+                            if (setup) {
+                                row("Hear the voice",
+                                    [&]() { script.runString("STORY.sample()"); });
+                                next(MenuScreen::SetupControls);
+                            }
+                        }
+                        if (menuScreen == MenuScreen::Controls ||
+                            menuScreen == MenuScreen::SetupControls) {
+                            MenuItem& sens = row("Mouse sensitivity", nullptr);
+                            sens.value = &settings.mouseSensitivity;
+                            sens.minValue = 0.05f;
+                            sens.maxValue = 0.35f;
+                            sens.step = 0.01f;
+                            const auto toggleInvert = [&]() {
+                                settings.invertY = !settings.invertY;
+                                saveSettings(kSettingsPath, settings);
+                            };
+                            row(std::string("Invert Y    ") + (settings.invertY ? "On" : "Off"),
+                                toggleInvert)
+                                .adjust = [toggleInvert](int) { toggleInvert(); };
+                            if (setup) {
+                                row("Done", [&]() {
+                                    settings.setupDone = true;
+                                    saveSettings(kSettingsPath, settings);
+                                    openMenu(MenuScreen::Main);
+                                });
+                            }
+                        }
+                        if (!setup) {
+                            row("Back", toOptions);
+                        }
                     } else if (gameState == GameState::Title) {
                         if (newest >= 0) {
                             row("Continue",
@@ -2592,7 +2819,7 @@ int main() {
                         }
                         row("New Game", newGame);
                         row("Load Game", [&]() { openMenu(MenuScreen::Load); });
-                        row("Options", [&]() { openMenu(MenuScreen::Options); });
+                        row("Settings", [&]() { openMenu(MenuScreen::Options); });
                         row("Quit", [&]() { window.requestClose(); });
                     } else if (gameState == GameState::Paused) {
                         row("Resume", [&]() {
@@ -2601,7 +2828,7 @@ int main() {
                         });
                         row("Save Game", [&]() { openMenu(MenuScreen::Save); });
                         row("Load Game", [&]() { openMenu(MenuScreen::Load); });
-                        row("Options", [&]() { openMenu(MenuScreen::Options); });
+                        row("Settings", [&]() { openMenu(MenuScreen::Options); });
                         row("Quit to Title", quitToTitle);
                         row("Quit to Desktop", [&]() { window.requestClose(); });
                     } else { // Won
@@ -2654,9 +2881,17 @@ int main() {
                         }
                     }
 
-                    gameUi.beginMenuStyle(io.DisplaySize);
-                    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f},
-                                            ImGuiCond_Always, {0.5f, 0.5f});
+                    const bool bareTitle =
+                        gameState == GameState::Title && menuScreen == MenuScreen::Main;
+                    gameUi.beginMenuStyle(io.DisplaySize, bareTitle);
+                    if (bareTitle) {
+                        width = 360.0f;
+                        ImGui::SetNextWindowPos({io.DisplaySize.x * 0.07f, io.DisplaySize.y * 0.5f},
+                                                ImGuiCond_Always, {0.0f, 0.5f});
+                    } else {
+                        ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f},
+                                                ImGuiCond_Always, {0.5f, 0.5f});
+                    }
                     ImGui::SetNextWindowSize({width, 0.0f}, ImGuiCond_Always);
                     ImGui::Begin("##menu", nullptr,
                                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
@@ -2677,14 +2912,34 @@ int main() {
                                            "save. Progress since your last save is lost.");
                         ImGui::Spacing();
                     } else if (menuScreen == MenuScreen::Options) {
-                        gameUi.menuTitle("Options");
+                        gameUi.menuTitle("Settings");
+                    } else if (menuScreen >= MenuScreen::Picture) {
+                        gameUi.menuTitle(menuScreen == MenuScreen::Picture        ? "Picture"
+                                         : menuScreen == MenuScreen::Sound        ? "Sound"
+                                         : menuScreen == MenuScreen::Subtitles    ? "Subtitles"
+                                         : menuScreen == MenuScreen::Controls     ? "Controls"
+                                         : menuScreen == MenuScreen::SetupPicture ? "Your screen"
+                                         : menuScreen == MenuScreen::SetupSound   ? "Your ears"
+                                                                                  : "Your hands");
+                        if (menuScreen >= MenuScreen::SetupPicture) {
+                            ImGui::TextDisabled(
+                                "You can change all of this later, under Settings.");
+                            ImGui::Spacing();
+                        }
+                        if (menuScreen == MenuScreen::Picture ||
+                            menuScreen == MenuScreen::SetupPicture) {
+                            gameUi.brightnessMarks(1.0f / settings.brightness);
+                            ImGui::TextWrapped("Turn the brightness until the left mark is gone "
+                                               "and the middle one can only just be seen.");
+                            ImGui::Spacing();
+                        }
+                        if (menuScreen == MenuScreen::Controls) {
+                            gameUi.controlList(
+                                script.evalString("TEACH and TEACH.knownList() or ''"), usingPad);
+                            ImGui::Spacing();
+                        }
                     } else if (gameState == GameState::Title) {
                         gameUi.menuTitle("VAULT", true);
-                        ImGui::TextWrapped("A physics puzzle in seventeen rooms and the valley "
-                                           "above them. Carry crates, charge the glove, ring "
-                                           "the bells, ride the belts, bend the light - and "
-                                           "trust your drone to catch what you throw.");
-                        ImGui::Spacing();
                     } else if (gameState == GameState::Paused) {
                         gameUi.menuTitle("Paused");
                     } else { // Won
@@ -2783,10 +3038,10 @@ int main() {
                             ImGui::TextDisabled("Continue: %s, %s", s.where.c_str(),
                                                 formatPlayTime(s.seconds).c_str());
                         }
-                        ImGui::TextDisabled("UP/DOWN select   ENTER confirm");
-                        ImGui::TextDisabled("F11 or ALT+ENTER  fullscreen");
-                    } else if (menuScreen == MenuScreen::Options) {
-                        ImGui::TextDisabled("LEFT/RIGHT adjust   ESC back");
+                    } else if (menuScreen >= MenuScreen::Picture) {
+                        ImGui::TextDisabled(menuScreen >= MenuScreen::SetupPicture
+                                                ? "LEFT/RIGHT adjust   ENTER choose"
+                                                : "LEFT/RIGHT adjust   ESC back");
                     } else if (menuScreen != MenuScreen::Main) {
                         ImGui::TextDisabled(confirmSlot >= 0 ? "ESC cancel" : "ESC back");
                     } else {
@@ -2928,6 +3183,13 @@ int main() {
             } else if (stepOnce) {
                 stepOnce = false;
                 physics.update(1.0f / 60.0f);
+            } else if (playMode && gameState == GameState::Title) {
+                physics.update(dt); // what stands behind the title comes to rest
+            }
+            audio.pauseSpeech(!simRun && gameState == GameState::Paused);
+            audio.setSpeechVolume(settings.voiceVolume);
+            if (renderer) {
+                renderer->setBrightness(settings.brightness);
             }
             audio.update(); // reap finished one-shot voices (loops persist)
 

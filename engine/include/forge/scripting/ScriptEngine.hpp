@@ -248,11 +248,21 @@ public:
     std::function<void(const std::string& text)> onSetPrompt; // "E  Talk"
     std::function<void(const std::string& title, const std::vector<std::string>& lines)>
         onSetMission;
-    std::function<void(const std::string& speaker, const std::string& text, float seconds)>
-        onSay;                                           // one subtitle line, bottom-centre
-    std::function<void(float alpha)> onSetFade;          // 0..1 black over the scene
-    std::function<bool()> onIsDev;                       // FORGE_DEV set (dev tools)
-    std::function<void(float meters)> onSetViewDistance; // camera far plane
+    // voiced: it is also heard, so the player may have turned the subtitle off.
+    std::function<void(const std::string& speaker, const std::string& text, float seconds,
+                       bool voiced)>
+        onSay; // one subtitle line, bottom-centre
+    // The camera for one frame, taken from the player (cutscenes; call it every frame),
+    // and the black bars above and below, 0..1, which also hide the interface.
+    std::function<void(glm::vec3 eye, glm::vec3 target, float fovDegrees)> onCameraShot;
+    std::function<void(float amount)> onSetBars;
+    std::function<void(float open)> onSetLids; // the player's own eyelids, 1 = wide open
+    // Controls to show now, by action ("move", "jump"...): the host draws the keys or
+    // buttons of the device in use. Empty: none.
+    std::function<void(const std::vector<std::string>& actions)> onTeach;
+    std::function<void(float alpha)> onSetFade;                       // 0..1 black over the scene
+    std::function<bool()> onIsDev;                                    // FORGE_DEV set (dev tools)
+    std::function<void(float meters)> onSetViewDistance;              // camera far plane
     std::function<void(float yawDeg, float pitchDeg)> onSetPlayerYaw; // 0 = facing -z
     // forge.scene.setPosition/getPosition(name), forge.player.position(),
     // forge.render.set_light(color, dir), forge.hud.set_hint(text).

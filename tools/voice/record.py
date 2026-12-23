@@ -1,0 +1,167 @@
+"""Speaks tools/voice/lines.txt into assets/voice/<id>.mp3 and writes assets/voice/lines.lua.
+
+    <venv>/python tools/voice/record.py <model folder> [id or prefix ...]
+
+The model folder holds kokoro.onnx and voices.bin (Kokoro-82M v1.0, Apache-2.0; packages
+kokoro-onnx, soundfile, scipy; ffmpeg on the path). Nothing of it ships with the game:
+only the recordings do. With ids only those lines are spoken again.
+
+KEEPER is one voice that a number moves: mood 0 is a calm woman close by; toward 0.6 she
+speaks faster and a second voice grows under hers; at 1 it is deep, slow, and many.
+"""
+import json, os, subprocess, sys, tempfile
+import numpy as np, soundfile as sf
+from scipy.signal import butter, sosfilt, fftconvolve
+from kokoro_onnx import Kokoro
+
+SR = 24000
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+OUT = os.path.join(ROOT, "assets", "voice")
+rng = np.random.default_rng(7)
+
+
+def ramp(x, a, b):
+    t = min(max((x - a) / (b - a), 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def band(x, lo, hi):
+    return sosfilt(butter(2, [lo, hi], "bandpass", fs=SR, output="sos"), x)
+
+
+def low(x, f, n=1):
+    return sosfilt(butter(n, f, "lowpass", fs=SR, output="sos"), x)
+
+
+def shift(x, semis):
+    """Another pitch, the same length: resampled, then grains laid where they fit best."""
+    r = 2 ** (semis / 12)
+    n = int(len(x) / r)
+    y = np.interp(np.arange(n) * r, np.arange(len(x)), x)
+    w, hop, L = 1200, 300, len(x)
+    win = np.hanning(w)
+    o, total, last = np.zeros(L + w), np.zeros(L + w), None
+    for p in range(0, L, hop):
+        c = max(int(p * (n - w - 600) / max(L, 1)), 0)
+        best = c
+        if last is not None:
+            fits = [(float(np.dot(y[q:q + hop], last)), q) for q in range(c, min(c + 480, n - w - hop), 8)]
+            if fits:
+                best = max(fits)[1]
+        g = y[best:best + w]
+        if len(g) < w:
+            break
+        o[p:p + w] += g * win
+        total[p:p + w] += win
+        last = y[best + hop:best + 2 * hop]
+    return (o / np.maximum(total, 0.3))[:L]
+
+
+def chorus(x, ms, depth, rate):
+    t = np.arange(len(x))
+    return np.interp(t - SR * (ms + depth * np.sin(2 * np.pi * rate * t / SR)) / 1000, t, x, left=0)
+
+
+def hall(x, secs, wet, dark):
+    n = int(SR * secs)
+    ir = rng.standard_normal(n) * np.exp(-6.0 * np.arange(n) / n)
+    ir[:int(0.012 * SR)] = 0
+    ir = low(ir, dark)
+    ir /= np.sqrt((ir ** 2).sum())
+    y = np.concatenate([x, np.zeros(n)])
+    w = fftconvolve(x, ir)
+    y[:len(w)] += wet * w
+    return y
+
+
+def trim(x, level=0.006, keep=0.03):
+    loud = np.flatnonzero(np.abs(x) > level * max(np.abs(x).max(), 1e-6) / 0.3)
+    return x if not len(loud) else x[max(loud[0] - int(keep * SR), 0):loud[-1] + int(4 * keep * SR)]
+
+
+def level(x, rms=0.11, peak=0.92):
+    """As loud as every other line: by the energy of its spoken parts, softly limited."""
+    f = 480
+    e = np.sqrt((x[:len(x) // f * f].reshape(-1, f) ** 2).mean(1))
+    x = x * rms / max(np.sqrt((e[e > 0.25 * e.max()] ** 2).mean()), 1e-6)
+    return np.tanh(x / peak) * peak
+
+
+def keeper(k, text, mood):
+    deep = ramp(mood, 0.62, 1.0)
+    style = (1 - 0.62 * deep) * k.get_voice_style("bf_emma") + 0.62 * deep * k.get_voice_style("bm_george")
+    speed = 0.89 + 0.17 * ramp(mood, 0.0, 0.65) - 0.23 * deep
+    x = trim(np.asarray(k.create(text, voice=style, speed=speed, lang="en-gb")[0], np.float64))
+    if deep > 0.02:
+        x = shift(x, -3.2 * deep)
+    under = 0.30 * ramp(mood, 0.10, 0.62) + 0.22 * deep  # the second voice, a fifth below
+    y = 0.85 * x + 0.24 * chorus(x, 11, 1.2, 0.35)
+    if under > 0.01:
+        y = y + under * low(shift(x, -7), 2600)
+    if deep > 0.02:
+        y = y + deep * (0.42 * chorus(shift(x, -12), 16, 2.0, 0.23) + 0.10 * chorus(shift(x, 5), 23, 2.5, 0.31))
+        y = np.tanh(1.3 * y)
+    buzz = x * np.sin(2 * np.pi * 62 * np.arange(len(x)) / SR)
+    y = y + (0.14 + 0.08 * deep) * band(buzz, 500, 5000)
+    return hall(y, 0.8 + 1.1 * deep, 0.13 + 0.10 * deep, 3600 - 900 * deep)
+
+
+def wren(k, text, _):  # a small machine with a warm voice and a cheap loudspeaker
+    x = trim(np.asarray(k.create(text, voice="af_heart", speed=1.04, lang="en-us")[0], np.float64))
+    y = 0.65 * x + 0.75 * band(x, 380, 4200)
+    y = y + 0.20 * band(x * np.sign(np.sin(2 * np.pi * 41 * np.arange(len(x)) / SR)), 700, 4000)
+    return hall(np.tanh(1.6 * y), 0.25, 0.08, 4000)
+
+
+VOICES = {"KEEPER": keeper, "WREN": wren}
+
+
+def read_lines():
+    who, mood, lines = None, 0.0, []
+    for row in open(os.path.join(ROOT, "tools", "voice", "lines.txt"), encoding="utf-8"):
+        row = row.strip()
+        if not row or row[0] == "#":
+            continue
+        if row[0] == "@":
+            _, who, m = row.split()
+            mood = float(m)
+            continue
+        cells = [c.strip() for c in row.split("|")]
+        lines.append((cells[0], who, float(cells[1]) if len(cells) == 3 else mood, cells[-1]))
+    ids = [l[0] for l in lines]
+    assert len(set(ids)) == len(ids), "an id is used twice"
+    return lines
+
+
+def main():
+    folder, only = sys.argv[1], tuple(sys.argv[2:])
+    k = Kokoro(os.path.join(folder, "kokoro.onnx"), os.path.join(folder, "voices.bin"))
+    os.makedirs(OUT, exist_ok=True)
+    note = os.path.join(OUT, "lines.lua")
+    known = {}
+    if os.path.exists(note):  # durations of the lines not spoken again
+        for row in open(note, encoding="utf-8"):
+            if row.startswith("  ["):
+                known[row.split('"')[1]] = float(row.split("d = ")[1].split(",")[0])
+    rows = []
+    lines = read_lines()
+    for name, who, mood, text in lines:
+        path = os.path.join(OUT, name + ".mp3")
+        if name not in known or not os.path.exists(path) or (only and name.startswith(only)):
+            y = level(VOICES[who](k, text, mood))
+            with tempfile.TemporaryDirectory() as t:
+                wav = os.path.join(t, "a.wav")
+                sf.write(wav, y.astype(np.float32), SR)
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-map_metadata", "-1", "-b:a", "72k", path], check=True)
+            known[name] = round(len(y) / SR, 2)
+        rows.append(f'  ["{name}"] = {{ s = "{who}", d = {known[name]}, t = {json.dumps(text, ensure_ascii=False)} }},')
+    with open(note, "w", encoding="utf-8", newline="\n") as f:
+        f.write("-- Written by tools/voice/record.py from tools/voice/lines.txt. s: speaker, d: seconds, t: text.\n")
+        f.write("VOICE_LINES = {\n" + "\n".join(rows) + "\n}\n")
+    for old in os.listdir(OUT):
+        if old.endswith(".mp3") and old[:-4] not in {l[0] for l in lines}:
+            os.remove(os.path.join(OUT, old))
+    print(len(rows), "lines,", round(sum(known[l[0]] for l in lines)), "s")
+
+
+main()

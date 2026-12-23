@@ -536,6 +536,13 @@ void ScriptEngine::bindScene() {
             onCameraShake(amount);
         }
     });
+    // shot(eye, target[, fov]): the camera is there for this frame (cutscenes).
+    cameraTable.set_function(
+        "shot", [this](const glm::vec3& eye, const glm::vec3& target, sol::optional<float> fov) {
+            if (onCameraShot) {
+                onCameraShot(eye, target, fov.value_or(50.0f));
+            }
+        });
 
     // forge.hud.set_hint(text): the per-room objective line (week 7). The
     // script decides the words; the host draws them. "" clears the hint.
@@ -586,9 +593,28 @@ void ScriptEngine::bindScene() {
                               }
                           });
     hudTable.set_function("say", [this](const std::string& speaker, const std::string& text,
-                                        sol::optional<float> seconds) {
+                                        sol::optional<float> seconds, sol::optional<bool> voiced) {
         if (onSay) {
-            onSay(speaker, text, seconds.value_or(3.5f));
+            onSay(speaker, text, seconds.value_or(3.5f), voiced.value_or(false));
+        }
+    });
+    hudTable.set_function("set_bars", [this](float amount) {
+        if (onSetBars) {
+            onSetBars(amount);
+        }
+    });
+    hudTable.set_function("set_lids", [this](float open) {
+        if (onSetLids) {
+            onSetLids(open);
+        }
+    });
+    hudTable.set_function("teach", [this](const sol::table& names) {
+        std::vector<std::string> actions;
+        for (size_t i = 1; i <= names.size(); ++i) {
+            actions.push_back(names.get<std::string>(i));
+        }
+        if (onTeach) {
+            onTeach(actions);
         }
     });
     hudTable.set_function("set_fade", [this](float alpha) {
@@ -638,6 +664,13 @@ void ScriptEngine::bindAudio(Audio& audio) {
                                          sol::optional<float> volume, sol::optional<float> pitch) {
         audio.playAt(path, position, volume.value_or(1.0f), pitch.value_or(1.0f));
     });
+    // The one spoken line: everything else gets quieter while it lasts.
+    aud.set_function("speak", [&audio](const std::string& path, sol::optional<float> volume) {
+        return audio.speak(path, volume.value_or(1.0f));
+    });
+    aud.set_function("hush",
+                     [&audio](sol::optional<float> fade) { audio.hush(fade.value_or(0.15f)); });
+    aud.set_function("speaking", [&audio]() { return audio.speaking(); });
     // Persistent looping voices (ambient room tone, music bed). Returns an
     // integer handle scripts can revolume or stop; 0 means "not playing".
     aud.set_function("loop", [&audio](const std::string& path, sol::optional<float> volume) {

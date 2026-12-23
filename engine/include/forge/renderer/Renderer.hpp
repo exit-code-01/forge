@@ -313,6 +313,8 @@ public:
     // Depth fog: exponential, density per meter (0 disables). color is linear.
     void setFog(glm::vec3 color, float density);
     // Scene exposure multiplier applied before the ACES tone map (default 1).
+    // The player's screen: 1 = as made, above lifts the dark parts, below sinks them.
+    void setBrightness(float brightness);
     void setExposure(float exposure);
     // Bloom strength (0 disables; default ~0.6). Bright pixels (emissive, hot
     // speculars) bleed light — the carrier of VAULT's colour language.

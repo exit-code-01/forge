@@ -599,6 +599,7 @@ struct Renderer::Impl {
     glm::vec3 fogColor{0.0f};
     float fogDensity = 0.0f; // per meter; 0 = off
     float exposure = 1.0f;
+    float displayPower = 1.0f; // setBrightness
     float bloomIntensity = 0.6f;
     Sky sky; // ADR-030; defaults = the indoor facility sky
     // Ambient override (ADR-033): weight 0 = the key-derived default.
@@ -2684,9 +2685,9 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     const float bloomStrength =
         settings.showAo ? -1.0f
                         : bloomIntensity * kBloomGain / static_cast<float>(bloomViews.size());
-    const auto texelOf = [](VkExtent2D size, float sharpening) {
+    const auto texelOf = [this](VkExtent2D size, float sharpening) {
         return glm::vec4(1.0f / static_cast<float>(size.width),
-                         1.0f / static_cast<float>(size.height), sharpening, 0.0f);
+                         1.0f / static_cast<float>(size.height), sharpening, displayPower);
     };
     const PostPush compositePush{
         .params = glm::vec4(glm::vec2(texelOf(bloomExtents[0], 0.0f)), bloomStrength, exposure),
@@ -3773,6 +3774,10 @@ void Renderer::setPointLights(std::span<const PointLight> lights) {
 void Renderer::setFog(glm::vec3 color, float density) {
     m_impl->fogColor = glm::max(color, glm::vec3(0.0f));
     m_impl->fogDensity = std::max(density, 0.0f);
+}
+
+void Renderer::setBrightness(float brightness) {
+    m_impl->displayPower = 1.0f / std::clamp(brightness, 0.4f, 2.5f);
 }
 
 void Renderer::setExposure(float exposure) { m_impl->exposure = std::max(exposure, 0.0f); }

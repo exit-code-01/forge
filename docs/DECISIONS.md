@@ -1898,3 +1898,45 @@ and 5.89 ms, along the ravine 5.76 and 6.60, at the bridge 5.52 and 5.95, from t
 The integrated GPU was not timed. The terrain is 177,000 triangles (25,000 before) in eight pieces.
 A change to the terrain rewrites about 9 MB of models. Ground is no longer level everywhere: place things
 with surface_dress.lua's `ground(x, z)`.
+
+## ADR-039: A voice, taught controls, and scenes that take the camera
+
+**Why.** The first play-through by hand: written hints go unnoticed, and the key list at the
+bottom both clutters the screen and gives away abilities the player does not have yet.
+
+**Voice.**
+- Lines live in `tools/voice/lines.txt` and are recorded ahead of time by
+  `tools/voice/record.py` (Kokoro-82M, offline) into `assets/voice/`. The game plays files;
+  no speech model ships with it. One number, the mood, moves KEEPER's voice from calm to
+  deep; it rises from room to room and turns inside one scene at the relay.
+- `forge.audio.speak/hush/speaking`: one spoken line at a time, outside the group that all
+  other sounds are in, so that they can be turned down to 40 % while it lasts. It waits with
+  the pause menu.
+- `voice.lua`: priorities (small talk, hint, story), waiting lines that lapse, once per run.
+  Its hint director watches progress in a room (plates, bells, sockets, beams, glass) and
+  speaks up after 38 s without any, then every 30 s: a nudge, a direction, plainly how. Only
+  with the last does the written hint appear.
+- Subtitles wrap, have the speaker's colour, three sizes, and can be turned off for lines
+  that are heard. Lines without a recording always show.
+
+**Controls.** `forge.hud.teach({"jump"})` takes actions; the host draws the key, and later the
+controller's button. `teach.lua` shows each control once, when it is first needed. An ordered
+mission shows what is done and what is next, then only "- - -".
+
+**Scenes.** `forge.camera.shot(eye, target, fov)` holds the camera for a frame,
+`forge.hud.set_bars` and `set_lids` draw bars and eyelids. `cinema.lua` plays written scenes
+(shots and cues, SPACE skips, cues marked `always` run even then) and live ones, which start
+in the player's eyes, look for a free side of a thing and return. `story.lua` has the first
+two: waking up (New Game) and the relay.
+
+**The way in.** A name card (4 s, any key skips it); on the very first start three pages of
+settings (screen with brightness marks, sound with a spoken sample, mouse), which are the
+same rows as later under Settings; then the title over the first room, with a slow camera
+(`STORY.title`) while only physics runs. New Game wakes the player up. `setup_done` in
+settings.ini remembers the first start; dev and autoplay runs skip card and pages.
+Settings has four pages. The Controls page names what the player has learnt and shows a
+sealed row for the rest. Brightness is a power applied last in `composite.frag`; the
+interface is drawn after it and does not change, so its test marks apply it themselves.
+
+**Not done.** Controller input (prompts already know the Xbox buttons), HDR output, a live
+scene in use, a title scene that follows the player's progress.

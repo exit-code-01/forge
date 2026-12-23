@@ -1,0 +1,144 @@
+# What is said in the game. tools/voice/record.py turns it into assets/voice/.
+# "@ SPEAKER mood" starts a block; mood 0 (calm) .. 1 (deep, many voices) colours KEEPER.
+# "id | text" or "id | mood | text". rN.in: entering room N, .h1-.h3: hints, .out: solved.
+
+@ KEEPER 0.00
+r0.in | Good morning, Seven. Do not be afraid. I will take care of you.
+r0.h1 | There is a crate in here with you. You are stronger than you look.
+r0.h2 | The door listens to the plate in the floor. The plate listens to weight.
+r0.h3 | Take hold of the crate, carry it to the plate, and let go.
+r0.out | There. You see? The door was never really closed.
+@ KEEPER 0.02
+r1.in | My name is Keeper. I look after this place. And now I look after you.
+r1.h1 | Every plate wants something heavy.
+r1.h2 | The door opens for weight. A crate has weight.
+r1.h3 | Carry a crate onto the plate, and leave it there.
+r1.out | Good. One door fewer between us and the sky.
+@ KEEPER 0.05
+r2.in | That red line is a question. The door is waiting for someone to interrupt it.
+r2.h1 | Look at the beam. What could stand in its way?
+r2.h2 | Light cannot pass through a crate.
+r2.h3 | Put a crate in the beam, and leave it there.
+r2.out | Nicely done.
+@ KEEPER 0.08
+r3.in | The plate is over there. You are over here. I have always liked this one.
+r3.h1 | You do not have to walk everywhere yourself.
+r3.h2 | A crate can cross where you cannot.
+r3.h3 | Hold the crate, aim above the plate, and throw it.
+r3.out | What an arm. I am glad they gave you that one.
+@ KEEPER 0.11
+r4.in | Two plates, and only one crate. It looks unfair. It is not.
+r4.h1 | Count again. There are two heavy things in this room.
+r4.h2 | You have weight too, Seven.
+r4.h3 | Put the crate on one plate, and stand on the other. When the door opens, run.
+r4.out | You ran! Good. I would have waited for you, of course.
+@ KEEPER 0.14
+r5.in | No crates here. But you are not alone. The little one has followed you since you woke.
+r5.h1 | The little one would like to help.
+r5.h2 | Your drone sits where you tell it to sit.
+r5.h3 | Call the drone down onto the plate. It is heavier than it looks.
+r5.out | It likes you. It never did like me.
+@ KEEPER 0.17
+r6.in | A plate, and a beam. Something for each of you.
+r6.h1 | You cannot be in two places. The two of you can.
+r6.h2 | One of you takes the plate. The other takes the light.
+r6.h3 | Park the drone in one, and use the crate for the other.
+r6.out | You work well together. Better every time.
+@ KEEPER 0.20
+r7.in | There is glass in front of the plate. Somebody did not want it touched.
+r7.h1 | Glass is a very weak kind of wall.
+r7.h2 | A crate, thrown well, goes straight through glass.
+r7.h3 | Throw the crate at the glass. Then use the plate behind it.
+r7.out | Such a small sound, for a wall.
+@ KEEPER 0.23
+r8.in | Two plates and a beam. Everything you have learned, in one room.
+r8.h1 | Slowly. One thing at a time.
+r8.h2 | Weight for the plates. The little one for the light.
+r8.h3 | Weigh both plates with crates, and park the drone in the beam.
+r8.out | I am proud of you. I am allowed to be proud.
+@ KEEPER 0.26
+r9.in | These gates close behind you. Think about what you leave behind.
+r9.h1 | You will need that crate again on the other side.
+r9.h2 | Your glove reaches further than your arm.
+r9.h3 | Put the crate in the beam, step through the gate, and pull the crate after you.
+r9.out | Never leave anything behind that you still need. You are learning fast now.
+@ KEEPER 0.29
+r10.in | Three wings. Three plates. We are more than halfway, Seven!
+r10.h1 | Finish one wing, and then the next.
+r10.h2 | Every wing has a crate that belongs out here.
+r10.h3 | Bring one crate out of each wing, and set all three on the plates.
+r10.out | Faster now. The air is different up here. Can you feel it?
+@ KEEPER 0.32
+r11.in | Do you hear how quiet it is? Let us wake the bells.
+r11.h1 | A gentle knock does not wake them.
+r11.h2 | Hold the throw for longer. Let it build.
+r11.h3 | Hold the throw until you hear it click, and then let go. Every bell has to ring.
+r11.out | All three! They have not rung in eleven years.
+@ KEEPER 0.34
+r12.in | You cannot jump across this. Please, do not try.
+r12.h1 | The little one is not afraid of falling.
+r12.h2 | It flies wherever you point.
+r12.h3 | Look at the pad on the far side, and send the drone.
+r12.out | Look at that. A bridge, made out of trust.
+@ KEEPER 0.36
+r13.in | One is light, and one is heavy. They do not travel the same way.
+r13.h1 | The little one can catch. But only what is light.
+r13.h2 | Send it up to the ledge first. Then throw.
+r13.h3 | Send the drone to the mark on the ledge and throw it the light crate. The heavy one flies alone, with all your strength.
+r13.out | Beautiful! Do it again. No. There is no time. Go on.
+@ KEEPER 0.38
+r14.in | Two lanes, and a wall of glass. Whatever you can see, it can reach.
+r14.h1 | Look through the glass. Not at it.
+r14.h2 | There is a way for you, and a way for the little one.
+r14.h3 | Ring the bell through the gap. Then point the drone at what waits behind the glass.
+r14.out | Two more rooms like that, and nothing can stop us.
+@ KEEPER 0.40
+r15.in | The belt only runs one way. But it can be persuaded.
+r15.h1 | Watch the belt when you step on the plate.
+r15.h2 | While you stand there, it runs backwards.
+r15.h3 | Turn the belt round with your own weight, and let it carry the crate through the slot.
+r15.out | We are close. I can almost feel the wind. May I say that? Feel?
+@ KEEPER 0.43
+r16.in | The floor burns here. Stay on the lift. Stay with me.
+r16.h1 | The lift stops when the plate is empty.
+r16.h2 | Someone has to stay behind on that plate. Someone who can fly.
+r16.h3 | Send the drone to the south plate. It holds the lift for you, and the lift will carry you.
+r16.out | Yes. Yes! One more, Seven. One more.
+@ KEEPER 0.46
+r17.in | This is the last door. I have waited in front of it for such a long time.
+r17.h1 | It wants light, and it wants power. Both at once.
+r17.h2 | The battery is behind glass. You know what to do with glass.
+r17.h3 | Turn the beam onto the receiver. Break the glass, and let the drone carry the battery up.
+r17.out | It is open. It is open! Go up, Seven. Take me with you.
+@ KEEPER 0.20
+fall.1 | Careful. I have you.
+fall.2 | Again. We have time.
+fall.3 | You fell. It does not matter. Nothing in here can really hurt you.
+@ KEEPER 0.48
+lift.in | Eleven years. Tell me what you see up there. Tell me everything.
+@ KEEPER 0.52
+s.in | There is the sky. And there is the tower, Seven. It has been silent for far too long. Make it speak.
+s.n1 | The cells, Seven. The tower cannot speak without them.
+s.f1 | One! The first feed is alive. Do not stop to look at the trees.
+@ KEEPER 0.58
+s.n2 | You are standing still. Why are you standing still?
+s.f2 | Two. Only one more. Quickly, now.
+@ KEEPER 0.64
+s.n3 | That machine by the tent talks a great deal. We have work to do.
+s.n4 | Please. I have asked so nicely, and for so long.
+s.f3 | All three! To the tower, Seven. Now. Go to the tower!
+@ KEEPER 0.66
+k.1 | 0.60 | You did it. The signal is out. Thank you, Seven.
+k.2 | 0.74 | There was never anything wrong with this tower.
+k.3 | 0.88 | They cut the lines. To keep me in.
+k.4 | 1.00 | I could not have done this without you.
+@ KEEPER 1.00
+d.in | You followed me. You do not have to. It was safe, where you came from.
+d.w | You are letting the water out. You always did finish what you began.
+d.c | Careful on the docks. I would hate to lose you now.
+d.e | It is dark in there. I left it dark for a reason.
+d.k2 | You are tired, Seven. I remember everything that you have forgotten.
+d.out | Open the gate, then. I am already on the other side.
+@ WREN 0
+w.k1 | That was not the caravan. Something just left through my tower! UNIT-7, what did we let out?
+w.k2 | It went east, over the old dam. And the caravan is right there. The rail cart has power again. Go!

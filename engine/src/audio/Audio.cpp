@@ -5,6 +5,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -46,6 +47,13 @@ struct Audio::Impl {
     // Looping voices keyed by handle (ambient/music). Persist until stop().
     std::unordered_map<uint32_t, std::unique_ptr<ma_sound>> loops;
     uint32_t nextHandle = 1; // 0 stays reserved for the null handle
+    // Everything but speech goes through here, so that speech can turn it down.
+    ma_sound_group world{};
+    std::unique_ptr<ma_sound> speech;
+    float speechVolume = 1.0f; // of this line,
+    float speechKnob = 1.0f;   // and as the player set it
+    bool speechPaused = false;
+    bool speechEnding = false; // fading out: gone once it stopped
     glm::vec3 listenerPos{0.0f};
     glm::vec3 listenerRight{1.0f, 0.0f, 0.0f};
 
@@ -54,7 +62,7 @@ struct Audio::Impl {
         // one quiet SFX no longer drags the whole mix down.
         auto snd = std::make_unique<ma_sound>();
         const ma_result r = ma_sound_init_from_file(&engine, path.c_str(), MA_SOUND_FLAG_DECODE,
-                                                    nullptr, nullptr, snd.get());
+                                                    &world, nullptr, snd.get());
         if (r != MA_SUCCESS) {
             FORGE_WARN("audio: failed to load {} (result {})", path, static_cast<int>(r));
             return;
@@ -65,10 +73,29 @@ struct Audio::Impl {
         ma_sound_start(snd.get());
         oneShots.push_back(std::move(snd));
     }
+
+    void duck(bool on) {
+        constexpr float kDucked = 0.40f;
+        ma_sound_group_set_fade_in_milliseconds(&world, -1.0f, on ? kDucked : 1.0f,
+                                                on ? 220 : 900); // -1: from where it is now
+    }
+    void dropSpeech() {
+        if (speech) {
+            ma_sound_uninit(speech.get());
+            speech.reset();
+        }
+        speechEnding = false;
+    }
 };
 
 Audio::Audio() : m_impl(std::make_unique<Impl>()) {
-    const ma_result result = ma_engine_init(nullptr, &m_impl->engine);
+    ma_result result = ma_engine_init(nullptr, &m_impl->engine);
+    if (result == MA_SUCCESS) {
+        result = ma_sound_group_init(&m_impl->engine, 0, nullptr, &m_impl->world);
+        if (result != MA_SUCCESS) {
+            ma_engine_uninit(&m_impl->engine);
+        }
+    }
     if (result == MA_SUCCESS) {
         m_impl->ok = true;
         FORGE_INFO("audio: miniaudio engine up ({} Hz)",
@@ -91,6 +118,8 @@ Audio::~Audio() {
     for (auto& [id, s] : m_impl->loops) {
         ma_sound_uninit(s.get());
     }
+    m_impl->dropSpeech();
+    ma_sound_group_uninit(&m_impl->world);
     ma_engine_uninit(&m_impl->engine);
 }
 
@@ -136,7 +165,7 @@ SoundHandle Audio::playLoop(const std::string& path, float volume) {
     auto snd = std::make_unique<ma_sound>();
     // STREAM: ambient/music are long; don't decode minutes of audio into RAM.
     const ma_result r = ma_sound_init_from_file(&m_impl->engine, path.c_str(), MA_SOUND_FLAG_STREAM,
-                                                nullptr, nullptr, snd.get());
+                                                &m_impl->world, nullptr, snd.get());
     if (r != MA_SUCCESS) {
         FORGE_WARN("audio: failed to load loop {} (result {})", path, static_cast<int>(r));
         return {};
@@ -170,9 +199,79 @@ void Audio::stop(SoundHandle handle) {
     }
 }
 
+bool Audio::speak(const std::string& path, float volume) {
+    if (!m_impl->ok) {
+        return false;
+    }
+    m_impl->dropSpeech();
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) { // (loading in the background would not say so)
+        FORGE_WARN("audio: no spoken line {}", path);
+        m_impl->duck(false);
+        return false;
+    }
+    auto snd = std::make_unique<ma_sound>();
+    if (ma_sound_init_from_file(&m_impl->engine, path.c_str(),
+                                MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_ASYNC, nullptr, nullptr,
+                                snd.get()) != MA_SUCCESS) {
+        FORGE_WARN("audio: failed to load {}", path);
+        m_impl->duck(false);
+        return false;
+    }
+    m_impl->speechVolume = volume;
+    ma_sound_set_volume(snd.get(), volume * m_impl->speechKnob);
+    ma_sound_start(snd.get());
+    m_impl->speech = std::move(snd);
+    m_impl->speechPaused = false;
+    m_impl->duck(true);
+    return true;
+}
+
+void Audio::setSpeechVolume(float volume) {
+    if (volume != m_impl->speechKnob) {
+        m_impl->speechKnob = volume;
+        if (m_impl->speech) {
+            ma_sound_set_volume(m_impl->speech.get(), m_impl->speechVolume * volume);
+        }
+    }
+}
+
+void Audio::hush(float fadeSeconds) {
+    if (m_impl->speech && !m_impl->speechEnding) {
+        ma_sound_stop_with_fade_in_milliseconds(
+            m_impl->speech.get(), static_cast<ma_uint64>((std::max)(fadeSeconds, 0.0f) * 1000.0f));
+        m_impl->speechEnding = true;
+        m_impl->speechPaused = false;
+        m_impl->duck(false);
+    }
+}
+
+bool Audio::speaking() const { return m_impl->speech != nullptr && !m_impl->speechEnding; }
+
+void Audio::pauseSpeech(bool paused) {
+    if (m_impl->speech && !m_impl->speechEnding && paused != m_impl->speechPaused) {
+        m_impl->speechPaused = paused;
+        if (paused) {
+            ma_sound_stop(m_impl->speech.get()); // keeps its place
+        } else {
+            ma_sound_start(m_impl->speech.get());
+        }
+    }
+}
+
 void Audio::update() {
     if (!m_impl->ok) {
         return;
+    }
+    if (m_impl->speech) {
+        if (m_impl->speechEnding ? !ma_sound_is_playing(m_impl->speech.get())
+                                 : ma_sound_at_end(m_impl->speech.get()) == MA_TRUE) {
+            const bool turnUp = !m_impl->speechEnding;
+            m_impl->dropSpeech();
+            if (turnUp) {
+                m_impl->duck(false);
+            }
+        }
     }
     // Reap finished one-shots. erase-remove: uninit the dead voices, then drop.
     auto& v = m_impl->oneShots;
