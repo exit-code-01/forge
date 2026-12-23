@@ -42,6 +42,9 @@ struct ImageData {
     uint32_t width = 0;
     uint32_t height = 0;
     std::vector<uint8_t> rgba; // 8-bit RGBA, tightly packed, row 0 = top
+    // An image not decoded yet (openImage, loadModel): the PNG or JPEG file
+    // itself, with width and height read from its header and rgba empty.
+    std::vector<uint8_t> file;
 };
 
 // PNG/JPEG via stb_image, always expanded to RGBA8. Throws on failure.
@@ -50,6 +53,14 @@ struct ImageData {
 // used in log/error text. Throws on failure.
 [[nodiscard]] ImageData loadImageFromMemory(const uint8_t* bytes, size_t size,
                                             const std::string& name);
+// The same without decoding: size from the header, the file kept in `file`, so
+// a texture already in the cache is never decoded (ADR-038). Throws if there is
+// no PNG/JPEG header to read.
+[[nodiscard]] ImageData openImage(const std::string& path);
+[[nodiscard]] ImageData openImageFromMemory(const uint8_t* bytes, size_t size,
+                                            const std::string& name);
+// Fills rgba from `file` (and drops it); does nothing to a decoded image.
+void decodeImage(ImageData& image, const std::string& name);
 // The next mip level down (each side halved, at least 1): every texel is the
 // average of the 2x2 above it, taken in linear light for Color, and made unit
 // length again for Normal. For Cutout, colours count by their alpha, so the

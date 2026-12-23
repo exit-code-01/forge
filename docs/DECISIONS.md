@@ -1562,3 +1562,50 @@ once.
 
 On High the occlusion costs more than the 0.6 to 1.1 ms planned for it; Medium takes
 about 0.7 ms on the same GPU.
+
+### R4: block-compressed textures
+
+**Context.** Every texture was RGBA8: 651 MiB at full size, on an integrated GPU whose
+device-local heap holds 256 MB, and most of a slow start went into decoding PNG and
+JPEG and making mips. Shipping encoded files (the plan's DDS) would put more than
+100 MB of generated data in the repository.
+
+**Decision.**
+- Textures are encoded at load time and cached on disk. `Renderer::addImageTexture`
+  takes an image that may still be the PNG/JPEG file (`assets::openImage`; `loadModel`
+  now returns images that way, and `assets::decodeImage` fills the texels) and returns
+  the handle at once. `assets/TextureCook.*` does the rest on worker threads; the next
+  `drawFrame` or `textureBytes` waits and uploads, about 32 MiB of staging to a submit.
+- Colour, cutout, emissive and ORM maps are BC7 (`_SRGB` or `_UNORM`), normal maps BC5;
+  `mesh.frag` already read only red and green and rebuilt Z. All mip levels are made on
+  the CPU with `halveImage`, so cut-outs keep their coverage.
+- Encoders: `bc7enc.cpp` from bc7enc_rdo (MIT or public domain) and `stb_dxt.h`, built
+  as one unit, optimized in Debug too. BC7 uses plain RGB error and 4 partition
+  patterns: on six of the game's maps it reached 41.7 dB PSNR, against 40.8 dB for the
+  encoder's perceptual default at a third of the speed. BC1 was not needed.
+- Images under 64 px, the built-in textures and `updateTexture` stay RGBA8. So does
+  everything on a GPU without BC7/BC5, or with `FORGE_BC=0`.
+- Cache: `cache/textures` under the working directory (`FORGE_TEXCACHE` moves it;
+  `gate.sh` and `shot_gfx.sh` share `build/_texcache`). The name is a hash of the
+  source's bytes, the kind, the half-size option, a cutout's cutoff and the encoder
+  version; a start that finds it decodes nothing. Files are written under a temporary
+  name and renamed; a header or checksum that does not match is encoded again. Nothing
+  removes stale files.
+- Allocation already fell back to any memory type when device-local memory is full (R3).
+- Material maps stay half size on integrated GPUs and the Low tier. Compressed, full
+  size would now be about 160 MiB; lifting the rule changes the picture and the cost,
+  so it is left to a later decision.
+
+**Consequences.** Texture memory: 651 -> 163 MiB (discrete, full size), 336 -> 85 MiB
+(integrated, half size). Seconds from process start to the first frame, release build,
+same laptop before -> first start (empty cache) / later starts:
+
+| GPU | before | first | later |
+|---|---|---|---|
+| RTX 3050 Laptop | 8.5 to 8.8 | 8.1 | 4.8 to 5.0 |
+| AMD integrated | 6.6 to 7.1 | 6.6 | 5.0 to 5.7 |
+
+The first start encodes on up to 12 threads (16-thread CPU here) and is slower on fewer
+cores. The cache takes 153 MiB at full size. The ten `shot_gfx` views on the discrete
+GPU differ from the RGBA8 build by 0.15 to 1.48 of 255 on average (the most on the
+rock and grass of the valley).

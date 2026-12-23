@@ -50,32 +50,10 @@ VulkanTexture::VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uin
     const VkFormat format =
         kind == TextureKind::Color || cutout ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
 
-    VkImageCreateInfo imageInfo{};
-    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imageInfo.imageType = VK_IMAGE_TYPE_2D;
-    imageInfo.format = format;
-    imageInfo.extent = {width, height, 1};
-    imageInfo.mipLevels = m_mipLevels;
-    imageInfo.arrayLayers = 1;
-    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     // TRANSFER_SRC because mip generation blits FROM each level.
-    imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                      VK_IMAGE_USAGE_SAMPLED_BIT;
-    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(m_device, &imageInfo, nullptr, &m_image) != VK_SUCCESS) {
-        throw std::runtime_error("vkCreateImage (texture) failed");
-    }
-
-    VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(m_device, m_image, &requirements);
-    m_memory = device.allocateMemory(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (m_memory == VK_NULL_HANDLE) {
-        vkDestroyImage(m_device, m_image, nullptr);
-        throw std::runtime_error("no memory for a texture");
-    }
-    m_bytes = requirements.size;
-    vkBindImageMemory(m_device, m_image, m_memory, 0);
+    create(device, width, height, format,
+           VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+               VK_IMAGE_USAGE_SAMPLED_BIT);
 
     // ---- Upload mip 0, then blit the chain down; or upload every level.
     std::vector<uint8_t> chain; // all levels back to back (made on the CPU only)
@@ -149,8 +127,69 @@ VulkanTexture::VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uin
         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
     endOneShot(device, pool, cmd);
+}
 
-    // ---- View.
+VulkanTexture::VulkanTexture(const VulkanDevice& device, const assets::CookedTexture& cooked,
+                             TextureKind kind, VkCommandBuffer cmd, VkBuffer staging)
+    : m_device(device.device()) {
+    m_mipLevels = std::bit_width(std::max(cooked.width, cooked.height));
+    const VkFormat format = cooked.format == assets::TexelFormat::Bc5 ? VK_FORMAT_BC5_UNORM_BLOCK
+                            : kind == TextureKind::Color || kind == TextureKind::Cutout
+                                ? VK_FORMAT_BC7_SRGB_BLOCK
+                                : VK_FORMAT_BC7_UNORM_BLOCK;
+    create(device, cooked.width, cooked.height, format,
+           VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+
+    vkutil::transitionImage(cmd, m_image, VK_IMAGE_ASPECT_COLOR_BIT, 0, m_mipLevels,
+                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, VK_ACCESS_2_NONE,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    std::vector<VkBufferImageCopy> copies(m_mipLevels);
+    VkDeviceSize offset = 0;
+    for (uint32_t i = 0; i < m_mipLevels; ++i) {
+        const uint32_t w = std::max(cooked.width >> i, 1u);
+        const uint32_t h = std::max(cooked.height >> i, 1u);
+        copies[i].bufferOffset = offset;
+        copies[i].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1};
+        copies[i].imageExtent = {w, h, 1}; // the level's size, not rounded to blocks
+        offset += assets::levelBytes(cooked.format, w, h);
+    }
+    vkCmdCopyBufferToImage(cmd, staging, m_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, m_mipLevels,
+                           copies.data());
+    vkutil::transitionImage(
+        cmd, m_image, VK_IMAGE_ASPECT_COLOR_BIT, 0, m_mipLevels,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void VulkanTexture::create(const VulkanDevice& device, uint32_t width, uint32_t height,
+                           VkFormat format, VkImageUsageFlags usage) {
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = format;
+    imageInfo.extent = {width, height, 1};
+    imageInfo.mipLevels = m_mipLevels;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = usage;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkCreateImage(m_device, &imageInfo, nullptr, &m_image) != VK_SUCCESS) {
+        throw std::runtime_error("vkCreateImage (texture) failed");
+    }
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(m_device, m_image, &requirements);
+    m_memory = device.allocateMemory(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (m_memory == VK_NULL_HANDLE) {
+        vkDestroyImage(m_device, m_image, nullptr);
+        throw std::runtime_error("no memory for a texture");
+    }
+    m_bytes = requirements.size;
+    vkBindImageMemory(m_device, m_image, m_memory, 0);
+
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = m_image;

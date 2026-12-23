@@ -32,6 +32,8 @@ forge_embed_spirv(${CMAKE_CURRENT_BINARY_DIR}/generated/forge_gen/MeshShaders.hp
     ${FORGE_SHADER_EMBEDS}
 )
 
+find_package(Threads REQUIRED)
+
 add_library(forge_engine STATIC
     src/core/Log.cpp
     src/platform/Window.cpp
@@ -41,6 +43,7 @@ add_library(forge_engine STATIC
     src/assets/ImageLoader.cpp
     src/assets/GltfLoader.cpp
     src/assets/ModelImport.cpp
+    src/assets/TextureCook.cpp
     src/scripting/ScriptEngine.cpp
     src/ui/EditorUi.cpp
     src/audio/Audio.cpp
@@ -82,6 +85,8 @@ target_link_libraries(forge_engine
         Jolt            # physics backend; confined to src/physics (ADR-015)
         assimp          # mesh import; confined to src/assets (ADR-016)
         stb             # image import; confined to src/assets (ADR-016)
+        block_encoders  # BC7/BC5 for the texture cache (ADR-038)
+        Threads::Threads # texture cooking workers
         cgltf           # glTF/GLB import; confined to src/assets (ADR-030)
         lua_static      # scripting VM; confined to src/scripting (ADR-018)
         sol2            # C++ <-> Lua binding layer; same TU

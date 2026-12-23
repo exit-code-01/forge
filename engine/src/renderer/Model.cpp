@@ -79,9 +79,8 @@ Model uploadModel(Renderer& renderer, const assets::ModelData& data, std::string
                 return it->second;
             }
         }
-        const assets::ImageData& pixels = data.images.at(index);
-        const TextureHandle texture =
-            renderer.addTexture(pixels.width, pixels.height, pixels.rgba, kind, alphaCutoff);
+        const TextureHandle texture = renderer.addImageTexture(
+            data.images.at(index), source.empty() ? model.name : source, kind, alphaCutoff);
         // Never cache the white fallback: a later, emptier table may fit it.
         if (cache != nullptr && !source.empty() &&
             texture.value != Renderer::whiteTexture().value) {

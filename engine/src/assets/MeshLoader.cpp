@@ -105,7 +105,7 @@ ModelData loadObjModel(const std::string& path, const ImportOptions& options) {
                 material.image = it->second;
             } else {
                 try {
-                    out.images.push_back(loadImage(file));
+                    out.images.push_back(openImage(file));
                     out.imageSources.push_back(file);
                     material.image = static_cast<int32_t>(out.images.size() - 1);
                     imageByPath.emplace(file, material.image);

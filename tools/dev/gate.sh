@@ -18,6 +18,9 @@ JOBS="${FORGE_GATE_JOBS:-4}"
 SUITES=("$@")
 [ ${#SUITES[@]} -gt 0 ] || SUITES=(all surface spillway mesh)
 
+# One cache of encoded textures for every run folder (ADR-038).
+export FORGE_TEXCACHE="${FORGE_TEXCACHE:-$(cygpath -am "$ROOT/build/_texcache")}"
+
 declare -A EXPECT=([all]=82 [surface]=126 [spillway]=114 [mesh]=16)
 declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120) # seconds
 declare -A PID START ENDED OUTCOME

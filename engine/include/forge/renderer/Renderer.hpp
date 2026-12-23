@@ -22,6 +22,10 @@
 #include <span>
 #include <string>
 
+namespace forge::assets {
+struct ImageData; // forge/assets/Assets.hpp
+} // namespace forge::assets
+
 namespace forge {
 
 class Window;
@@ -179,6 +183,8 @@ struct RenderSettings {
 struct RendererConfig {
     std::string preferGpu;         // case-insensitive substring of the device name; "" = best score
     std::string pipelineCachePath; // "" = no disk cache
+    std::string textureCachePath;  // folder for encoded textures; "" = no disk cache
+    bool compressTextures = true;  // false: RGBA8 even where the GPU does BC7/BC5
 };
 
 // The timed GPU passes (FrameStats::zoneMs).
@@ -225,6 +231,15 @@ public:
                                            std::span<const uint8_t> rgba,
                                            TextureKind kind = TextureKind::Color,
                                            float alphaCutoff = 0.5f);
+    // An asset image, decoded or still a PNG/JPEG file (assets::openImage),
+    // block-compressed where the GPU can (ADR-038): BC7, or BC5 for Normal.
+    // halve: load it one mip level down. The handle is good at once; the work
+    // runs on threads and the next drawFrame or textureBytes waits for it. An
+    // image that turns out unreadable draws as white (Normal: flat). `name` is
+    // for messages.
+    [[nodiscard]] TextureHandle addImageTexture(assets::ImageData image, std::string name,
+                                                TextureKind kind = TextureKind::Color,
+                                                float alphaCutoff = 0.5f, bool halve = false);
     // The built-in checker placeholder — valid from construction.
     [[nodiscard]] static constexpr TextureHandle defaultTexture() { return {0}; }
     // Built-in 1x1 white (ADR-030): untextured materials draw it times their

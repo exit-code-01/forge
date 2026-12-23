@@ -742,6 +742,8 @@ void drawSayLine(ImDrawList* draw, ImVec2 display, const std::string& speaker,
 } // namespace
 
 int main() {
+    const auto processStart = std::chrono::steady_clock::now();
+    bool firstFrameLogged = false;
     const auto v = forge::version();
     FORGE_INFO("Forge Engine v{}.{}.{}", v.major, v.minor, v.patch);
 
@@ -824,7 +826,9 @@ int main() {
             vulkan = std::make_unique<forge::VulkanContext>(window.requiredVulkanExtensions());
             const forge::RendererConfig rendererConfig{
                 .preferGpu = envOr("FORGE_GPU", ""),
-                .pipelineCachePath = devMode ? "build/_pipeline.cache" : "pipeline_cache.bin"};
+                .pipelineCachePath = devMode ? "build/_pipeline.cache" : "pipeline_cache.bin",
+                .textureCachePath = envOr("FORGE_TEXCACHE", "cache/textures"),
+                .compressTextures = std::string(envOr("FORGE_BC", "")) != "0"};
             renderer = std::make_unique<forge::Renderer>(window, *vulkan, rendererConfig);
             if (renderer->recommendedTier() == forge::GraphicsTier::Low) {
                 FORGE_WARN("running on an integrated GPU. If this machine also has a discrete "
@@ -912,9 +916,8 @@ int main() {
             // Every PNG or JPG in assets/textures/ is addressable by its stem,
             // like the models (upgrade pass) — new art lands with no host edits.
             for (const auto& path : assetFiles("assets/textures", {".png", ".jpg", ".jpeg"})) {
-                const auto img = forge::assets::loadImage(path.string());
-                textureByName[path.stem().string()] =
-                    renderer->addTexture(img.width, img.height, img.rgba);
+                textureByName[path.stem().string()] = renderer->addImageTexture(
+                    forge::assets::openImage(path.string()), path.string());
             }
             FORGE_INFO("texture memory: {:.1f} MiB on the GPU (material maps at {} size)",
                        static_cast<double>(renderer->textureBytes()) / (1024.0 * 1024.0),
@@ -3066,6 +3069,13 @@ int main() {
                 buildMsFrame = msSince(buildStart);
                 const auto renderStart = PerfClock::now();
                 renderer->drawFrame(camera, frameItems, frameJoints);
+
+                if (!firstFrameLogged) { // startup cost, mostly asset loading
+                    firstFrameLogged = true;
+                    const std::chrono::duration<double> took =
+                        std::chrono::steady_clock::now() - processStart;
+                    FORGE_INFO("first frame {:.2f} s after start", took.count());
+                }
                 renderMsFrame = msSince(renderStart);
             }
 
