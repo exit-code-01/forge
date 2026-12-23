@@ -2453,6 +2453,7 @@ BODY_CLIPS, FOE_PARTS = nil, nil
 forge.include("assets/scripts/body_clips.lua") -- BODY_CLIPS: UNIT-7's clips, their speeds and moments
 forge.include("assets/scripts/land.lua")      -- LAND: places beyond the first three
 forge.include("assets/scripts/combat.lua")    -- COMBAT: strikes, guard, stepping aside, being hit
+forge.include("assets/scripts/foe_parts.lua")  -- FOE_PARTS: what each forester breaks into (generated)
 forge.include("assets/scripts/foes.lua")      -- FOES: KEEPER's foresters
 forge.include("assets/scripts/yard.lua")      -- YARD: a plain place to try fighting
 WOOD = nil
