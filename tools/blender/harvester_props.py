@@ -11,7 +11,7 @@ from mathutils import Vector
 import foe_kit as F
 import build_harvester as H
 import harvester_clips as C
-from foe_kit import V, BLACK, IRON, STEEL, ORANGE, HAZ, MUD, MUD2, WOOD, CABLE, Matrix
+from foe_kit import V, BLACK, IRON, STEEL, ORANGE, HAZ, MUD, MUD2, CABLE, Matrix
 
 BARK, PALE, EARTH, MOSS, LEAF = H.BARK, H.PALE, H.EARTH, H.MOSS, H.LEAF
 RED = "pbr_painted_metal.red"
@@ -48,7 +48,7 @@ def splinters(b, c, axis, r, count, length):
 
 def pin():
     b = F.Build("boss_pin", seed=5)
-    H.pin_mesh(b, (0, 0, 0), (1, 0, 0))
+    H.pin_mesh(b, (0, 0, 0), (1, 0, 0), lit=False)
     b.shard((-0.34, -0.10, 0), (-1, 0, 0), 0.17)
     b.on("pin")
     return b
@@ -60,7 +60,7 @@ def cradle():
         for s in (-1, 1):
             yy = y + s * 0.10  # halved over each other where they cross
             foot, top = V(-s * 0.55, yy, 0.05), V(s * 0.82, yy, 2.25)
-            b.beam(foot, top, (0, 1, 0), 0.22, 0.25, WOOD, 0.02)
+            b.beam(foot, top, (0, 1, 0), 0.22, 0.25, PALE, 0.02)
             u = (top - foot).normalized()
             splinters(b, top, u, 0.10, 5, 0.08)
             b.beam(top - u * 0.34, top - u * 0.10, (0, 1, 0), 0.245, 0.275, HAZ, 0.006)  # seen from far off
@@ -74,12 +74,12 @@ def cradle():
                 b.cyl((foot.x + dx, yy, 0.18), (foot.x + dx, yy, 0.22), 0.028, STEEL, n=6)
         b.cyl((0, y - 0.24, 0.90), (0, y + 0.24, 0.90), 0.07, IRON, n=10, bevel=0.01)
         b.box((0, y, 0.90), (0.34, 0.46, 0.09), BLACK, 0.012)
-        b.beam((-1.05, y, 0.10), (1.05, y, 0.10), (0, 1, 0), 0.20, 0.18, WOOD, 0.02)  # sill
+        b.beam((-1.05, y, 0.10), (1.05, y, 0.10), (0, 1, 0), 0.20, 0.18, PALE, 0.02)  # sill
         for s in (-1, 1):  # braces outward
-            b.beam((s * 1.0, y, 0.16), V(s * 0.45, y, 1.55), (0, 1, 0), 0.10, 0.11, WOOD, 0.012)
+            b.beam((s * 1.0, y, 0.16), V(s * 0.45, y, 1.55), (0, 1, 0), 0.10, 0.11, PALE, 0.012)
     for x in (-0.86, 0.86):
-        b.beam((x, -1.0, 0.24), (x, 0.92, 0.24), (1, 0, 0), 0.18, 0.16, WOOD, 0.02)
-    b.beam((0, -0.85, 0.72), (0, 0.75, 0.72), (1, 0, 0), 0.20, 0.18, WOOD, 0.02)  # under the crossings
+        b.beam((x, -1.0, 0.24), (x, 0.92, 0.24), (1, 0, 0), 0.18, 0.16, PALE, 0.02)
+    b.beam((0, -0.85, 0.72), (0, 0.75, 0.72), (1, 0, 0), 0.20, 0.18, PALE, 0.02)  # under the crossings
     # the hand winch at the back: drum, cable, ratchet and a red crank
     for s in (-1, 1):
         b.slab([(-1.28, 0.10), (-0.92, 0.10), (-1.02, 0.98), (-1.18, 0.98)], s * 0.36 - 0.025, s * 0.36 + 0.025, BLACK)
@@ -127,7 +127,8 @@ def ring():
     b = F.Build("wood_yard_ring", seed=21)
     R0, R1 = 21.0, 24.5
     south, north = math.asin(4.5 / 22.0), math.asin(3.5 / 22.0)
-    arcs = ((-math.pi / 2 + south, math.pi / 2 - north), (math.pi / 2 + north, 3 * math.pi / 2 - south))
+    way = math.atan2(22.4, 3.4)  # the path to the mast leaves a little to the east of north
+    arcs = ((-math.pi / 2 + south, way - north), (way + north, 3 * math.pi / 2 - south))
 
     def at(a, r, z):
         return V(math.cos(a) * r, math.sin(a) * r, z)
@@ -146,7 +147,7 @@ def ring():
         b.mesh(verts, faces, EARTH, flat=True)
         length = (a1 - a0) * 22.75
         for i in range(int(length / 4.2)):  # torn stumps
-            a = a0 + (a1 - a0) * (i + b.rng.uniform(0.2, 0.8)) / int(length / 4.2)
+            a = a0 + 0.06 + (a1 - a0 - 0.12) * (i + b.rng.uniform(0.2, 0.8)) / int(length / 4.2)  # clear of the ways in
             r = b.rng.uniform(21.8, 23.6)
             w = b.rng.uniform(0.28, 0.52)
             h = b.rng.uniform(0.7, 1.25)
@@ -163,7 +164,7 @@ def ring():
         for i in range(int(length / 4.6)):  # split trunks thrown down along the rim
             a = a0 + (a1 - a0) * (i + 0.5) / int(length / 4.6)
             half = b.rng.uniform(1.2, 2.3) / 22.5
-            a2, a3 = max(a - half, a0 + 0.02), min(a + half, a1 - 0.02)
+            a2, a3 = max(a - half, a0 + 0.05), min(a + half, a1 - 0.05)
             r = b.rng.uniform(21.6, 23.4)
             p, q = at(a2, r + b.rng.uniform(-0.5, 0.5), b.rng.uniform(0.3, 0.8)), at(a3, r + b.rng.uniform(-0.5, 0.5),
                                                                                   b.rng.uniform(0.6, 1.3))
@@ -189,6 +190,12 @@ def run(out):
         b.bake_parts()
         ob = F.join(list(b.P.parts), name)
         ob.vertex_groups.clear()
+        if name == "wood_trunk_thrown":  # it lies down: the grain of the bark runs along it
+            uv = ob.data.uv_layers[0].data
+            for p in ob.data.polygons:
+                if ob.data.materials[p.material_index].name == BARK:
+                    for li in p.loop_indices:
+                        uv[li].uv = (uv[li].uv.y, uv[li].uv.x)
         co = [v.co for v in ob.data.vertices]
         lo = Vector([min(v[i] for v in co) for i in range(3)])
         hi = Vector([max(v[i] for v in co) for i in range(3)])
