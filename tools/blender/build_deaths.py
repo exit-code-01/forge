@@ -1,10 +1,10 @@
-"""UNIT-7 dying five ways: the spare body (tools/gen_unit.py) cut into shards, one skinned mesh, five clips.
+"""UNIT-7 dying six ways: the spare body (tools/gen_unit.py) cut into shards, one skinned mesh, six clips.
 
 Run:  blender -b --factory-startup -P tools/blender/build_deaths.py -- [--out file.glb] [--preview dir]   (project-authored, CC0)
 
 Every shard belongs to exactly one of the 15 anatomical bones and has its own bone under it, rigidly weighted; the
 cut faces are `unit_core`, which the game makes glow. The origin of a clip is the point on the ground (lava surface,
-catwalk top) under the body. Hit/HitFlat are a real rigid-body crash baked to the bones; the rest is written here.
+hot slabs, catwalk top) under the body. Hit/HitFlat are a real rigid-body crash baked to the bones; the rest is written here.
 Blender coordinates below: Z up, the robot faces -Y, its left is +X.
 """
 import math
@@ -763,6 +763,181 @@ def short_clip(shards):
     return pose
 
 
+# ---- Scorch: struck by an arc in mid-jump, down onto hot slabs that take the body --------
+def scorch_clip(shards):
+    rng = random.Random(41)
+    air = {"chest": (6, 0, 0), "thigh.L": (-28, -4, 0), "shin.L": (46, 0, 0), "thigh.R": (-12, 4, 0), "shin.R": (22, 0, 0),
+           "upper_arm.L": (-30, -28, 0), "forearm.L": (-30, 0, 0), "upper_arm.R": (-48, 22, 0), "forearm.R": (-25, 0, 0)}
+    stiff = {"chest": (-23, 0, 0), "head": (-32, 0, 0), "upper_arm.L": (18, -46, 0), "forearm.L": (-2, -8, 0),
+             "upper_arm.R": (18, 46, 0), "forearm.R": (-2, 8, 0), "thigh.L": (8, -6, 0), "thigh.R": (8, 6, 0),
+             "shin.L": (8, 0, 0), "shin.R": (8, 0, 0), "foot.L": (20, 0, 0), "foot.R": (20, 0, 0), "antenna": (28, 0, 0)}
+    keys = [(0.0, air), (0.07, stiff), (0.12, {b: (v[0] * 1.12, v[1] * 1.1, v[2]) for b, v in stiff.items()})]
+    t, side = 0.12, 1
+    while t < 0.76:
+        t += rng.choice((0.045, 0.05, 0.067, 0.07))
+        side = -side
+        u = lambda a, b: rng.uniform(a, b)
+        leg = 1.0 if t > 0.34 else 0.3  # locked straight until they meet the floor
+        keys.append((t, {"chest": (u(-28, 16), u(-12, 12), side * u(8, 24)), "head": (u(-40, 30), side * u(-24, 24), side * u(8, 36)),
+                         "upper_arm.L": (u(-55, 20), -u(25, 80), 0), "forearm.L": (-u(5, 75), u(-18, 18), 0),
+                         "upper_arm.R": (u(-55, 20), u(25, 80), 0), "forearm.R": (-u(5, 75), u(-18, 18), 0),
+                         "thigh.L": (-u(0, 18) * leg, -u(4, 10), 0), "shin.L": (u(4, 30) * leg, 0, 0),
+                         "thigh.R": (-u(0, 18) * leg, u(4, 10), 0), "shin.R": (u(4, 30) * leg, 0, 0),
+                         "antenna": (u(-40, 40), u(-40, 40), 0)}))
+    limp = keys[-1][1]
+    kneel = {"chest": (14, 4, -6), "head": (30, 8, -10), "upper_arm.L": (-6, -20, 0), "forearm.L": (-20, 0, 0),
+             "upper_arm.R": (-12, 8, 0), "forearm.R": (-10, 0, 0), "thigh.L": (-22, -8, 0), "shin.L": (112, 0, 0),
+             "thigh.R": (-16, 9, 0), "shin.R": (106, 0, 0), "foot.L": (70, 0, 0), "foot.R": (64, 0, 0)}
+    kt, kk = 0.80, 1.08  # power gone, knees on the floor
+
+    def mix(a, b, f):
+        return {n: tuple(x + (y - x) * f for x, y in zip(a.get(n, (0, 0, 0)), b.get(n, (0, 0, 0)))) for n in set(a) | set(b)}
+
+    def sample(t):
+        if t >= keys[-1][0]:
+            return dict(limp)
+        i = next(i for i in range(len(keys) - 1) if keys[i + 1][0] > t)
+        (t0, a), (t1, b) = keys[i], keys[i + 1]
+        return mix(a, b, clamp((t - t0) / (t1 - t0) * 1.1))
+
+    def height(t):  # of the feet over the slabs
+        u = max(0.0, t - 0.10)
+        h = max(0.0, 0.70 - 1.575 * u - 4.9 * u * u)
+        if 0.36 < t < kt:  # rebounds off stiff legs, then small hops
+            h += 0.06 * max(0.0, math.sin((t - 0.36) / 0.11 * math.pi)) if t < 0.47 else 0.028 * max(0.0, math.sin(t * 37))
+        return h
+
+    def body(t):
+        if t <= kt:
+            angles = sample(t)
+            hit = math.sin(clamp((t - 0.34) / 0.13) * math.pi)  # the landing drives the knees and the back
+            for n, k in (("shin.L", 18), ("shin.R", 22), ("thigh.L", -10), ("thigh.R", -12), ("chest", 14), ("head", 18)):
+                v = angles.get(n, (0, 0, 0))
+                angles[n] = (v[0] + k * hit, v[1], v[2])
+        else:
+            angles = mix(sample(kt), kneel, clamp((t - kt) / (kk - kt)) ** 1.7)
+        tip = 0.0
+        if t > kk - 0.06:
+            tip = 84 * clamp((t - kk + 0.06) / 0.33) ** 2
+            flat = tip / 84
+            for s in ("L", "R"):
+                sh = 90 - tip - angles["thigh." + s][0]
+                angles["shin." + s] = (angles["shin." + s][0] * (1 - flat) + sh * flat, 0, 0)
+                angles["foot." + s] = (angles.get("foot." + s, (0, 0, 0))[0] * (1 - flat) + 86 * flat, 0, 0)
+            angles["chest"] = (14 - 21 * flat, 4, -6)
+            drop = ease((t - 1.32) / 0.18)
+            angles["head"] = (30 - 60 * drop, 8 + 8 * drop, -10 - 22 * drop)
+        d = fk(angles)
+        tipm = None
+        if tip:
+            knee = (d["shin.L"] @ Vector(J["shin.L"]) + d["shin.R"] @ Vector(J["shin.R"])) / 2
+            tipm = about((0, knee.y, knee.z), Matrix.Rotation(D(tip), 4, "X"))
+            d = fk(angles, tipm)
+        core = [b for b in BODIES if b not in ARMS]
+        down = Matrix.Translation((0, 0, height(t) - min(zmin(d[b], PART_PTS[b]) for b in core)))
+        d = {b: down @ m for b, m in d.items()}
+        d["root"] = Matrix()
+        if t > kt:  # arms trail; the right one is thrown out ahead, the left folds under the shoulder
+            for s, sign, late, reach, roll, bend in (("L", -1, 0.0, -35, 34, 45), ("R", 1, 0.07, -102, 10, 0)):
+                up, fore = "upper_arm." + s, "forearm." + s
+                want = clamp((t - kt - late) / 0.25)
+                give = ease((t - kt) / 0.2)
+                swing = reach * ease((t - 1.30 - late) / 0.24)
+                for _ in range(90):
+                    a2 = dict(angles)
+                    a2[up] = (angles[up][0] * (1 - want) + (swing - tip - angles["chest"][0]) * want,
+                              angles[up][1] * (1 - give) + sign * roll * give, 0)
+                    a2[fore] = (angles[fore][0] * (1 - clamp(tip / 60)), -sign * bend * clamp(tip / 84), 0)
+                    e = {b: down @ m for b, m in fk(a2, tipm).items()}
+                    if zmin(e[up], PART_PTS[up]) > -0.004 and zmin(e[fore], PART_PTS[fore]) > -0.004 or swing < -115:
+                        break
+                    swing -= 1.5
+                d[up], d[fore] = e[up], e[fore]
+        return d
+
+    pops = {}
+    for name, when, v in (("s_pad.R", 0.40, (-1.6, -0.5, 1.6)), ("s_ear.L", 0.60, (1.5, -0.3, 1.8))):
+        part = next(p for s, p, *_ in shards if s == name)
+        pops[name] = Flyer(name, when, body(when)[part], v, rand_axis(rng) * 10, lambda c: True)
+
+    # where the joints melt through, the limbs drift apart
+    apart = {"upper_arm.L": (0.06, 0), "forearm.L": (0.11, -0.03), "upper_arm.R": (-0.06, 0), "forearm.R": (-0.10, -0.07),
+             "thigh.L": (0.04, 0.03), "shin.L": (0.08, 0.08), "foot.L": (0.11, 0.12),
+             "thigh.R": (-0.04, 0.02), "shin.R": (-0.09, 0.07), "foot.R": (-0.13, 0.10), "head": (0.02, -0.05)}
+
+    def settled(t):
+        d = body(t)
+        sink = Matrix.Translation((0, 0, -0.27 * ease((t - 1.40) / 1.55)))
+        q = ease((t - 1.65) / 1.35)
+        out = {b: Matrix.Translation((*[v * q for v in apart.get(b, (0, 0))], 0)) @ sink @ m for b, m in d.items()}
+        out["root"] = Matrix()
+        return out
+
+    def move_of(d, s, part, t):
+        return pops[s].at(t) if s in pops and t >= pops[s].start else d[part]
+
+    def heights(m, s):
+        z = PTS[s] @ np.array(m[2][:3]) + m[2][3]
+        return float(z.min()), float(z.max())
+
+    lying = body(3.0)
+    tops = {s: heights(move_of(lying, s, p, 3.0), s)[1] for s, p, *_ in shards}
+    # what still shows at the end: the back of the chest and the back of the head
+    keep = {s: 0.15 for s in sorted((s for s, p, *_ in shards if p == "chest" and s != "s_dish"), key=tops.get)[-4:]}
+    keep.update({s: 0.13 for s in sorted((s for s, p, *_ in shards if p == "head" and "ear" not in s), key=tops.get)[-3:]})
+    spare = sorted((s for s, p, *_ in shards if p in ("chest", "hips") and s not in keep and s != "s_dish"), key=tops.get)[-2:]
+    loose = ["s_dish", "s_antenna_0", "s_ear.R", "s_pad.L"] + spare
+    plan = {}
+    for s, part, *_ in shards:
+        low = heights(move_of(lying, s, part, 3.0), s)[0]
+        onset = 1.36 + 0.8 * clamp(low / 0.22) + rng.uniform(0, 0.12)  # the underside goes first
+        if s in pops:
+            onset = 1.6 + rng.uniform(0, 0.3)
+        slide = None
+        if s in loose:
+            c = lying[part] @ CENTRE[s]
+            away = Vector((c.x + rng.uniform(-0.1, 0.1), c.y - (lying["chest"] @ Vector(J["chest"])).y, 0)).normalized()
+            start = rng.uniform(1.55, 2.0)
+            slide = (start, away * rng.uniform(0.16, 0.30), Vector((0, 0, 1)).cross(away), D(rng.uniform(65, 115)))
+            onset = max(onset, start + 0.5)
+        plan[s] = (onset, keep.get(s), rng.uniform(0.004, 0.028), slide, rng.uniform(1.35, 1.6))
+
+    def pose(t):
+        d = settled(t)
+        ds = {}
+        for s, part, *_ in shards:
+            onset, stay, flat_top, slide, wide = plan[s]
+            move = move_of(d, s, part, t)
+            if slide and t > slide[0]:
+                start, away, axis, angle = slide
+                q = clamp((t - start) / (2.95 - start))
+                q = q * q * (3 - 2 * q) * q ** 0.3  # creeps, then goes
+                c = move @ CENTRE[s]
+                move = Matrix.Translation(away * q) @ about(c, Matrix.Rotation(angle * q, 4, axis)) @ move
+                lo = heights(move, s)[0]
+                move = Matrix.Translation((0, 0, min(0.0, (lo * (1 - q) - 0.035 * q) - lo))) @ move
+            m = ease((t - onset) / (2.97 - onset)) ** 0.7  # gives early, then oozes
+            if m > 0:  # sags: thinner along whichever of its own axes is upright, wider along the other two
+                up = move.to_3x3().transposed() @ Vector((0, 0, 1))
+                ax = max(range(3), key=lambda i: abs(up[i]))
+                k, w = (1 - 0.25 * m, 1 + 0.08 * m) if stay else (1 - 0.82 * m, 1 + (wide - 1) * m)
+                sc = Matrix.Diagonal((*[k if i == ax else w for i in range(3)], 1))
+                lo = heights(move, s)[0]
+                move = move @ about(CENTRE[s], sc)
+                new_lo, top = heights(move, s)
+                dz = lo - new_lo  # the underside stays put and the top comes down to it
+                goal = stay if stay else flat_top
+                if top + dz > goal:
+                    dz += (goal - top - dz) * m
+                elif stay:  # what is meant to show must not go under
+                    dz = max(dz, min(0.0, goal - top))
+                move = Matrix.Translation((0, 0, dz)) @ move
+            ds[s] = move
+        return d, ds
+
+    return pose
+
+
 # ---- preview sheets ----------------------------------------------------------------
 def preview(out_dir, rig, body):
     scene = bpy.context.scene
@@ -799,6 +974,7 @@ def preview(out_dir, rig, body):
         "Shatter": (None, 0.95, (0.0, 0.4, 0.67, 0.8, 0.87, 0.97, 1.17, 1.5, 1.8, 2.2)),
         "Melt": (slab(5, 5, (0.85, 0.20, 0.02)), 0.5, (0.0, 0.3, 0.7, 1.0, 1.3, 1.6, 1.9, 2.2, 2.5, 2.8)),
         "Short": (slab(5, 5, (0.22, 0.22, 0.22)), 0.7, (0.0, 0.13, 0.5, 0.83, 1.13, 1.45, 1.6, 1.78, 1.93, 2.2)),
+        "Scorch": (slab(5, 5, (0.30, 0.09, 0.015)), 0.5, (0.0, 0.1, 0.4, 0.67, 1.05, 1.35, 1.65, 2.1, 2.55, 3.0)),
     }
     only = args[args.index("--only") + 1].split(",") if "--only" in args else shots
     for name in only:
@@ -851,7 +1027,7 @@ PART_CENTRE = {b: Vector((p.min(0) + p.max(0)) / 2) for b, p in PART_PTS.items()
 rig = make_rig(body, SHARDS)
 CLIPS = (("Hit", 2.2, lambda: hit_clip(SHARDS, HIT)), ("HitFlat", 2.2, lambda: hit_clip(SHARDS, FLAT)),
          ("Shatter", 2.2, lambda: shatter_clip(SHARDS)), ("Melt", 2.8, lambda: melt_clip(SHARDS)),
-         ("Short", 2.2, lambda: short_clip(SHARDS)))
+         ("Short", 2.2, lambda: short_clip(SHARDS)), ("Scorch", 3.0, lambda: scorch_clip(SHARDS)))
 for name, length, make in CLIPS:
     write_clip(rig, SHARDS, name, length, make())
     print("DEATHS clip", name, length)
