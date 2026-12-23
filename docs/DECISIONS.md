@@ -1563,6 +1563,20 @@ once.
 On High the occlusion costs more than the 0.6 to 1.1 ms planned for it; Medium takes
 about 0.7 ms on the same GPU.
 
+### Entities without shadows, macro variation
+
+**Decision.**
+- `forge.scene.spawn` option `shadow = false` (`DrawItem::castsShadow`): the entity is in no
+  shadow map. For grass and small clutter. The host also drops such an entity from the draw
+  list as soon as it is out of view, which a shadow caster may not be.
+- `MaterialDesc::macro` and `macroTile` (`macro`, `macro_tile` in materials.ini): soft light
+  and dark patches over the base colour, so that a texture's repeats do not show on
+  terrain, cliffs and big walls. Two octaves of value noise, computed in the shader in metres
+  along the object's axes, like box projection: a moving object carries its patches along,
+  and unmoved, unturned neighbours match. Noise and not a second sample of the base map: its
+  strength then means the same for every texture. The noise is 0.5 on average, so the mean
+  brightness stays. Skinned meshes ignore it.
+
 ### Content on top of it: dressing, sky, interface
 
 **Context.** With materials in place the levels were still boxes with props, a two-colour

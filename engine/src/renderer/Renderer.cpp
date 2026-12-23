@@ -21,6 +21,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/packing.hpp>
 #include <glm/vec4.hpp>
 
 #include <algorithm>
@@ -151,8 +152,8 @@ struct GpuMaterial {
     glm::vec4 params{0.0f};               // roughness, metallic, normal scale, occlusion strength
     glm::vec4 emissive{0.0f};             // rgb: factor * strength
     glm::vec4 uv{1.0f, 1.0f, 0.0f, 0.0f}; // xy: uv multiplier or tiles per metre, zw: offset
-    glm::uvec4 tex{0u}; // base colour, normal, ORM, emissive (texture array indices)
-    glm::uvec4 flags{0u};
+    glm::uvec4 tex{0u};   // base colour, normal, ORM, emissive (texture array indices)
+    glm::uvec4 flags{0u}; // x: kMat* bits, y: macro strength, cells per metre (halves)
 };
 static_assert(sizeof(GpuMaterial) == 96, "must match GpuMaterial in common/draw.glsl");
 
@@ -163,6 +164,7 @@ constexpr uint32_t kMatOrmMap = 4;
 constexpr uint32_t kMatEmissiveMap = 8;
 constexpr uint32_t kMatTriplanar = 16;
 constexpr uint32_t kMatFlipBack = 32;
+constexpr uint32_t kMatMacro = 64;
 // GpuInstance::ids.w, as in common/draw.glsl.
 constexpr uint32_t kInstNoAo = 1;
 
@@ -1917,7 +1919,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     for (size_t i = 0; i < items.size(); ++i) {
         const DrawItem& item = items[i];
         const ItemSphere& sphere = itemSpheres[i];
-        if (sphere.r == -2.0f || glows(item)) {
+        if (sphere.r == -2.0f || !item.castsShadow || glows(item)) {
             continue;
         }
         const uint32_t material = materialOf(item);
@@ -2730,7 +2732,11 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
                   (desc.mapping == MaterialDesc::Mapping::Triplanar ? kMatTriplanar : 0u) |
                   (normalMap ? kMatNormalMap : 0u) | (out.tex.z != kWhite ? kMatOrmMap : 0u) |
                   (out.tex.w != kWhite ? kMatEmissiveMap : 0u) |
-                  (desc.doubleSided && flip ? kMatFlipBack : 0u);
+                  (desc.doubleSided && flip ? kMatFlipBack : 0u) |
+                  (desc.macro > 0.0f ? kMatMacro : 0u);
+    // Light, dark and back is two cells of the noise: cells are half of macroTile.
+    out.flags.y = glm::packHalf2x16(
+        glm::vec2(std::clamp(desc.macro, 0.0f, 1.0f), 2.0f / std::max(desc.macroTile, 0.1f)));
     return out;
 }
 

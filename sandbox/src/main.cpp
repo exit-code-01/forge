@@ -258,6 +258,7 @@ struct MeshRendererC {
     forge::MaterialHandle stateMaterial{};
     glm::vec3 anchor{0.0f};    // box projection origin, fixed at spawn
     float drawDistance = 0.0f; // metres; 0 = no limit
+    bool castsShadow = true;
 
     void wear(const sandbox::Surface& surface) {
         texture = surface.texture;
@@ -886,6 +887,7 @@ int main() {
                     mrc.metallic = std::clamp(*options->metallic, 0.0f, 1.0f);
                 }
                 mrc.drawDistance = options->drawDistance;
+                mrc.castsShadow = options->shadow;
             }
             mrc.anchor = glm::conjugate(trsRotation(t)) * position; // spawn point, object axes
             // collider = "mesh" (ADR-032): the model's own triangles, static.
@@ -2902,7 +2904,8 @@ int main() {
                         if (mr.drawDistance > 0.0f && dist2 > limit * limit) {
                             return; // too far for this piece, shadow included
                         }
-                        const float keep = shadowKeep + reach;
+                        // What casts no shadow only matters inside the view.
+                        const float keep = mr.castsShadow ? shadowKeep + reach : reach;
                         if (dist2 > keep * keep && scene.tryGet<AnimatorC>(e) == nullptr) {
                             const float depth = dx * camFwd.x + dy * camFwd.y + dz * camFwd.z;
                             if (depth - reach > farPlane) {
@@ -2945,6 +2948,7 @@ int main() {
                     look.stateMaterial = mr.stateMaterial;
                     look.anchor = mr.anchor;
                     look.viewModel = e == gloveEntity;
+                    look.castsShadow = mr.castsShadow;
                     if (e == aimEntity) {
                         look.highlight = {0.30f, 0.19f, 0.05f}; // "the glove will grab"
                     }

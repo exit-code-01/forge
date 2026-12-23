@@ -126,6 +126,9 @@ struct DrawItem {
     // The first-person tool in front of the camera: it takes no part in
     // ambient occlusion, or it would drag a dark outline over the world.
     bool viewModel = false;
+    // Off: in no shadow map (grass, small clutter). It still receives shadows.
+    // Light sources never cast one, whatever this says.
+    bool castsShadow = true;
 };
 
 // A local omni light: inverse-square-ish falloff windowed to zero at `radius`.
@@ -370,6 +373,11 @@ struct MaterialDesc {
     // Auto: Keep with an alphaCutoff, else Flip.
     enum class BackNormal : uint8_t { Auto, Keep, Flip };
     BackNormal backNormal = BackNormal::Auto;
+    // Above 0 (to 1): soft light and dark patches, about macroTile metres from one
+    // to the next, laid over the base colour so that its repeats do not show on
+    // large surfaces. The average brightness stays. Not for skinned meshes.
+    float macro = 0.0f;
+    float macroTile = 17.0f;
 };
 
 } // namespace forge
