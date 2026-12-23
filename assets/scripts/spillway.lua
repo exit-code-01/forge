@@ -31,6 +31,7 @@
 
 local K = VAULT
 forge.include("assets/scripts/spillway_dress.lua") -- SPILLWAY_DRESS(K)
+forge.include("assets/scripts/spillway_water.lua") -- SPILLWAY_WATER: moving water, the hall waking up
 
 if not (Missions and Interact) then error("spillway.lua needs missions.lua (Missions/Interact)") end
 local Z = {} -- published as SPILLWAY at the END of the file (a half-loaded module stays off)
@@ -71,7 +72,7 @@ local function freshMem()
         noProg = {}, hintLv = {}, progSig = {},
         talk = nil, wrenYaw = -90, wrenAnim = "Idle",
         drownCool = 0, sink = {}, hallK = 0, moodT = 0,
-        flowPhase = 0, lampT = 0, splashT = 0,
+        lampT = 0, splashT = 0,
     }
 end
 SPILLWAY_MEM = SPILLWAY_MEM or freshMem()
@@ -219,7 +220,7 @@ local ROCK2 = vec3(0.58, 0.48, 0.44)
 local ROCK3 = vec3(0.48, 0.40, 0.38)
 local CONC = vec3(0.74, 0.68, 0.64)
 local CONC2 = vec3(0.60, 0.55, 0.54)
-local WATER_GLOW = vec3(0.004, 0.024, 0.028)
+local WATER_GLOW = vec3(0.003, 0.014, 0.016)
 
 local function waterSlab(name, x0, x1, z0, z1, y)
     local c = vec3((x0 + x1) * 0.5, y - 0.05, (z0 + z1) * 0.5)
@@ -230,32 +231,32 @@ end
 
 local function buildGround()
     -- plaza, canyon walls, the dam and its crest, the far terrace and the reservoir
-    blk("Spl Plaza", 740, 860, -1.5, GY, -6, 60, "metal_dark") -- only seen in the paving joints
+    forge.scene.spawn("Spl Plaza Floor", vec3(800, (GY - 1.5) / 2, 27), vec3(0.001, 0.001, 0.001), vec3(60, (GY + 1.5) / 2, 33), "metal", false)
+    blk("Spl Plaza", 740, 860, 0.5, GY - 0.05, -6, 60, "metal_dark", nil, false) -- only seen in the paving joints
     -- dry paving: warm light stone with its own fill, so it never reads as the (teal) water
     forge.scene.setTint("Spl Plaza", vec3(0.86, 0.80, 0.68))
-    blk("Spl Cliff S", 736, 864, -4, 16, 36, 62, "concrete", ROCK2)
+    -- The canyon is one set of meshes, spl_terr_* (tools/gen_dam_rock.py), placed by spillway_dress.lua: its
+    -- triangles are the walls. These boxes stand unseen inside the rock, in case something gets through.
     -- (a gap for the rail tunnel, z 29.6 .. 33.4)
-    blk("Spl Cliff W", 730, 760, -4, 14, -200, 29.6, "concrete", ROCK)
-    blk("Spl Cliff W2", 730, 760, -4, 14, 33.4, 62, "concrete", ROCK)
-    blk("Spl Cliff W3", 730, 760, 5.6, 14, 29.6, 33.4, "concrete", ROCK)
+    blk("Spl Cliff S", 730, 880, -4, 10, 50, 62, "concrete", ROCK2)
+    blk("Spl Cliff W", 730, 750, -4, 10, -200, 29.6, "concrete", ROCK)
+    blk("Spl Cliff W2", 730, 750, -4, 10, 33.4, 62, "concrete", ROCK)
+    blk("Spl Tunnel N", 640, 759.4, -1, 5, 29.2, 29.6, "metal_dark")
+    blk("Spl Tunnel S", 640, 759.4, -1, 5, 33.4, 33.8, "metal_dark")
     blk("Spl Tunnel Bed", 636, 760, -1.0, 0.78, 29.6, 33.4, "concrete", CONC2)
     for i = 0, 19 do
         forge.scene.spawn("Spl Tunnel " .. i, vec3(643 + i * 6, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_tunnel")
     end
     forge.scene.spawn("Spl Portal", vec3(760, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_portal")
     blk("Spl Tunnel End", 634, 640, -1.0, 6.0, 29.0, 34.0, "metal_dark")
-    blk("Spl Cliff E", 864, 890, -4, 14, -200, 62, "concrete", ROCK)
-    blk("Spl Cliff E2", 840, 864, -4, 14, -26, 36, "concrete", ROCK)
-    blk("Spl Cliff N", 730, 890, -4, 16, -200, -180, "concrete", ROCK3)
-    blk("Spl Dam", 760, 840, -4, 9, -37, -28, "concrete", CONC2)
-    blk("Spl Terrace", 840, 864, -4, 9, -37, -26, "concrete", ROCK)
-    blk("Spl Parapet N", 760, 864, 9, 10.1, -37, -36.6, "concrete", CONC)
-    blk("Spl Parapet S", 764, 840, 9, 10.8, -28.4, -28, "concrete", CONC) -- x 760..764 is the stairs' way onto the crest
-    waterSlab("Spl Reservoir", 760, 864, -180, -37, 8.6)
-    forge.scene.setTint("Spl Reservoir", vec3(0.8, 1.0, 1.0)) -- the water material, a shade deeper
-    forge.scene.setEmissive("Spl Reservoir", vec3(0.006, 0.030, 0.036))
-    forge.scene.setMetallic("Spl Reservoir", 0.0)
-    forge.scene.setRoughness("Spl Reservoir", 0.22)
+    blk("Spl Cliff E", 872, 890, -4, 14, -200, 62, "concrete", ROCK)
+    blk("Spl Cliff E2", 853, 872, -4, 10, -20, 50, "concrete", ROCK)
+    -- the dam is spl_dam (tools/blender/build_dam.py), an arch in front of and over this core
+    blk("Spl Dam", 760, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Terrace", 840.5, 864, -4, 8.6, -36, -26, "concrete", ROCK) -- under the rock
+    waterSlab("Spl Reservoir", 754, 868, -180, -33.6, 8.6)
+    forge.scene.setTint("Spl Reservoir", vec3(0.8, 0.85, 1.0)) -- the water material, a shade deeper
+    forge.scene.setEmissive("Spl Reservoir", vec3(0.002, 0.009, 0.012))
     -- the crown stairs (x 760..764, rising north behind the crown gate) and their landing
     local rise = 8.0 / 27.0
     for i = 1, 27 do
@@ -299,11 +300,11 @@ local function buildWest()
 end
 
 local function buildCentre()
-    blk("Spl Gorge W", 784, 794, -4, 5.6, -28, -6, "concrete", ROCK2)
-    blk("Spl Gorge E", 806, 814, -4, 7.5, -28, -6, "concrete", ROCK2)
+    -- (the rock on both sides is spl_terr_gorge; the hall's west wall stands against it)
+    blk("Spl Hall Wall W", 812.8, 814, -4, 7.5, -28, -6, "concrete", CONC2)
     blk("Spl Gorge Floor", 794, 806, -5, -4, -28, -6, "concrete", ROCK3)
     blk("Spl Gorge Platform", 794, 806, -4, GY, -28, -15.2, "concrete", CONC)
-    waterSlab("Spl Water C", 794, 806, -15.2, -6.0, WY)
+    waterSlab("Spl Water C", 786, 807, -16.8, -6.0, WY) -- (it runs on into the notch the fall comes down in)
     -- the grate (visual: the lodging is script) and the culvert the water comes out of
     prop("Spl Rack", vec3(800, 0.28, -6.65), vec3(12, 1.4, 0.2), "grate", false)
     for i = 1, 3 do -- three docks hang from beams across the gorge, between guide poles; each hook has a plate to hit
@@ -315,14 +316,7 @@ local function buildCentre()
         prop("Spl Striker " .. i, vec3(SLOT_X + STRIKER_X[i], 3.95, z + 0.5), vec3(1.0, 1.0, 0.24), "metal_orange", true, "spl_striker")
     end
     prop("Spl Culvert", vec3(800, 0.5, -15.14), vec3(5.0, 1.0, 0.12), "metal_dark", false)
-    prop("Spl Outflow", vec3(800, 0.03, -14.7), vec3(5.6, 0.04, 2.0), "foam", false)
-    forge.scene.setEmissive("Spl Outflow", vec3(0.18, 0.28, 0.33))
-    -- flow marks: slide with the current, so the lane reads without a word
-    for i = 1, 6 do
-        local x = 795.8 + ((i - 1) % 3) * 4.2
-        prop("Spl Flow " .. i, vec3(x, 0.03, -14), vec3(0.75, 0.03, 2.4), "foam", false)
-        forge.scene.setEmissive("Spl Flow " .. i, vec3(0.10, 0.17, 0.20))
-    end
+    -- (the current shows in the water itself: froth, wakes and the fall are spillway_water.lua's)
     blk("Spl Lip Mark", 794, 806, GY - 0.01, GY + 0.01, -6.4, -6.0, "hazard", nil, false)
     blk("Spl Key Ped C", PED_C.x - 0.8, PED_C.x + 0.8, 1.0, 1.7, PED_C.z - 0.8, PED_C.z + 0.8, "", nil, true, "kit_pedestal")
 end
@@ -396,9 +390,7 @@ local function buildLanding()
     blk("Spl Station Post", 806.6, 807.0, GY, 4.2, 29.6, 30.0, "metal_dark")
     prop("Spl Station Sign", vec3(806.8, 4.0, 30.3), vec3(0.2, 0.6, 1.6), "metal_yellow", false)
     forge.scene.setEmissive("Spl Station Sign", vec3(1.4, 1.0, 0.15))
-    -- a stepped hide for the first data core (jump 0.9, then 0.9)
-    blk("Spl Hide Step 1", 762, 766, -1.5, 1.9, 32.5, 35.5, "concrete", ROCK)
-    blk("Spl Hide Step 2", 760, 762.6, -1.5, 2.8, 33.0, 36.0, "concrete", ROCK2)
+    -- (the stepped hide for the first data core is part of the rock: HIDE in tools/gen_dam_rock.py)
 end
 
 -- the Surface end of the ride: a dead rail cart in the relay yard, lit once the signal is sent
@@ -446,6 +438,7 @@ local function build()
     buildYard()
     spawnMovables()
     if SPILLWAY_DRESS then count = count + SPILLWAY_DRESS(K) end
+    SPILLWAY_WATER.build()
     SPILLWAY_ENTITIES = count + 3 -- + the cores spawned by buildRooms
     forge.log("spillway built: " .. SPILLWAY_ENTITIES .. " entities")
 end
@@ -469,6 +462,8 @@ local WATERS = {
     { id = "w", x0 = 766, x1 = 782, z0 = -23.9, z1 = -9.0, level = function() return M().sl.level end },
     { id = "c", x0 = 794, x1 = 806, z0 = -15.2, z1 = -6.0, level = function() return WY end, lane = true },
     { id = "e", x0 = 818, x1 = 834, z0 = -23.0, z1 = -11.0, level = function() return WY end },
+    { id = "fall", x0 = 787, x1 = 794, z0 = -16.6, z1 = -9.0, level = function() return WY end },
+    { id = "lake", x0 = 754, x1 = 868, z0 = -180.0, z1 = -37.4, level = function() return 8.6 end },
 }
 local function waterAt(p) -- the body whose rectangle holds p, or nil
     for _, w in ipairs(WATERS) do
@@ -486,6 +481,7 @@ end
 local function setLevel(name, y) -- the slab's top surface at y
     local at = forge.scene.getPosition(name)
     forge.scene.setPosition(name, vec3(at.x, y - 0.05, at.z))
+    if name == "Spl Water W" then SPILLWAY_WATER.level(y) end
 end
 
 local function drown(pp, w)
@@ -538,6 +534,7 @@ local function placeDock(i, y, tilt)
     forge.scene.setPosition("Spl Jam " .. i, vec3(SLOT_X, y, SLOT_Z[i]))
     forge.scene.setPosition("Spl Dock " .. i, vec3(SLOT_X, y, SLOT_Z[i]))
     forge.scene.setRotation("Spl Dock " .. i, tilt or vec3(0, 0, 0))
+    SPILLWAY_WATER.dock(i, SLOT_X, y, SLOT_Z[i])
 end
 local function docksDown(quiet) -- all afloat at once (a save with the channel solved)
     for i = 1, 3 do
@@ -627,19 +624,12 @@ local function updateLane(dt, pp)
             end
         end
     end
-    -- foam: white-blue bursts along the lane, rate-limited, only within earshot
+    -- drops thrown up at the foot of the fall and by the outflow, only within earshot
     lane.foamT = lane.foamT - dt
     if lane.foamT <= 0 and dist2(pp, vec3(800, 0, -10)) < 55 * 55 then
-        lane.foamT = 0.22
-        local x = 795.0 + math.random() * 10.0
-        forge.fx.burst(vec3(x, 0.15, -14.2 + math.random() * 6.5), 3, vec3(1.3, 1.9, 2.4))
-        forge.fx.burst(vec3(800 + (math.random() - 0.5) * 4.0, 0.2, -14.8), 4, vec3(1.6, 2.2, 2.8)) -- the outflow
-    end
-    -- the flow marks slide with the current
-    m.flowPhase = (m.flowPhase + FLOW * 0.9 * dt) % 9.0
-    for i = 1, 6 do
-        local z = -14.6 + ((m.flowPhase + (i - 1) * 1.5) % 9.0)
-        forge.scene.setPosition("Spl Flow " .. i, vec3(795.8 + ((i - 1) % 3) * 4.2, 0.03, math.min(z, -6.9)))
+        lane.foamT = 0.16
+        forge.fx.burst(vec3(788.0 + math.random() * 2.2, 0.15, -14.1 + math.random() * 0.6), 3, vec3(0.75, 0.9, 0.95))
+        forge.fx.burst(vec3(800 + (math.random() - 0.5) * 4.0, 0.2, -14.8), 2, vec3(0.75, 0.9, 0.95))
     end
 end
 
@@ -728,6 +718,7 @@ local function updateSluice(dt, pp)
 end
 
 -- ---- THE TURBINE HALL: SPARK's light, the beam, the runner, the cage ---------------------
+local TOP_SPEED = 130.0 -- degrees a second
 local function turbineOn(quiet)
     local tb = M().tb
     if tb.on then return end
@@ -735,9 +726,7 @@ local function turbineOn(quiet)
     forge.scene.setTexture("Spl Receiver", "metal_green")
     forge.scene.setTexture("Spl Marker", "metal_green")
     forge.scene.setEmissive("Spl Marker", vec3(0.10, 0.9, 0.25))
-    forge.render.light("spl_hall1", vec3(816.5, 5.2, -17.0), vec3(2.0, 1.7, 1.1), 14.0)
-    forge.render.light("spl_hall2", vec3(826.0, 5.2, -25.0), vec3(2.0, 1.7, 1.1), 14.0)
-    forge.render.light("spl_hall3", vec3(832.0, 5.2, -9.0), vec3(2.0, 1.7, 1.1), 14.0)
+    if quiet then tb.omega = TOP_SPEED end -- a save: it has been running all along
     forge.log("turbine: RUNNING (the beam reaches the receiver)")
     if not quiet then
         forge.audio.play("assets/sounds/turbine_start.wav", 1.0)
@@ -803,20 +792,13 @@ local function updateTurbine(dt, pp)
         tb.conn = connected and (tb.conn + dt) or 0
         if tb.conn >= 0.8 then turbineOn(false) end
     end
-    tb.omega = tb.on and math.min(tb.omega + 40.0 * dt, 110.0) or 0
+    -- the runner takes some five seconds to its speed; lamps, gauges and the pool wake with it
+    tb.omega = tb.on and math.min(tb.omega + 28.0 * dt, TOP_SPEED) or 0
     if tb.omega > 0 then
         tb.spin = (tb.spin + tb.omega * dt) % 360
         forge.scene.setRotation("Spl Turbine", vec3(0, tb.spin, 0))
     end
-    -- the bay churns once the runner turns (rate-limited)
-    if tb.on and dist2(pp, vec3(826, 1, -17)) < 45 * 45 then
-        tb.foamT = (tb.foamT or 0) - dt
-        if tb.foamT <= 0 then
-            tb.foamT = 0.35
-            local a = math.random() * 6.283
-            forge.fx.burst(vec3(828 + math.cos(a) * 3.0, 0.1, -17 + math.sin(a) * 3.0), 3, vec3(1.3, 1.9, 2.4))
-        end
-    end
+    SPILLWAY_WATER.runner(tb.omega, TOP_SPEED, dt, pp)
 end
 
 -- ---- Keys, the winch, the crown gate ---------------------------------------------------
@@ -1153,7 +1135,7 @@ local function updateAudio(dt, pp)
     if HUM.spl_turbine then
         local on = M().tb.on
         local d = math.sqrt(dist2(pp, vec3(828, 1, -17)))
-        forge.audio.set_volume(HUM.spl_turbine, on and math.max(0.0, math.min(0.35, 0.45 - d / 90.0)) or 0.0)
+        forge.audio.set_volume(HUM.spl_turbine, on and math.max(0.0, math.min(0.35, 0.45 - d / 90.0)) * math.min(1.0, M().tb.omega / 90.0) or 0.0)
     end
 end
 
@@ -1185,6 +1167,7 @@ function Z.update(dt, pp)
         m.moodT = 0
         applyMoodNow()
     end
+    SPILLWAY_WATER.update(dt, pp)
     updatePins(dt)
     updateLane(dt, pp)
     updateDocks(dt)
@@ -1222,18 +1205,15 @@ function Z.onStart()
     for i, l in ipairs(HALL_LAMPS) do -- low emergency light: the room's shape, not its details
         forge.render.light("spl_em" .. i, vec3(l[1], 3.2, l[2] + (l[3] == 0 and 0.45 or -0.45)), vec3(15.0, 7.4, 2.6), 12.0)
     end
-    forge.render.shade_box("spl_tunnel", vec3(630.0, 0.0, 29.0), vec3(758.5, 6.0, 34.0), 0.05, 2.5)
+    forge.render.shade_box("spl_tunnel", vec3(630.0, 0.0, 29.9), vec3(756.0, 4.6, 33.1), 0.05, 1.2) -- (short of the rock round its mouth)
     for i = 0, 19 do -- each segment's lamp; they pass one by one
         forge.render.light("spl_tn" .. i, vec3(643.0 + i * 6.0, 3.15, 32.55), vec3(8.5, 5.0, 2.1), 7.5)
     end
     forge.render.light("spl_halldoor", vec3(825.0, 3.6, -4.5), vec3(2.6, 1.7, 0.5), 8.0)
     forge.render.light("spl_van1", vec3(848.0, 11.0, -32.0), vec3(2.6, 1.7, 0.8), 12.0)
     forge.render.light("spl_van2", vec3(856.0, 11.0, -30.0), vec3(2.6, 1.7, 0.8), 10.0)
-    if m.tb.on then
-        forge.render.light("spl_hall1", vec3(816.5, 5.2, -17.0), vec3(2.0, 1.7, 1.1), 14.0)
-        forge.render.light("spl_hall2", vec3(826.0, 5.2, -25.0), vec3(2.0, 1.7, 1.1), 14.0)
-        forge.render.light("spl_hall3", vec3(832.0, 5.2, -9.0), vec3(2.0, 1.7, 1.1), 14.0)
-    end
+    SPILLWAY_CAMP.lights()
+    SPILLWAY_WATER.reset() -- the lights follow the runner again from the next frame
     if m.here then applyMoodNow() end
     m.hint = nil
     -- the E verbs: the cart, the caravan

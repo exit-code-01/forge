@@ -477,12 +477,75 @@ float rimShare(GpuMaterial mat) {
     return 1.0 - smoothstep(width - soft, width + soft, edge);
 }
 
+// Running water: materials whose `occlusion` is above 1 (it means nothing without an orm map).
+// 2 is a surface, 3 a thin sheet over something else: foam, falls. The frame data has no clock: a
+// script passes the time in the instance's metallic, 0..1 over and over (20 s), and every layer
+// moves by whole repeats meanwhile, so the jump back does not show. The instance's roughness
+// says how lively it is.
+const float kWaterSurface = 1.5;
+const float kWaterSheet = 2.5;
+
+vec2 ripple(uint map, vec2 uv) {
+    return texture(uTextures[map], uv).xy * 2.0 - 1.0;
+}
+
+// A level surface, in world metres. pace: up to 0.5 it lies still, more and more choppy;
+// above, it runs toward +z. Returns the normal; foam: how much froth floats here.
+vec3 waterSurface(GpuMaterial mat, float time, float pace, out float foam) {
+    vec2 p = vWorldPos.xz;
+    float run = floor(max(pace - 0.5, 0.0) * 64.0 + 0.5); // 3 m each in one cycle
+    vec2 a = p / 3.0 + time * vec2(run > 0.0 ? 0.0 : 1.0, -run);
+    vec2 b = mat2(0.6, 0.8, -0.8, 0.6) * p / 1.37 +
+             time * (run > 0.0 ? -floor(vec2(0.8, 0.6) * run * 2.19 + 0.5) : vec2(-2.0, 3.0));
+    vec2 slope = ripple(mat.tex.y, p.yx / 11.0 + time * vec2(-1.0, 1.0)) * 0.7 +
+                 ripple(mat.tex.y, a) + ripple(mat.tex.y, b) * 0.6;
+    slope *= mat.params.z * mix(0.45, 1.0, clamp(pace * 2.0, 0.0, 1.0));
+    // Froth: torn along the current, and only where two patterns meet.
+    vec2 torn = run > 0.0 ? vec2(1.0 / 1.9, 1.0 / 4.0) : vec2(1.0 / 4.0);
+    float f = texture(uTextures[mat.tex.x], p * torn - time * vec2(0.0, floor(run * 0.75 + 0.5))).r *
+              texture(uTextures[mat.tex.x], p / vec2(5.3, 7.1) + 0.31 - time * vec2(0.0, floor(run * 0.42 + 0.5))).r;
+    foam = 0.85 * smoothstep(0.42, 0.95, f * 4.0 * max(pace - 0.12, 0.0));
+    return normalize(vec3(slope.x, 1.0, -slope.y));
+}
+
+// A sheet with u along the flow and v across it, 0..1: how much of it is there.
+float waterSheet(GpuMaterial mat, float time, float pace) {
+    float run = floor(pace * 32.0 + 0.5); // repeats in one cycle
+    float f = texture(uTextures[mat.tex.x], vUv - time * vec2(run, 0.0)).r *
+              texture(uTextures[mat.tex.x],
+                      vUv * vec2(2.0, 1.0) + vec2(0.4, 0.37) - time * vec2(floor(run * 2.6 + 0.5), 0.0)).r;
+    float inside = min(vUv.y, 1.0 - vUv.y) * 2.0;
+    return smoothstep(0.02, 0.45, f * 3.2 - 1.15 * (1.0 - smoothstep(0.0, 0.75, inside)));
+}
+
+// The sky in a water surface, without the canyon's rim that stands in front of it low down.
+vec3 mirroredSky(vec3 r) {
+    vec3 sky = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, sqrt(max(r.y, 0.0)));
+    if (frame.skyParams.x > 0.5) {
+        int map = int(frame.skyGround.a + 0.5);
+        vec2 uv = vec2((atan(r.x, -r.z) + frame.skyHorizon.a) / (2.0 * kPi) + 0.5,
+                       acos(clamp(r.y, 0.0, 1.0)) / kPi);
+        sky = textureLod(uTextures[map], uv, max(float(textureQueryLevels(uTextures[map])) - 9.0, 0.0)).rgb *
+              frame.skyParams.y;
+    }
+    return mix(frame.ambientGround.rgb * 0.45, sky, smoothstep(0.02, 0.34, r.y));
+}
+
 void main() {
     GpuMaterial mat = materials[materialIndex()];
+    bool waterIsSheet = mat.params.w > kWaterSheet;
+    bool waterIsSurface = !waterIsSheet && mat.params.w > kWaterSurface;
+    float froth = 0.0;
     float rim = kBlend && mat.flags.z != 0u ? rimShare(mat) : 0.0;
     vec3 geoNormal = normalize(vWorldNormal); // the surface's own; n adds the normal map
     Texels texels = Texels(vec4(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
-    if ((mat.flags.x & kMatTriplanar) != 0u) {
+    if (waterIsSurface) {
+        texels.normal = waterSurface(mat, max(vTint.a, 0.0), max(vEmissive.a, 0.0), froth);
+        texels.base = vec4(1.0);
+    } else if (waterIsSheet) {
+        texels.base = vec4(1.0, 1.0, 1.0, waterSheet(mat, max(vTint.a, 0.0), max(vEmissive.a, 0.0)));
+        texels.normal = geoNormal;
+    } else if ((mat.flags.x & kMatTriplanar) != 0u) {
         // Each plane bends the surface's own normal by its map in its own
         // directions, so the blend stays a normal of this surface.
         vec3 w = planeWeights();
@@ -527,6 +590,11 @@ void main() {
     // times the map (R occlusion, G roughness, B metallic).
     float roughness = vEmissive.a >= 0.0 ? vEmissive.a : mat.params.x;
     float metallic = vTint.a >= 0.0 ? vTint.a : mat.params.y;
+    if (waterIsSurface || waterIsSheet) { // (those two carry its time and pace)
+        roughness = mix(mat.params.x, 0.9, froth);
+        metallic = 0.0;
+        albedo = mix(albedo, vec3(0.50, 0.55, 0.56), froth);
+    }
     float occlusion = 1.0;
     if ((mat.flags.x & kMatOrmMap) != 0u) {
         occlusion = mix(1.0, texels.orm.r, mat.params.w);
@@ -608,6 +676,15 @@ void main() {
     if (!kBlend) {
         color += share * ambientLight(n, geoNormal, v, albedo, f0, roughness, metallic,
                                       min(occlusion, open));
+        if (waterIsSurface) { // what it mirrors is the sky itself, not the ambient light's two colours
+            vec3 r = reflect(-v, n);
+            r = normalize(vec3(r.x, abs(r.y), r.z));
+            float up = clamp(r.y * mix(3.0, 1.0, roughness) * 0.5 + 0.5, 0.0, 1.0);
+            vec2 env = environmentBrdf(clamp(dot(n, v), 0.0, 1.0), roughness);
+            color += share * open * (1.0 - froth) * (f0.r * env.x + env.y) *
+                     (mirroredSky(r) - mix(frame.ambientGround.rgb, frame.ambientSky.rgb, up));
+            color = max(color, vec3(0.0));
+        }
     }
 
     // Exponential distance fog, in linear HDR (before any tone mapping).
@@ -629,6 +706,8 @@ void main() {
         return;
     }
 
-    // Alpha: how far the last frames may smooth this pixel (taa.comp).
-    outColor = vec4(color, (vMaterial >> 30 & kInstFleeting) == 0u ? 1.0 : 0.0);
+    // Alpha: how far the last frames may smooth this pixel (taa.comp). Water runs on inside a
+    // surface that stands still, so most of its past is of no use.
+    float smoothed = waterIsSurface ? mix(0.7, 0.15, clamp(vEmissive.a * 2.0, 0.0, 1.0)) : 1.0;
+    outColor = vec4(color, (vMaterial >> 30 & kInstFleeting) == 0u ? smoothed : 0.0);
 }
