@@ -3,6 +3,7 @@
 #include "forge/audio/Audio.hpp"
 #include "forge/core/Log.hpp"
 #include "forge/fx/Particles.hpp"
+#include "forge/nav/NavGrid.hpp"
 #include "forge/physics/PhysicsWorld.hpp"
 #include "forge/platform/Input.hpp"
 
@@ -14,6 +15,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <chrono>
+#include <memory>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -732,6 +735,77 @@ void ScriptEngine::bindScene() {
                                }
                                return {sol::nullopt, sol::nullopt};
                            });
+}
+
+void ScriptEngine::bindNav(nav::NavGrid& grid, GroundAt ground) {
+    sol::table forge = m_impl->lua["forge"];
+    sol::table lib = forge.create_named("nav");
+    const auto flat = [](float x, float z) { return glm::vec2(x, z); };
+
+    // build{x0=, z0=, x1=, z1=, top=, bottom=, cell=, slope=, step=} -> ms
+    lib.set_function("build", [&grid, ground = std::move(ground)](const sol::table& t) {
+        nav::NavConfig cfg;
+        cfg.min = {t.get_or("x0", 0.0f), t.get_or("z0", 0.0f)};
+        cfg.max = {t.get_or("x1", 0.0f), t.get_or("z1", 0.0f)};
+        cfg.cell = t.get_or("cell", cfg.cell);
+        cfg.maxSlopeDeg = t.get_or("slope", cfg.maxSlopeDeg);
+        cfg.maxStep = t.get_or("step", cfg.maxStep);
+        const float top = t.get_or("top", 60.0f), bottom = t.get_or("bottom", -20.0f);
+        const auto begin = std::chrono::steady_clock::now();
+        grid.build(cfg, [&](float x, float z) { return ground(x, z, top, bottom); });
+        const float ms =
+            std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - begin)
+                .count();
+        FORGE_INFO("nav build: {}x{} cells in {:.1f} ms", grid.cellsX(), grid.cellsZ(), ms);
+        return ms;
+    });
+    lib.set_function("block_circle", [&grid, flat](float x, float z, float r) {
+        grid.blockCircle(flat(x, z), r);
+    });
+    lib.set_function("block_box", [&grid, flat](float x, float z, float hx, float hz,
+                                                sol::optional<float> yaw) {
+        grid.blockBox(flat(x, z), flat(hx, hz), yaw.value_or(0.0f));
+    });
+    lib.set_function("open_box", [&grid, flat](float x, float z, float hx, float hz,
+                                               sol::optional<float> yaw) {
+        grid.openBox(flat(x, z), flat(hx, hz), yaw.value_or(0.0f));
+    });
+    lib.set_function("finish", [&grid]() { grid.finish(); });
+    lib.set_function("path", [&grid](const glm::vec3& from, const glm::vec3& to,
+                                     sol::optional<float> radius,
+                                     sol::this_state s) -> sol::object {
+        const std::vector<glm::vec3> way = grid.findPath(from, to, radius.value_or(0.35f));
+        if (way.empty()) {
+            return sol::make_object(s, sol::lua_nil);
+        }
+        return sol::make_object(s, sol::as_table(way));
+    });
+    lib.set_function("walkable", [&grid](const glm::vec3& p, sol::optional<float> r) {
+        return grid.walkable(p, r.value_or(0.35f));
+    });
+    lib.set_function("line", [&grid](const glm::vec3& a, const glm::vec3& b,
+                                     sol::optional<float> r) {
+        return grid.lineWalkable(a, b, r.value_or(0.35f));
+    });
+    lib.set_function("nearest", [&grid](const glm::vec3& p, sol::optional<float> r,
+                                        sol::optional<float> within) {
+        return grid.nearest(p, r.value_or(0.35f), within.value_or(3.0f));
+    });
+    // random(p, rmin, rmax, r [, seed]): the same seed gives the same place.
+    lib.set_function("random", [&grid, rolls = std::make_shared<uint32_t>(1u)](
+                                   const glm::vec3& p, float rMin, float rMax,
+                                   sol::optional<float> r, sol::optional<uint32_t> seed) {
+        uint32_t own = seed.value_or(0u);
+        return grid.randomNear(p, rMin, rMax, r.value_or(0.35f), seed ? own : *rolls);
+    });
+    lib.set_function("flow_to", [&grid](const glm::vec3& goal, float range,
+                                        sol::optional<float> r) {
+        grid.flowTo(goal, range, r.value_or(0.35f));
+    });
+    lib.set_function("flow_dir", [&grid](const glm::vec3& p, sol::optional<float> r) {
+        return grid.flowDir(p, r.value_or(0.35f));
+    });
+    lib.set_function("height", [&grid](float x, float z) { return grid.height(x, z); });
 }
 
 void ScriptEngine::bindAudio(Audio& audio) {

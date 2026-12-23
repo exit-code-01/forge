@@ -34,6 +34,9 @@ class Input;
 class Audio;
 struct BodyId;
 
+namespace nav {
+class NavGrid;
+}
 namespace fx {
 class ParticleEmitter;
 }
@@ -150,6 +153,10 @@ public:
     void bindAudio(Audio& audio);
     // forge.fx: burst(vec3, count) — scripted spark/dust bursts.
     void bindFx(fx::ParticleEmitter& emitter);
+    // forge.nav: walking ways over the host's one grid. `ground` is the host's
+    // look downward: the height of what is first hit between top and bottom.
+    using GroundAt = std::function<std::optional<float>(float x, float z, float top, float bottom)>;
+    void bindNav(nav::NavGrid& grid, GroundAt ground);
 
     // Fired when a script spawns a body, so the host can register it for
     // drawing. Kept as a hook because rendering is the HOST's business.

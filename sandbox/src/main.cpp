@@ -16,6 +16,7 @@
 #include "forge/ecs/Registry.hpp"
 #include "forge/forge.hpp"
 #include "forge/fx/Particles.hpp"
+#include "forge/nav/NavGrid.hpp"
 #include "forge/physics/PhysicsWorld.hpp"
 #include "forge/platform/DisplayHdr.hpp"
 #include "forge/platform/Window.hpp"
@@ -1345,11 +1346,19 @@ int main() {
 
         // Scripting: gameplay decisions move to Lua (ADR-018). Script-spawned
         // bodies become full scene entities — they show up in the hierarchy.
+        forge::nav::NavGrid navGrid;
         forge::ScriptEngine script;
         script.bindPhysics(physics);
         script.bindInput(window.input());
         script.bindAudio(audio);
         script.bindFx(sparks);
+        // Rays see only the level: the player's capsule is not a body.
+        script.bindNav(navGrid, [&physics](float x, float z, float top,
+                                           float bottom) -> std::optional<float> {
+            const auto hit =
+                physics.raycast({x, top, z}, {0.0f, -1.0f, 0.0f}, top - bottom, true);
+            return hit ? std::optional<float>(top - hit->distance) : std::nullopt;
+        });
         int scriptBoxCount = 0;
         script.onBoxSpawned = [&](forge::BodyId body, glm::vec3 halfExtents) {
             const auto e = scene.create();
