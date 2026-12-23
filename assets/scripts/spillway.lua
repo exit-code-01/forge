@@ -1168,14 +1168,14 @@ end
 -- What lies about (pack.lua): what the crew left. kind nil: empty at first, something lost may turn up there.
 if PACK_SPOTS == nil then PACK_SPOTS = {} end
 for _, q in ipairs({
-    { "d_camp", "scrap", 2, 816.6, 1.0, 14.6 }, { "d_boat", "scrap", 2, 789.6, 1.0, 17.2 }, { "d_case", "wire", 1, 832.6, 1.0, 23.6 },
+    { "d_camp", "scrap", 2, 816.6, 1.0, 14.6 }, { "d_boat", "scrap", 2, 789.6, 1.0, 17.2, "collar" }, { "d_case", "wire", 1, 832.6, 1.0, 23.6 },
     { "d_gen", "wire", 2, 812.8, 1.0, 29.6 }, { "d_sign", "scrap", 1, 803.4, 1.0, 27.2 }, { "d_step", "scrap", 1, 765.7, 1.0, 1.8 },
     { "d_trunk", "wire", 2, 786.8, 1.0, 25.6 }, { "d_lip", "scrap", 1, 807.4, 1.0, -2.6 }, { "d_hall", "wire", 1, 816.0, 1.0, -25.4 },
     { "d_hall2", "scrap", 2, 836.6, 1.0, -9.4 }, { "d_hoist", "scrap", 2, 779.6, 9.0, -32.7 }, { "d_hoist2", "glass", 1, 792.4, 9.0, -32.7 },
     { "d_hut", "wire", 1, 805.5, 9.06, -35.9 }, { "d_deck", "scrap", 1, 812.6, 9.0, -30.0 }, { "d_terr", "scrap", 2, 846.0, 9.0, -32.4 }, { "d_terr2", "glass", 1, 857.6, 9.0, -31.4 },
     { "d_e1", nil, 0, 797.0, 1.0, 20.0 }, { "d_e2", nil, 0, 828.0, 1.0, 5.0 }, { "d_e3", nil, 0, 771.0, 1.0, 22.0 }, { "d_e4", nil, 0, 785.0, 9.0, -29.8 },
     { "d_e5", nil, 0, 800.0, 9.0, -32.5 }, { "d_e6", nil, 0, 778.0, 1.0, 9.0 },
-}) do PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "dam", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]) } end
+}) do PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "dam", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]), plan = q[7] } end
 
 function Z.wrenLine() -- what Wren says on the Surface once the signal is sent
     if Missions.status("crossing") == 2 then return "You did it. The valley is open again." end

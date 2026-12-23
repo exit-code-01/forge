@@ -31,7 +31,7 @@ PACK_MEM = PACK_MEM or fresh()
 function P.mem() return PACK_MEM end
 local function M() return PACK_MEM end
 
--- ---- the spots: P.spot{ id, land, kind, n, at } from the locations; at: near the ground
+-- ---- the spots: P.spot{ id, land, kind, n, at, plan } from the locations; at: near the ground, plan: found with it
 P.spots, P.byId = {}, {}
 function P.spot(s)
     P.spots[#P.spots + 1] = s
@@ -225,6 +225,10 @@ function P.update(dt, pp)
                 P.show(s)
                 forge.audio.play("assets/sounds/pickup.wav", 0.7, 1.25)
                 forge.hud.toast("+" .. took .. "  " .. WORD[kind], 1.6)
+                if s.plan and not m.plans[s.plan] then
+                    m.plans[s.plan] = true
+                    forge.hud.toast("A plan: " .. P.PLANS[s.plan].name:upper(), 4.0)
+                end
                 forge.log("pack: +" .. took .. " " .. kind .. " (" .. s.id .. ")")
             elseif kind and not P.full then P.full = kind forge.hud.toast("You cannot carry more " .. WORD[kind], 2.0) end
         end

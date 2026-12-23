@@ -1,5 +1,5 @@
 -- tools/dev/test_pack.lua - finds, making, losing, the ledger, the lock, the legs (pack, book, capsule .lua).
--- cp tools/dev/test_pack.lua build/_run/<dir>/build/_cmd.lua ; about 70 s; 36 lines "T> PASS", then "T> DONE".
+-- cp tools/dev/test_pack.lua build/_run/<dir>/build/_cmd.lua ; about 70 s; 38 lines "T> PASS", then "T> DONE".
 local Q, P, B, C, SPL = {}, PACK, BOOK, CAPSULE, SPILLWAY
 local function log(s) forge.log("T> " .. s) end
 local function act(fn) Q[#Q + 1] = { k = "a", fn = fn } end
@@ -19,6 +19,9 @@ chk("the dam alone holds what every plan costs", fair)
 chk("without a find the book stays shut", function() return not B.may() end)
 tp(816.6, 1.95, 14.6) wait(0.5)
 chk("one walks over a find and has it", function() return M().have.scrap == 2 and M().taken.d_camp and P.lies(P.byId.d_camp) == nil, M().have.scrap end)
+tp(789.6, 1.95, 17.2) wait(0.5)
+chk("by the boat lies the plan for the collar", function() return M().plans.collar == true and M().have.scrap == 4, M().have.scrap end)
+chk("every plan but the crest's own can be found", function() for id, p in pairs(P.PLANS) do local ok = p.great for _, s in ipairs(P.spots) do ok = ok or s.plan == id end if not ok then return false, id end end return true end)
 chk("then there is a book", function() return B.may() end)
 chk("carrying is no loss", fair)
 act(function() P.give("scrap", 99) end)
