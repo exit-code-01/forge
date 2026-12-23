@@ -129,6 +129,12 @@ chk("a new run knows nothing of it", function() return W.dark() == 0 and QUESTS.
 act(function() mem.ok = loadState(mem.text) end) wait(1.0)
 chk("a save brings one back into the wood", function() return mem.ok and LAND.id() == "wood" and W.dark() == 3 and M().gate == true and M().home.wren == true, tostring(mem.ok) .. " " .. tostring(LAND.id()) .. " " .. W.dark() end)
 chk("the map knows the wood", function() PACK.mem().map = true for _, s in ipairs(BOOK.view("map").map.sheets) do if s.id == "wood" then return true end end return false end)
+-- opened from the title's "Test Places" it must not touch a real run
+act(function() forge.game.delete_save("auto") saveGame("auto") mem.auto = forge.game.read_save("auto") PLACE_OPEN("wood") end) wait(1.5)
+act(function() VAULT.autosave() W.pull("mill") end) wait(0.3)
+chk("a test place leaves the autosave alone", function() return LAND.id() == "wood" and mem.auto ~= nil and forge.game.read_save("auto") == mem.auto end)
+act(function() resetGame() end) wait(0.3)
+chk("a new run saves again", function() VAULT.autosave() return forge.game.read_save("auto") ~= mem.auto end)
 act(function() log("DONE") end)
 
 local i, t = 1, 0.0

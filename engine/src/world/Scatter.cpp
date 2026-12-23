@@ -138,7 +138,9 @@ void Scatter::draw(const Eye& eye, std::vector<DrawItem>& out) const {
             if (p.species != species) {
                 species = p.species;
                 s = &m_species[species];
-                last = s->until.empty() ? 0.0f : s->until.back();
+                // Trees keep their far picture (it costs next to nothing); small things end sooner.
+                last = s->until.empty() ? 0.0f
+                                        : s->until.back() * (s->until.size() > 1 ? 1.0f : eye.detail);
             }
             if (p.gone || cellNear > last * 1.6f) {
                 continue;
@@ -155,7 +157,7 @@ void Scatter::draw(const Eye& eye, std::vector<DrawItem>& out) const {
             }
             const float d = std::sqrt(d2);
             const float reach = m_reach[species] * p.scale;
-            const bool casts = d < s->shadow;
+            const bool casts = d < s->shadow * eye.detail;
             const float depth = dx * eye.forward.x + dy * eye.forward.y + dz * eye.forward.z;
             const float side = std::sqrt(std::max(d2 - depth * depth, 0.0f));
             const bool inView = d < reach || side * eye.coneCos - depth * eye.coneSin <= reach;
@@ -163,7 +165,7 @@ void Scatter::draw(const Eye& eye, std::vector<DrawItem>& out) const {
                 continue;
             }
             size_t level = 0;
-            while (level + 1 < s->until.size() && d > s->until[level] * stretch) {
+            while (level + 1 < s->until.size() && d > s->until[level] * stretch * eye.detail) {
                 ++level;
             }
             for (const DrawItem& part : m_parts[species][level]) {

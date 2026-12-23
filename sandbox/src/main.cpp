@@ -4249,8 +4249,18 @@ int main() {
                     mr.lastDrawn = frameNumber;
                 });
                 if (worldShown && ground.loaded()) {
-                    const forge::world::Eye seen{camPos, camFwd, coneCos, coneSin, farPlane,
-                                                 forge::Renderer::shadowDistance() + 12.0f};
+                    const forge::GraphicsTier tier =
+                        gfxTier(sessionGfx, renderer->recommendedTier());
+                    const float detail = tier == forge::GraphicsTier::Low      ? 0.55f
+                                         : tier == forge::GraphicsTier::Medium ? 0.80f
+                                                                               : 1.0f;
+                    const forge::world::Eye seen{.position = camPos,
+                                                 .forward = camFwd,
+                                                 .coneCos = coneCos,
+                                                 .coneSin = coneSin,
+                                                 .farPlane = farPlane,
+                                                 .detail = detail,
+                                                 .shadowReach = forge::Renderer::shadowDistance() + 12.0f};
                     ground.draw(seen, frameItems);
                     scatter.draw(seen, frameItems);
                 }

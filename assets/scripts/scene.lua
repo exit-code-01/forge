@@ -2392,7 +2392,7 @@ function continueSlot()
 end
 -- Autosave on every checkpoint reached (the slot Continue prefers when newest).
 local function autosave()
-    if saveBusy or won then return end
+    if saveBusy or won or (VAULT and VAULT.testing) then return end -- (a test place never touches a real run)
     forge.game.write_save("auto", saveState())
 end
 
@@ -2418,7 +2418,7 @@ VAULT = {
         forge.log("checkpoint reached (" .. curCp .. ")")
         if curCp > FACILITY_CPS or curCp > furthest then
             furthest = curCp
-            forge.game.save_checkpoint(furthest)
+            if not VAULT.testing then forge.game.save_checkpoint(furthest) end
         end
         autosave()
     end,
@@ -2601,6 +2601,7 @@ end
 -- reset — no scene rebuild — that returns every mutable thing to its start:
 -- player, crates, puzzle latches, drone, and re-spawns any shattered glass.
 function resetGame()
+    VAULT.testing = false
     if VOICE then VOICE.reset() TEACH.reset() end
     if PACK then PACK.reset() BOOK.reset() CAPSULE.reset() end
     if QUESTS then QUESTS.reset() end

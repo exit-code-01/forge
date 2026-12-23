@@ -35,6 +35,7 @@ struct Eye {
     float coneCos = 0.5f; // half the angle that holds the picture's corners
     float coneSin = 0.866f;
     float farPlane = 500.0f;
+    float detail = 1.0f; // 1 = as made; below it lighter models come sooner and small plants end sooner
     float shadowReach = 100.0f; // what casts within this stays, in view or not
 };
 

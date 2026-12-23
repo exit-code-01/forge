@@ -202,7 +202,8 @@ void Ground::draw(const Eye& eye, std::vector<DrawItem>& out) const {
             continue;
         }
         const glm::vec3 d = tile.center - eye.position;
-        const float near = std::max(std::sqrt(d.x * d.x + d.z * d.z) - tile.radius, 0.0f);
+        const float near =
+            std::max(std::sqrt(d.x * d.x + d.z * d.z) - tile.radius, 0.0f) / eye.detail;
         const int level = near < m_desc.levels.x - 23.0f   ? 0
                           : near < m_desc.levels.y - 23.0f ? 1
                           : near < m_desc.levels.z - 23.0f ? 2
