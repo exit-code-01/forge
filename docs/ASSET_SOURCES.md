@@ -144,6 +144,7 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/models/unit_strider, strider_legs (GLB: the spare body with its second pair of legs, and the legs alone) | Modelled and rigged in this repo by `tools/gen_unit.py --strider` | our own work (CC0) |
 | assets/models/unit_body, unit_body_strider (GLB: the third-person body with its clips) | Modelled, rigged and animated in this repo by `tools/blender/build_body.py` (body from `tools/gen_unit.py` and `glove.glb`; all motion written by script) | our own work (CC0) |
 | assets/models/foe_*.glb (KEEPER's foresters: rigged machines with clips, and their loose pieces); assets/scripts/foe_parts.lua | Modelled, rigged and animated by script in this repo (`tools/blender/build_foes.py` and `foe_*.py`) | our own work (CC0) |
+| assets/models/wood_* (GLB: firs, beech, dead tree, sapling, fern, bramble, grass, litter, rocks, stump, log, root plate; levels `_l1`, `_far`), assets/textures/pbr/pbr_wood_leaves, _far, _bark_*, _props_* | Generated in this repo by `tools/blender/build_wood.py` (modelled and rendered by script); bark graded from pbr_bark and rocks from pbr_rock (ambientCG, CC0) | our own work (CC0) |
 
 Licences to avoid:
 - CC-BY-NC, CC-BY-ND, "free for personal use", and "non-commercial only". These block later release or sale.
