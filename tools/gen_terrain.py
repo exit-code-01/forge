@@ -62,7 +62,21 @@ CONTRACT = [(400, 29, 0, .02), (400, 20, 0, .02), (396, 17.5, 0, .02), (394.5, 1
 AIR = [(429.6, 432.4, 3.2, 9.0, -43.9, -28.6), (427.0, 436.0, 5.0, 12.0, -42.0, -29.0), (424.6, 427.4, 2.6, 12.0, 13.0, 33.0),
        (424.2, 432.8, 0.7, 4.0, 7.0, 32.0), (370.5, 373.5, -13.0, 6.0, -31.5, -20.0), (366.4, 377.6, -1.6, 4.0, -23.4, -20.6),
        (363.8, 365.4, 0.3, 4.0, -34.0, -25.0), (396.0, 404.0, 0.2, 5.5, 31.6, 41.4), (437.6, 443.4, 4.7, 8.0, -26.4, -19.6),
-       (424.0, 433.0, 4.0, 9.0, 7.0, 32.0), (357.3, 360.5, 0.2, 3.0, -39.5, -36.0)]
+       (424.0, 433.0, 4.0, 9.0, 7.0, 32.0), (357.3, 360.5, 0.2, 3.0, -39.5, -36.0),
+       (415.2, 419.0, -0.2, 3.0, 0.4, 3.6), (419.5, 423.5, -1.2, 2.5, 0.4, 3.6),  # the rail cut
+       (424.8, 427.0, -2.4, 0.6, 0.4, 3.6), (428.0, 430.0, -2.9, -0.8, 0.4, 3.6),  # and the tunnel,
+       (436.0, 454.0, -4.5, -1.4, 0.4, 3.6)]  # all the way to the far shutter
+
+
+# the rail cut to the tunnel (assets/scripts/spillway.lua and build_outdoor.py carry the same line):
+# height of the rail top along x, at z = CUT_Z. The ramp and its portal stand in the cut; rock is heaped
+# over the tunnel's first metres. Keep in step with RAIL in those two files.
+CUT_Z = 2.0
+RAIL = [(413.5, 0.04), (415.5, -0.21), (430.0, -3.835), (436.0, -4.585)]
+
+
+def rail(x):
+    return np.interp(x, [p[0] for p in RAIL], [p[1] for p in RAIL]).astype(np.float32)
 
 
 # ---- noise ------------------------------------------------------------------------------
@@ -249,6 +263,9 @@ def build_maps():
     rise = rise * sstep((np.abs(x - 372) - 7.0) / 5) + 0.10 * sstep(flat / 2) * sstep((path - 1.2) / 1.5) * n2(x, z, 3.1, 49)
     m.talus = talus
     rise = np.clip(rise, -0.15, 2.0)
+    level = sstep(np.maximum(rrect(x, z, 411.0, 426.0, CUT_Z - 3.0, CUT_Z + 3.0), 0) / 1.5)  # the ground along the cut is level
+    rise, talus = rise * level, talus * level
+    m.talus = talus
     for rect in (LEDGE, TERRACE, SHELF):  # soil has collected against the blocks
         d = np.maximum(rrect(x, z, *rect[:4]), 0)
         rise = rise + sstep(flat / 1.2) * np.clip(0.55 + 0.5 * n2(x, z, 4, 51) - d * 0.6, 0, None) * sstep((path - 1.4) / 1.5)
@@ -305,7 +322,7 @@ def boulder_list():  # noqa: C901
             out.append((gx + v[0], gz + v[1], r.uniform(0.35, 1.05)))
     for x, z, s in ((405.5, -39.5, 1.7), (409.0, -40.8, 1.1), (377.6, -41.2, 1.5), (438.5, -12.4, 1.3), (440.6, 1.5, 1.6), (361.0, 40.0, 1.6),
                     (415.5, 41.0, 1.3), (439.8, 38.5, 1.9), (358.4, 5.0, 1.2), (383.5, -34.5, 1.2), (416.0, -31.5, 1.2), (421.0, -30.4, 0.8),
-                    (413.0, 5.6, 0.9), (411.9, 29.6, 0.7), (357.8, 24.0, 1.1), (399.8, -17.4, 0.0)):
+                    (414.5, -2.6, 0.9), (411.9, 29.6, 0.7), (357.8, 24.0, 1.1), (399.8, -17.4, 0.0)):
         out.append((x, z, s))
     keep = []
     for x, z, s in out:
@@ -399,6 +416,16 @@ def field(m, x, y, z, rough=True):
         F[near] = smin(F[near], d, 0.18)
     # room for the freight lift's pit under the head-house (its floor boxes close the gap)
     F = np.maximum(F, -np.maximum(rrect(x, z, 398.0, 402.0, 33.5, 39.5), np.maximum(y - 1, -4.6 - y)))
+    # the rail cut: rock and earth heaped over the tunnel's first metres (its west face is the portal's),
+    # then the ramp's trench and the tunnel's own room. Everything stops short of the arc yard (z > 6).
+    heap = np.interp(x, [424.25, 427.0, 431.0, 434.5], [2.55, 2.35, 1.05, -0.6]) - 0.9 * np.clip(np.abs(z - CUT_Z) - 2.3, 0, None)
+    heap = heap + 0.30 * n2(x, z, 1.9, 131) + 0.22 * n * sstep((np.abs(z - CUT_Z) - 1.8) / 1.0)
+    heap = np.minimum(heap, (6.0 - z) * 1.6 + 0.1)
+    heap = np.where((x > 424.25) & (x < 436.0) & (heap > -0.4), heap, -9.0)
+    F = np.where(heap > -8, smin(F, np.maximum((y - heap) * 0.8, 424.25 - x), 0.25), F)
+    floor = rail(x)
+    F = np.maximum(F, -np.maximum(rrect(x, z, 414.6, 424.5, CUT_Z - 1.95, CUT_Z + 1.95), floor - 0.6 - y))
+    F = np.maximum(F, -np.maximum(rrect(x, z, 424.2, 456.0, CUT_Z - 2.0, CUT_Z + 2.0), np.maximum(floor - 0.75 - y, y - floor - 3.72)))
     # the arc yard's floor is loose slabs over a glowing bed (tools/gen_crust.py): the ground makes room for it
     F = np.maximum(F, -np.maximum(rrect(x, z, 424.15, 432.85, 6.1, 32.9), np.maximum(y - 0.03, -0.45 - y)))
     # beds for the bridge's two abutments (tools/blender/build_outdoor.py builds them)

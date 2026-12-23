@@ -56,7 +56,7 @@ local MARK = vec3(822.0, 1.03, -25.5) -- where the prism turns the beam south
 local EMIT = vec3(814.2, 1.35, -25.5)
 local RECV = vec3(822.0, 1.35, -10.4) -- receiver centre; its north face is z = -10.55
 local RECV_FACE = -10.55
-local CART = vec3(406.2, 0.3, 4.5)    -- the cart in the Surface relay yard
+local CART = vec3(406.2, 0.50, 2.0)   -- the cart in the Surface relay yard (0.46 over the rail, as at the dam)
 local STATION = vec3(800.0, 1.50, 31.5) -- the rail cart on the Spillway plaza
 
 -- Mutable state survives a hot reload (globals); resetGame rebuilds it.
@@ -114,6 +114,48 @@ end
 local function applyMoodNow()
     applySky()
     applyLight()
+end
+
+-- ---- The line out of the valley ------------------------------------------------------------
+-- The rail's height along x at z = CART.z (the same line as in tools/gen_terrain.py and
+-- tools/blender/build_outdoor.py): flat over the yard, down the ramp, through the portal, level
+-- again in the dark. The stretch LOCK.a .. LOCK.b of that level tunnel is, metre for metre, the
+-- dam's tunnel SHIFT metres further on: between two shutters the ride goes from one to the other.
+local RAIL = { { 413.5, 0.04 }, { 415.5, -0.21 }, { 430.0, -3.835 }, { 436.0, -4.585 } }
+local function railY(x)
+    local a = RAIL[1]
+    if x <= a[1] then return a[2] end
+    for i = 2, #RAIL do
+        local b = RAIL[i]
+        if x <= b[1] then return a[2] + (b[2] - a[2]) * (x - a[1]) / (b[1] - a[1]) end
+        a = b
+    end
+    return a[2]
+end
+local SHIFT = 210.0 -- dam x = valley x + SHIFT (a whole number of 6 m segments, so the lamps agree)
+local LOCK = { a = 436.0, b = 454.0, close = 438.2, jump = 444.5 }
+local GATE_X = 423.6 -- the portal's gate
+local function setYardGate(k) -- the gate in the yard's east fence: 0 shut .. 1 slid aside, behind the fence
+    local e = k * k * (3 - 2 * k)
+    forge.scene.setPosition("Spl Yard Gate", vec3(409.27, 1.36, CART.z + 3.75 * e))
+end
+local function shadeValley() -- (the engine has four shade boxes: the dam tunnel's one serves both)
+    forge.render.shade_box("spl_tunnel", vec3(425.2, -7.0, 0.3), vec3(456.0, -1.0, 3.7), 0.05, 1.2)
+end
+local function shadeDam() -- (short of the rock round its mouth)
+    forge.render.shade_box("spl_tunnel", vec3(630.0, 0.0, 29.9), vec3(756.0, 4.6, 33.1), 0.05, 1.2)
+end
+
+-- the shutters: A and B in the valley, C and D at the same places in the dam's tunnel. k = 1 shut.
+local SHUTTERS = { A = { LOCK.a, false }, B = { LOCK.b, false }, C = { LOCK.a + SHIFT, true }, D = { LOCK.b + SHIFT, true } }
+local function setShutter(id, k)
+    forge.scene.setScale("Spl Shutter " .. id, vec3(1, math.max(k, 0.02), 1))
+end
+local function setGate(k) -- 0 shut .. 1 open: two leaves swing into the tunnel
+    local e = k * k * (3 - 2 * k)
+    forge.scene.setRotation("Spl Tgate S", vec3(0, -90 * e, 0))
+    forge.scene.setRotation("Spl Tgate N", vec3(0, 180 + 90 * e, 0))
+    forge.scene.setPosition("Spl Tgate Stop", vec3(GATE_X, k > 0 and -40.0 or railY(GATE_X) + 1.7, CART.z))
 end
 
 local function inHall(p) return p.x > 813.0 and p.x < 839.0 and p.z < -6.5 and p.z > -28.0 and p.y < 8.0 end
@@ -392,16 +434,52 @@ local function buildLanding()
     -- (the stepped hide for the first data core is part of the rock: HIDE in tools/gen_dam_rock.py)
 end
 
--- the Surface end of the ride: a dead rail cart in the relay yard, lit once the signal is sent
+-- the Surface end of the ride: a dead rail cart in the relay yard, lit once the signal is sent, its
+-- rails going east down a cut into the ground, through a portal with a gate, into the tunnel
 local function buildYard()
-    blk("Spl Cart Pad", 403.4, 408.6, 0, 0.12, 3.0, 6.0, "metal_dark", nil, true)
-    blk("Spl Cart Rail A", 402.0, 408.6, 0.1, 0.16, 3.5, 3.65, "metal", nil, false)
-    blk("Spl Cart Rail B", 402.0, 408.6, 0.1, 0.16, 5.35, 5.5, "metal", nil, false)
-    forge.scene.spawn("Spl Cart", vec3(CART.x, 0.30, CART.z), vec3(0.001, 0.001, 0.001), vec3(1.3, 0.15, 1.0), "metal", false,
+    local function model(name, id, pos, scale, opts)
+        forge.scene.spawn(name, pos, scale or vec3(1, 1, 1), vec3(0, 0, 0), "", false, id, opts)
+        count = count + 1
+    end
+    local function stop(name, pos, half) -- an unseen collider
+        forge.scene.spawn(name, pos, vec3(0.001, 0.001, 0.001), half, "metal", false, nil, { kinematic = true })
+    end
+    model("Dress Col Spl Cut", "spl_valley_cut", vec3(413.0, 0, CART.z), nil, { collider = "mesh" })
+    model("Dress Col Spl Portal V", "spl_portal", vec3(424.0, railY(424.0), CART.z), nil, { collider = "mesh", yaw = 180 })
+    -- the tunnel: the dam's own segments, pitched where the line still falls
+    for i, e in ipairs({ { 423.4, 430 }, { 430, 436 }, { 436, 442 }, { 442, 448 }, { 448, 454 } }) do
+        local y0, y1 = railY(e[1]), railY(e[2])
+        local run, rise = e[2] - e[1], y1 - y0
+        local name = "Spl Valley Tunnel " .. i
+        model(name, "spl_tunnel", vec3((e[1] + e[2]) * 0.5, (y0 + y1) * 0.5, CART.z),
+              vec3(math.sqrt(run * run + rise * rise) / 6.0, 1, 1))
+        forge.scene.setRotation(name, vec3(0, 0, math.deg(math.atan(rise / run))))
+    end
+    for id, sh in pairs(SHUTTERS) do
+        local x, dam = sh[1], sh[2]
+        local y, z = dam and 1.04 or railY(x), dam and STATION.z or CART.z
+        model("Spl Shutter Frame " .. id, "spl_shutter_frame", vec3(x, y, z))
+        model("Spl Shutter " .. id, "spl_shutter", vec3(x, y + 3.75, z))
+        setShutter(id, (id == "A") and 0 or 1)
+    end
+    stop("Spl Shutter Stop", vec3(LOCK.a + SHIFT, 2.9, STATION.z), vec3(0.08, 1.9, 1.7)) -- nobody walks back through C
+    local gy = railY(GATE_X)
+    for _, g in ipairs({ { "S", 1.64 }, { "N", -1.64 } }) do
+        model("Spl Tgate " .. g[1], "spl_tgate", vec3(GATE_X, gy - 0.05, CART.z + g[2]))
+    end
+    stop("Spl Tgate Stop", vec3(GATE_X, gy + 1.7, CART.z), vec3(0.07, 1.9, 1.75))
+    prop("Spl Tgate Lamp", vec3(423.0, gy + 3.5, CART.z - 2.02), vec3(0.22, 0.22, 0.22), "metal_red", false, "lamp")
+    setGate(0)
+
+    forge.scene.spawn("Spl Cart", CART, vec3(0.001, 0.001, 0.001), vec3(1.7, 0.15, 1.3), "metal", false,
                       nil, { kinematic = true })
-    forge.scene.spawn("Spl Cart Body", vec3(CART.x, 0.335, CART.z), vec3(0.765, 0.765, 0.765), vec3(0, 0, 0), "", false, "spl_railcar")
-    blk("Spl Cart Post", 408.2, 408.6, 0, 2.6, 2.9, 3.3, "metal_dark")
-    prop("Spl Cart Lamp", vec3(408.4, 2.7, 3.1), vec3(0.4, 0.4, 0.4), "metal_red", false, "lamp")
+    forge.scene.spawn("Spl Cart Body", CART, vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_railcar")
+    blk("Spl Yard Gate", 409.19, 409.35, 0.12, 2.6, CART.z - 1.95, CART.z + 1.95, "sheet_fence")
+    for i, z in ipairs({ CART.z - 2.0, CART.z + 2.0 }) do
+        blk("Spl Yard Post " .. i, 408.8, 409.2, 0, 2.8, z - 0.1, z + 0.1, "metal_dark")
+    end
+    blk("Spl Cart Post", 408.2, 408.6, 0, 2.6, 3.7, 4.1, "metal_dark")
+    prop("Spl Cart Lamp", vec3(408.4, 2.7, 3.9), vec3(0.4, 0.4, 0.4), "metal_red", false, "lamp")
     forge.scene.setEmissive("Spl Cart Lamp", vec3(1.8, 0.1, 0.05))
 end
 
@@ -878,72 +956,152 @@ local function updatePins(dt)
 end
 
 -- ---- The ride (Surface relay yard -> the Spillway landing) -------------------------------
-local function setCartLamp(on)
-    forge.scene.setTexture("Spl Cart Lamp", on and "metal_green" or "metal_red")
-    forge.scene.setEmissive("Spl Cart Lamp", on and vec3(0.2, 1.8, 0.3) or vec3(1.8, 0.1, 0.05))
+local function setCartLamp(on) -- the cart's lamp and the gate's: power from the relay
+    for _, name in ipairs({ "Spl Cart Lamp", "Spl Tgate Lamp" }) do
+        forge.scene.setTexture(name, on and "metal_green" or "metal_red")
+        forge.scene.setEmissive(name, on and vec3(0.2, 1.8, 0.3) or vec3(1.8, 0.1, 0.05))
+    end
 end
 
-local TUNNEL = { x0 = 652.0, mouth = 761.0, top = 15.0, brake = 4.2 } -- where the ride starts, comes out, m/s, m/s^2
-local function setCar(x)
-    forge.scene.setPosition("Spl Car", vec3(x, STATION.y, STATION.z))
+local TUNNEL = { mouth = 761.0, top = 15.0, brake = 4.2 } -- where the dam's tunnel comes out, m/s, m/s^2
+local DOWN = { wait = 0.9, flat = 1.6, ramp = 3.0, top = 8.5 } -- the valley's leg: the pause, m/s^2, m/s^2, m/s
+local function setCar(x, riding) -- (riding: its collider is put away, see rideAlong)
+    forge.scene.setPosition("Spl Car", vec3(x, riding and -40.0 or STATION.y, STATION.z))
     forge.scene.setPosition("Spl Car Body", vec3(x, STATION.y, STATION.z))
+end
+-- the yard's cart at x, tipped to the slope. Its flat collider cannot tip, so while it rides it is put
+-- away and the rider is carried by hand (rideAlong); parked, it is back under the deck.
+local function setYardCart(x, riding)
+    local h0, h1 = railY(x - 1.05), railY(x + 1.05)
+    local y = (h0 + h1) * 0.5 + 0.46
+    forge.scene.setPosition("Spl Cart", vec3(x, riding and -40.0 or y, CART.z))
+    forge.scene.setPosition("Spl Cart Body", vec3(x, y, CART.z))
+    forge.scene.setRotation("Spl Cart Body", vec3(0, 0, math.deg(math.atan((h1 - h0) / 2.1))))
+end
+local function parkYard() -- the yard's side as before any ride: cart home, gate shut, lock open
+    setYardCart(CART.x)
+    setYardGate(0)
+    setGate(0)
+    setShutter("A", 0)
+    setShutter("B", 1)
+end
+local function droneAt(x, y, z, t) return vec3(x - 1.2, y + 1.95 + 0.06 * math.sin(t * 3), z - 0.85) end
+local function rumble(r, dt) -- rail joints: quicker the faster it goes
+    r.rumble = r.rumble - dt
+    if r.rumble <= 0 and r.v > 0.3 then
+        r.rumble = 6.0 / math.max(r.v, 2.0)
+        forge.camera.shake(0.018 * r.v / TUNNEL.top + 0.006)
+        forge.audio.play("assets/sounds/clunk.wav", 0.10 + 0.10 * r.v / TUNNEL.top, 0.55)
+    end
+    if HUM.car then forge.audio.set_volume(HUM.car, 0.5 * r.v / TUNNEL.top) end
+end
+-- The rails hold the rider in: the player stays at r.off from the cart's middle. What they walked since
+-- the last frame moves that offset (within the deck); looking about is theirs. The engine draws the
+-- camera before this runs and the cart after it, so the player is set one frame's travel ahead.
+local function rideAlong(r, pp, dt, x, deck, z)
+    local o = r.off
+    local dx, dz = pp.x - r.last.x, pp.z - r.last.z
+    if dx * dx + dz * dz < 0.04 then
+        o.x = math.max(-1.3, math.min(o.x + dx, 0.6))
+        o.z = math.max(-0.8, math.min(o.z + dz, 0.8))
+    end
+    local at = vec3(x + o.x + r.v * dt, deck + 0.9, z + o.z)
+    forge.player.teleport(at)
+    r.last = at
+end
+-- the deck's height under the rider, on the slope too
+local function yardDeck(x, off)
+    local h0, h1 = railY(x - 1.05), railY(x + 1.05)
+    return (h0 + h1) * 0.5 + 0.61 + (h1 - h0) / 2.1 * off
+end
+-- Between the shutters, in the dark: everything goes SHIFT metres on, into the dam's tunnel, as it stands.
+local function jump(r, pp)
+    local m = M()
+    local by = vec3(SHIFT, 1.04 - railY(r.x), STATION.z - CART.z)
+    r.x = r.x + SHIFT
+    setCar(r.x, true)
+    r.last = r.last + by
+    forge.player.teleport(pp + by)
+    forge.scene.setPosition(K.drone.name, droneAt(r.x, STATION.y, STATION.z, r.bob))
+    parkYard()
+    shadeDam()
+    m.here = true
+    m.hallK = 0
+    applyMoodNow()
+    r.phase, r.t, r.lockD = "arrive", 0, 1.0
+    forge.log("rail cart: into the tunnel")
+    return pp + by
 end
 local function updateRide(dt, pp)
     local m = M()
     local r = m.ride
-    if r.phase == "idle" then return end
-    if r.phase == "fade" then
-        if r.t == 0 then forge.audio.play("assets/sounds/clunk.wav", 0.9, 0.8) forge.camera.shake(0.25) end
+    if r.phase == "idle" or r.phase == "done" then return end
+    r.bob = (r.bob or 0) + dt
+    if r.phase == "go" and r.lockA >= 1 and r.x >= LOCK.jump then pp = jump(r, pp) end
+    if r.phase == "go" then
         r.t = r.t + dt
-        forge.scene.setPosition("Spl Cart Body", vec3(CART.x - 1.1 * r.t * r.t, 0.335, CART.z)) -- it starts to roll
-        forge.hud.set_fade(math.min(r.t / 0.9, 1.0))
-        if r.t >= 1.0 then
-            r.x, r.v, r.rumble = TUNNEL.x0, 5.0, 0
-            setCar(r.x)
-            forge.scene.setPosition("Spl Cart Body", vec3(CART.x, 0.335, CART.z))
-            forge.player.teleport(vec3(r.x - 0.5, STATION.y + 1.15, STATION.z))
-            forge.player.set_yaw(90, 0) -- facing the way the car goes
-            local dr = K.drone
-            dr.station, dr.parkedAt, dr.carrying, dr.deposit = nil, nil, nil, nil
-            forge.scene.setPosition(dr.name, vec3(r.x + 1.0, 4.5, STATION.z - 1.0))
-            m.here = true
-            m.hallK = 0
-            applyMoodNow()
-            r.phase, r.t = "arrive", 0
-            HUM.car = HUM.car or forge.audio.loop("assets/sounds/hum_belt.wav", 0.0)
-            forge.log("rail cart: into the tunnel")
+        local home = vec3(CART.x, CART.y, CART.z)
+        if r.t < DOWN.wait then -- step aboard: from wherever E was pressed, onto the deck
+            local k = math.min(r.t / (DOWN.wait - 0.15), 1.0)
+            local e = k * k * (3 - 2 * k)
+            local seat = vec3(home.x + math.max(-1.2, math.min(r.from.x - home.x, 0.2)), home.y + 1.06,
+                              home.z + math.max(-0.7, math.min(r.from.z - home.z, 0.7)))
+            forge.player.teleport(vec3(r.from.x + (seat.x - r.from.x) * e,
+                                       r.from.y + (seat.y - r.from.y) * e + 0.35 * math.sin(math.pi * k),
+                                       r.from.z + (seat.z - r.from.z) * e))
+            r.off = { x = seat.x - home.x, z = seat.z - home.z }
+            r.last = forge.player.position()
+            local d, to = r.drone, droneAt(home.x, home.y, home.z, r.bob)
+            forge.scene.setPosition(K.drone.name, vec3(d.x + (to.x - d.x) * e, d.y + (to.y - d.y) * e, d.z + (to.z - d.z) * e))
+        else
+            r.v = math.min(r.v + (r.x < 413.0 and DOWN.flat or DOWN.ramp) * dt, DOWN.top)
+            local x = r.x + r.v * dt
+            setYardCart(x, true)
+            rideAlong(r, pp, dt, x, yardDeck(x, r.off.x), CART.z)
+            r.x = x
+            forge.scene.setPosition(K.drone.name, droneAt(x, railY(x) + 0.46, CART.z, r.bob))
+            rumble(r, dt)
+            if x < 436.0 and math.random() < dt * 1.6 then
+                forge.fx.burst(vec3(x + 1.2, railY(x + 1.2) + 0.08, CART.z + (math.random() < 0.5 and -1.0 or 1.0)), 8, vec3(5.0, 2.4, 0.6))
+            end
+        end
+        if r.gate < 1 then
+            r.gate = math.min(r.gate + dt / 1.3, 1.0)
+            setGate(r.gate)
+            setYardGate(r.gate)
+        end
+        if r.x >= LOCK.close and r.lockA < 1 then -- the lock shuts behind the cart
+            if r.lockA == 0 then forge.audio.play("assets/sounds/clunk.wav", 0.8, 0.45) end
+            r.lockA = math.min(r.lockA + dt / 0.6, 1.0)
+            setShutter("A", r.lockA)
         end
     elseif r.phase == "arrive" then
         r.t = r.t + dt
-        forge.hud.set_fade(math.max(1.0 - r.t / 1.2, 0.0))
+        if r.lockD > 0 then -- and the one ahead winds up
+            if r.lockD >= 1 then forge.audio.play("assets/sounds/clunk.wav", 0.8, 0.6) end
+            r.lockD = math.max(r.lockD - dt / 0.7, 0.0)
+            setShutter("D", r.lockD)
+        end
         -- pick up speed in the dark, burst out at full tilt, brake for the station
         local left = STATION.x - r.x
         r.v = math.min(r.v + 5.0 * dt, TUNNEL.top, math.sqrt(2 * TUNNEL.brake * math.max(left, 0)) + 0.35)
         local x = math.min(r.x + r.v * dt, STATION.x)
-        local rel = pp.x - r.x
-        if rel > 1.0 or rel < -1.45 or math.abs(pp.z - STATION.z) > 0.95 or pp.y < STATION.y then -- the rails hold the rider in
-            forge.player.teleport(vec3(x + math.max(-1.4, math.min(rel, 0.95)), math.max(pp.y, STATION.y + 0.95),
-                                       STATION.z + math.max(-0.9, math.min(pp.z - STATION.z, 0.9))))
-        end
+        rideAlong(r, pp, dt, x, STATION.y + 0.15, STATION.z)
         if r.x < TUNNEL.mouth and x >= TUNNEL.mouth then -- daylight
             forge.audio.play("assets/sounds/secret.wav", 0.7, 0.8)
             forge.hud.toast("THE SPILLWAY", 4.0)
             forge.camera.shake(0.12)
         end
         r.x = x
-        setCar(x)
-        forge.scene.setPosition(K.drone.name, vec3(x - 1.2, STATION.y + 1.95 + 0.06 * math.sin(r.t * 3), STATION.z - 0.85))
-        r.rumble = r.rumble - dt
-        if r.rumble <= 0 then -- rail joints: quicker the faster it goes
-            r.rumble = 6.0 / math.max(r.v, 2.0)
-            forge.camera.shake(0.018 * r.v / TUNNEL.top + 0.006)
-            forge.audio.play("assets/sounds/clunk.wav", 0.10 + 0.10 * r.v / TUNNEL.top, 0.55)
-        end
-        if HUM.car then forge.audio.set_volume(HUM.car, 0.5 * r.v / TUNNEL.top) end
+        setCar(x, true)
+        forge.scene.setPosition(K.drone.name, droneAt(x, STATION.y, STATION.z, r.bob))
+        rumble(r, dt)
         if x < TUNNEL.mouth and math.random() < dt * 1.6 then -- a spark off the rail now and then
             forge.fx.burst(vec3(x + 1.2, 1.1, STATION.z + (math.random() < 0.5 and -1.0 or 1.0)), 8, vec3(5.0, 2.4, 0.6))
         end
         if r.x >= STATION.x and r.t >= 0.9 then
+            setCar(STATION.x) -- its collider is back under the deck
+            forge.player.teleport(vec3(STATION.x + r.off.x, STATION.y + 1.07, STATION.z + r.off.z))
             if HUM.car then forge.audio.set_volume(HUM.car, 0.0) end
             forge.log("rail cart: arrived at the Spillway")
             r.phase = "done"
@@ -1146,7 +1304,11 @@ function Z.onStart()
     for i, l in ipairs(HALL_LAMPS) do -- low emergency light: the room's shape, not its details
         forge.render.light("spl_em" .. i, vec3(l[1], 3.2, l[2] + (l[3] == 0 and 0.45 or -0.45)), vec3(15.0, 7.4, 2.6), 12.0)
     end
-    forge.render.shade_box("spl_tunnel", vec3(630.0, 0.0, 29.9), vec3(756.0, 4.6, 33.1), 0.05, 1.2) -- (short of the rock round its mouth)
+    if m.here then shadeDam() else shadeValley() end
+    for i = 1, 6 do -- the valley tunnel's lamps (the last one behind shutter B, as the dam has one there)
+        local x = 421.0 + i * 6.0
+        forge.render.light("spl_vt" .. i, vec3(x, railY(x) + 2.11, CART.z + 1.05), vec3(8.5, 5.0, 2.1), 7.5)
+    end
     for i = 0, 19 do -- each segment's lamp; they pass one by one
         forge.render.light("spl_tn" .. i, vec3(643.0 + i * 6.0, 3.15, 32.55), vec3(8.5, 5.0, 2.1), 7.5)
     end
@@ -1161,7 +1323,16 @@ function Z.onStart()
         enabled = function() return M().ride.phase == "idle" and not M().here and Missions.status("crossing") == 1 end,
         use = function()
             local r = M().ride
-            r.phase, r.t = "fade", 0
+            r.phase, r.t, r.x, r.v, r.rumble = "go", 0, CART.x, 0, 0
+            r.gate, r.lockA, r.bob = 0, 0, 0
+            r.from = forge.player.position()
+            local dr = K.drone
+            dr.station, dr.parkedAt, dr.carrying, dr.deposit = nil, nil, nil, nil
+            r.drone = forge.scene.getPosition(dr.name)
+            forge.player.set_yaw(90, -4) -- facing the way the car goes
+            HUM.car = HUM.car or forge.audio.loop("assets/sounds/hum_belt.wav", 0.0)
+            forge.audio.play("assets/sounds/clunk.wav", 0.9, 0.8)
+            forge.camera.shake(0.25)
             forge.audio.play("assets/sounds/power_up.wav", 0.8, 0.7)
             forge.audio.play("assets/sounds/hum_platform.wav", 0.5)
             forge.hud.set_hint("")
@@ -1174,6 +1345,9 @@ function Z.resume(cp)
     local m = M()
     m.ride.phase, m.arrived, m.here = "done", true, true
     setCar(STATION.x)
+    parkYard()
+    setShutter("D", 0)
+    shadeDam()
     Missions.load()
     m.area, m.hint = nil, nil
     for a in pairs(CP) do m.visited[a] = true end
@@ -1219,6 +1393,9 @@ function Z.reset()
     forge.scene.setEmissive("Spl Crown Lamp", vec3(1.8, 0.1, 0.05))
     forge.scene.setPosition("Spl Cage Door", vec3(835.0, 2.3, -17.0))
     setCar(STATION.x)
+    parkYard()
+    setShutter("D", 1)
+    shadeValley()
     forge.scene.setTexture("Spl Receiver", "laser")
     forge.scene.setTexture("Spl Marker", "metal_violet")
     forge.scene.setEmissive("Spl Marker", vec3(0.10, 0.03, 0.20))
