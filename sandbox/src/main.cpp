@@ -446,6 +446,8 @@ struct GameSettings {
     std::string scale = "auto";
     float brightness = 1.0f; // the player's screen, see Renderer::setBrightness
     bool hdr = true;         // use HDR when the system has the screen in it (from the next start)
+    bool hdrRefused = false; // this GPU gave no HDR picture although the system was in it: do not
+                             // switch the screen for nothing; the player's switch asks again
     bool setupDone = false;  // the pages shown before the very first title screen
     bool subtitles = true;   // ADR-039: for lines that are spoken; others always show
     std::string subtitleSize = "normal"; // small | normal | large
@@ -456,6 +458,9 @@ struct GameSettings {
 };
 
 constexpr const char* kSettingsPath = "settings.ini";
+// Lies there while the game holds the screen in HDR: a run that was killed leaves it
+// behind, and the next one knows that the HDR it finds is ours to switch off.
+constexpr const char* kHdrNote = "hdr_on.tmp";
 
 // ---- Graphics tiers (ADR-038): the setting's values, in menu order.
 constexpr std::array<const char*, 4> kGfxNames{"auto", "low", "medium", "high"};
@@ -529,6 +534,8 @@ GameSettings loadSettings(const char* path) {
                 s.brightness = std::clamp(std::stof(value), 0.5f, 1.8f);
             } else if (key == "hdr") {
                 s.hdr = value == "1";
+            } else if (key == "hdr_refused") {
+                s.hdrRefused = value == "1";
             } else if (key == "setup_done") {
                 s.setupDone = value == "1";
             } else if (key == "subtitles") {
@@ -575,6 +582,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
         << "brightness=" << s.brightness << "\n"
         << "hdr=" << (s.hdr ? 1 : 0) << "\n"
+        << "hdr_refused=" << (s.hdrRefused ? 1 : 0) << "\n"
         << "setup_done=" << (s.setupDone ? 1 : 0) << "\n"
         << "subtitles=" << (s.subtitles ? 1 : 0) << "\n"
         << "subtitle_size=" << s.subtitleSize << "\n"
@@ -774,12 +782,25 @@ int main() {
              .decorated = !sized});
         struct HdrLease { // gives the screen back as it was, however we leave
             GLFWwindow* window = nullptr;
-            ~HdrLease() {
-                if (window != nullptr) {
-                    forge::setDisplayHdr(window, false);
+            void take(GLFWwindow* w) {
+                window = w;
+                std::ofstream(kHdrNote) << "the game has switched the screen to HDR\n";
+            }
+            void giveBack() {
+                if (window == nullptr) {
+                    return;
+                }
+                const bool off = forge::setDisplayHdr(window, false);
+                FORGE_INFO("screen: HDR switched {}", off ? "off again" : "off, no answer");
+                window = nullptr;
+                std::error_code ignored;
+                if (off) {
+                    std::filesystem::remove(kHdrNote, ignored);
                 }
             }
+            ~HdrLease() { giveBack(); }
         } hdrLease;
+        const bool hdrAble = forge::queryDisplayHdr(window.nativeHandle()).able;
 
         // FORGE_GFX, FORGE_AA and FORGE_SCALE override those settings for this run
         // only, like FORGE_VSYNC; FORGE_GPU picks a GPU by part of its name (ADR-038).
@@ -836,8 +857,12 @@ int main() {
             // As other games do: into HDR while we run, back when we leave (only what we switched).
             if (settings.hdr && !devMode && !autoPlay && envOr("FORGE_HDR", "")[0] == '\0') {
                 const forge::DisplayHdr screen = forge::queryDisplayHdr(window.nativeHandle());
-                if (screen.able && !screen.on) {
-                    hdrLease.window = window.nativeHandle();
+                std::error_code ignored;
+                if (screen.on && std::filesystem::exists(kHdrNote, ignored)) {
+                    hdrLease.take(window.nativeHandle());
+                    FORGE_INFO("screen: HDR was left on by an earlier run; ours to switch off");
+                } else if (screen.able && !screen.on && !settings.hdrRefused) {
+                    hdrLease.take(window.nativeHandle());
                     const bool switched = forge::setDisplayHdr(window.nativeHandle(), true);
                     FORGE_INFO("screen: HDR switched {}",
                                switched ? "on for the game" : "on, no answer");
@@ -855,6 +880,14 @@ int main() {
                            ? forge::HdrUse::Off
                            : forge::HdrUse::Auto};
             renderer = std::make_unique<forge::Renderer>(window, *vulkan, rendererConfig);
+            if (hdrLease.window != nullptr && !renderer->hdr()) {
+                // Seen on a hybrid laptop: the screen hangs on one GPU, the other draws and
+                // offers no HDR surface. An SDR picture on an HDR desktop is only dimmer.
+                FORGE_WARN("screen: this GPU gives no HDR picture; the screen goes back to SDR");
+                hdrLease.giveBack();
+                settings.hdrRefused = true;
+                saveSettings(kSettingsPath, settings);
+            }
             if (renderer->recommendedTier() == forge::GraphicsTier::Low) {
                 FORGE_WARN("running on an integrated GPU. If this machine also has a discrete "
                            "one that is not listed above, its Vulkan driver is not registered "
@@ -2713,10 +2746,14 @@ int main() {
                             if (!setup) {
                                 const auto toggleHdr = [&]() {
                                     settings.hdr = !settings.hdr; // from the next start
+                                    settings.hdrRefused = false;  // and asked anew
                                     saveSettings(kSettingsPath, settings);
                                 };
                                 row(std::string("HDR    ") +
-                                        (settings.hdr ? (inHdr ? "On" : "Auto (off in Windows)")
+                                        (settings.hdr ? (inHdr                 ? "On"
+                                                          : !hdrAble ? "Not with this screen"
+                                                          : settings.hdrRefused ? "Not with this GPU"
+                                                                                : "On after a restart")
                                          : inHdr      ? "Off after a restart"
                                                       : "Off"),
                                     toggleHdr)
