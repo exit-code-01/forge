@@ -8,7 +8,8 @@ struct GpuInstance {
     vec4 emissive;  // 128  rgb: linear HDR radiance, a: roughness override (< 0 = material's)
     vec4 tint;      // 144  rgb: albedo multiplier, a: metallic override (< 0 = material's)
     vec4 anchor;    // 160  xyz: box-projection anchor (spawn position in object axes)
-    uvec4 ids;      // 176  x: material, y: joint offset, z: last frame's joint offset, w: kInst*
+    uvec4 ids;      // 176  x: material, y: joint offset, z: last frame's joint offset,
+                    //      w: kInst*, and from bit 16 on the point lights that reach the item
 };                  // 192
 const uint kInstNoAo = 1u; // stands outside ambient occlusion (the glove, light sources)
 const uint kInstFleeting = 2u; // sparks: too quick for the last frames to help smooth it
@@ -16,10 +17,11 @@ const uint kInstFleeting = 2u; // sparks: too quick for the last frames to help 
 struct GpuMaterial {
     vec4 baseColor; //  0  rgb: factor, a: alpha cutoff (0 = no test)
     vec4 params;    // 16  x: roughness, y: metallic, z: normal scale, w: occlusion strength
-    vec4 emissive;  // 32  rgb: factor * strength
+    vec4 emissive;  // 32  rgb: factor * strength, a: opacity (see-through materials)
     vec4 uv;        // 48  xy: uv multiplier, or tiles per metre (box), zw: offset
     uvec4 tex;      // 64  x: base colour, y: normal, z: ORM, w: emissive (uTextures indices)
-    uvec4 flags;    // 80  x: the kMat* bits below, y: macro strength and cells per metre (halves)
+    uvec4 flags;    // 80  x: the kMat* bits below, y: macro strength and cells per metre (halves),
+                    //     z: rim width in metres (float bits; see-through materials)
 };                  // 96
 const uint kMatBox = 1u;         // project in metres along the object's axes: one plane
 const uint kMatNormalMap = 2u;   // the maps the material really has: the

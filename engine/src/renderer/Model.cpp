@@ -24,6 +24,7 @@ fileMaterial(const assets::MaterialData& material,
     if (material.alphaCutoff > 0.0f) { // the factor's alpha moves into the cutoff
         desc.alphaCutoff = material.alphaCutoff / std::max(material.baseColor.a, 0.01f);
     }
+    desc.opacity = material.opacity;
     desc.doubleSided = material.doubleSided;
     const auto map = [&](TextureHandle& slot, int32_t image, TextureKind kind) {
         if (image >= 0) {

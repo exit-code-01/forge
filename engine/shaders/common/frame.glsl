@@ -1,7 +1,7 @@
 // common/frame.glsl - per-frame data (set 0, binding 0): the ONE GLSL copy of
 // FrameUbo in Renderer.cpp (std140). Keep the two in step.
 
-const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights
+const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights (and fit a half uint)
 const int kCascades = 3;        // must match kShadowCascades in Renderer.cpp
 
 layout(set = 0, binding = 0) uniform FrameData {

@@ -1733,3 +1733,43 @@ read, but this setting in it had no effect, so the check recorded under R5 prove
 `VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1` and
 `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`. With them a
 barrier removed on purpose is reported, and all passes, R5's included, run clean.
+
+### R12, first part: see-through surfaces
+
+**Context.** glTF `alphaMode` BLEND was ignored, and the glass panes of the puzzles were solid
+teal slabs: what stood behind them, which is the puzzle, could not be seen.
+
+**Decision.**
+- `MaterialDesc::opacity` (`opacity` in materials.ini, BLEND in glTF: the factor's alpha times the
+  map's) below 1 makes a material see-through. Such items are drawn after everything opaque,
+  farthest first, tested against the depth and leaving it alone. With `doubleSided` the far side
+  of each is drawn before its near side.
+- The shader's colour is premultiplied (`kBlend`, a specialization constant of `mesh.frag`): the
+  opacity scales only the matte part. Highlights and mirrored ambient light stay whole and take
+  the place of as much light from behind, more toward grazing angles. A map's alpha near 0 means
+  that nothing is there at all. Fog lies only on the share a pane covers.
+- `MaterialDesc::rim` (`rim`, metres): a more solid band along the edges of a see-through box,
+  worked out from its size, so a stretched pane has an even rim. The players must see a pane
+  before they throw at it; a clear one shows nothing else head-on.
+- They stay out of the shadow maps, the prepass, the ambient occlusion and the motion pass.
+- Temporal anti-aliasing knows only how the surface behind a pane moves. The blending multiplies
+  the scene's alpha by what the pane lets through, so `taa.comp` learns how much of a pixel is
+  what the depth says, and trusts its history less there while the picture moves. Standing still
+  nothing changes. (The alpha was 0 for sparks and 1 for all else; those keep their meaning.)
+- Panes are lit in a cheaper way (`lightPane`): one tap of the sun's shadow, a light's highlight
+  only where it shows, and nothing at all for the open part of the far side.
+- An item knows which point lights reach it (16 bits beside its flags, set by the CPU for what is
+  in view), and a fragment looks at those alone. A see-through item gets the four strongest: what
+  they add to a faint surface is small, and they were most of its cost. For opaque surfaces it
+  saves little in rooms, where nearly every lamp reaches everything.
+- `[glass]` in materials.ini, with a map of dust, wipes and scratches made by
+  `tools/pbr/make_glass.py`.
+
+**Consequences.** The battery, the bell and the plate behind the panes can be seen. A red door
+behind a pane goes from (146, 34, 36) to (139, 49, 50) on screen. Two panes that cross would sort
+wrongly; the levels have none. Water stays opaque: it covers much of the Spillway's screen, and
+would lose its ambient occlusion and the prepass's saving. Nothing is refracted.
+
+GPU ms of the pass at 1920x1080 (RTX 3050 Laptop, High): 0.22 in R7 and 0.20 in R11 with the pane
+at a normal distance, 0.35 in R14 (an 8 m pane across half the screen), 0.32 in R17, and 1.0 with
+the nose to a pane that fills the screen, of which 0.22 is the blending of its two sides alone.

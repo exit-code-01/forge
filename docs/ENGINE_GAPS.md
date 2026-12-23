@@ -72,9 +72,9 @@ filled from the ADR log so the ledger is complete.
 
 ## Open (filed, not scheduled)
 
-- **Alpha modes** (week 14) — PARTLY CLOSED by ADR-038: MASK (alpha test) and
-  `doubleSided` are imported, and `alpha_cutoff` / `double_sided` work in
-  materials.ini. BLEND still draws opaque: it needs a sorted transparent pass.
+- **Alpha modes** (week 14) — CLOSED by ADR-038: MASK (alpha test), BLEND (a
+  sorted pass after the opaque scene) and `doubleSided` are imported;
+  `alpha_cutoff`, `opacity` and `double_sided` work in materials.ini.
 - **Vertex colours** (week 14) — COLOR_0 (glTF) is ignored; colour-only kits
   would need it multiplied into the tint. Not yet costed.
 - **Animation fidelity and events** (week 14) — CUBICSPLINE keys are
