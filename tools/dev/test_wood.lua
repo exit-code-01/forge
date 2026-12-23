@@ -21,6 +21,7 @@ local mem = {}
 act(function() for _, k in ipairs({ "lmb", "rmb", "mmb", "c", "r", "t", "w", "a", "s", "d" }) do key(k, false) end WOOD.open() end)
 wait(1.2)
 chk("the wood is a land with its own ground", function() return LAND.id() == "wood" and forge.world.loaded() end)
+act(function() go(D.places.station, 1, -15.5) end) wait(0.8) -- (out of the hall: its floor lies higher)
 chk("one stands on it", function() local p = forge.player.position() return math.abs(p.y - 0.9 - W.y(p.x, p.z)) < 0.12 and forge.player.grounded(), string.format("%.2f", p.y - 0.9 - W.y(p.x, p.z)) end)
 chk("the height map, the collider and rays agree", function()
     local worst = 0
