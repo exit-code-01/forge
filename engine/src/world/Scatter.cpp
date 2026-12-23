@@ -95,6 +95,7 @@ bool Scatter::load(const std::string& path, const glm::vec3& origin, std::vector
         cell.copies.push_back(static_cast<uint32_t>(m_placed.size()));
         m_placed.push_back(p);
     }
+    physics.settle();
     m_cells.clear();
     for (auto& [key, cell] : cells) {
         std::sort(cell.copies.begin(), cell.copies.end(), [&](uint32_t a, uint32_t b) {

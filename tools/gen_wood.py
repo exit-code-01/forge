@@ -92,7 +92,7 @@ PATHS = {
     "hollow_gate": [(312, 294), (322, 262), (308, 234), (320, 204), (322, 184)],
     "gate_mast": [(322, 176), (324, 150), (326, 120), (330, 98)],
 }
-STREAM = [(212, 96), (232, 150), (252, 196), (262, 236), (286, 270), (300, 288), (296, 324), (276, 358), (258, 396), (262, 436), (246, 478), (232, 520), (226, 560), (222, 600)]
+STREAM = [(246, 189), (252, 200), (262, 236), (286, 270), (300, 288), (296, 324), (276, 358), (258, 396), (262, 436), (246, 478), (232, 520), (226, 560), (222, 600)]
 
 
 def nearest(points, reach):
@@ -139,6 +139,11 @@ lake = smooth((V - 548 + 0.18 * (U - 300) + 16 * fbm(U, V, 70, 31, 2)) / 42) * s
 H = H * (1 - lake) + (-12.0) * lake
 WATER = -6.6
 
+# cliffs: one below the ridge, broken only by the gate; one all round, where the walk ends
+edge = 5 * fbm(U, V, 38, 71, 2) + 1.5 * fbm(U, V, 9, 73, 2)
+notch = smooth((14.5 - np.abs(U - 322)) / 5.0)
+H += (9.0 + 2.0 * fbm(U, V, 50, 75, 2)) * smooth((178 + edge * (1 - notch) - V) / 4.5) * (1 - notch) * smooth((V - 70) / 30)
+H += 10.0 * smooth((rim - 12 - edge) / 5.0) * (1 - lake)
 stream = curve(STREAM)
 sd, salong = nearest(stream, 40)
 bed_h = blur(H, 10)
@@ -182,6 +187,7 @@ slope = np.hypot(gu, gv)
 
 # ---- what covers it -------------------------------------------------------------------------------------
 patch = fbm(U, V, 26, 41, 3)
+inner_ground = rim < 6
 light = np.zeros((N, N))  # clearings
 for name, r in (("station", 30), ("mill", 30), ("nursery", 40), ("yard", 26), ("lookout", 14), ("till", 15), ("gate", 14), ("mast", 14), ("boot", 4), ("cabin_lake", 12), ("cabin_wood", 10), ("moth", 12), ("hollow", 13)):
     u, v = P[name][:2]

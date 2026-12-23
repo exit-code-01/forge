@@ -486,6 +486,8 @@ BodyId PhysicsWorld::addWalker(const glm::vec3& center, float radius, float cyli
     return {id.GetIndexAndSequenceNumber()};
 }
 
+void PhysicsWorld::settle() { m_impl->system->OptimizeBroadPhase(); }
+
 BodyId PhysicsWorld::addPillar(const glm::vec3& center, float radius, float cylinderHalfHeight) {
     JPH::BodyCreationSettings settings(new JPH::CapsuleShape(cylinderHalfHeight, radius),
                                        JPH::RVec3(center.x, center.y, center.z),

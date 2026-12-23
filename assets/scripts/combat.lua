@@ -195,6 +195,7 @@ local function pulseFrame()
     forge.render.light("pulse", at, vec3(4, 11, 26), 7.0) C.flash = 0.18
     forge.view.kick(act.way * -1.6)
     forge.camera.shake(0.5)
+    if C.onPulse then C.onPulse(at + act.way * 1.2, act.way, act.power) end
     for id, f in pairs(FOES and FOES.all() or {}) do
         local d, l = unit(flat(f.at - feet))
         if FOES.alive(id) and l - f.radius < T.pulse.reach and dot(d, act.way) > 0.45 then

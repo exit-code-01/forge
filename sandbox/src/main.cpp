@@ -1406,8 +1406,11 @@ int main() {
         script.bindAudio(audio);
         script.bindFx(sparks);
         // Rays see only the level: the player's capsule is not a body.
-        script.bindNav(navGrid, [&physics](float x, float z, float top,
-                                           float bottom) -> std::optional<float> {
+        script.bindNav(navGrid, [&physics, &ground](float x, float z, float top,
+                                                    float bottom) -> std::optional<float> {
+            if (const auto h = ground.height(x, z)) { // open country knows itself, no ray needed
+                return h;
+            }
             const auto hit =
                 physics.raycast({x, top, z}, {0.0f, -1.0f, 0.0f}, top - bottom, true);
             return hit ? std::optional<float>(top - hit->distance) : std::nullopt;

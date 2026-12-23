@@ -671,6 +671,51 @@ def vault():
     return sh
 
 
+def wood():
+    """The Hollow Wood, from its own generator's pictures and lines (tools/gen_wood.py)."""
+    sh = Sheet("wood", (2070, -250, 2570, 262), cell=14)
+    data = script("wood_data.lua")
+    folder = os.path.join(MODELS, "..", "worlds", "wood")
+    from PIL import Image
+    h16 = np.asarray(Image.open(os.path.join(folder, "height.png")), np.float64)
+    low, high = (float(re.search(k + r" = (-?[\d.]+)", data)[1]) for k in ("low", "high"))
+    g = object.__new__(Ground)
+    k = int(round(1 / RES))
+    h = ndimage.zoom(low + (high - low) * h16 / 65535, k, order=1)
+    g.raw = h
+    g.h = ndimage.gaussian_filter(h, 3.0 * k)
+    g.x, g.z = 2000 + np.arange(h.shape[1]) * 640 / (h.shape[1] - 1), -320 + np.arange(h.shape[0]) * 640 / (h.shape[0] - 1)
+    zz, xx = np.meshgrid(g.z, g.x, indexing="ij")
+    inside = (xx > 2070) & (xx < 2570) & (zz > -250) & (zz < 262)
+    water = float(re.search(r"water = (-?[\d.]+)", data)[1])
+    contour_set(sh, g, list(range(-2, 45, 4)), inside & (g.h > water + 1), minlen=40.0, eps=0.6)
+    for p in g.contours(np.where(zz > 150, g.h, 99.0), water, inside):
+        sh.line("water", p, eps=0.5, minlen=20.0)
+    nums = lambda t: np.array([[float(a), float(b)] for a, b in re.findall(r"\{ (-?[\d.]+), (-?[\d.]+) \}", t)])
+    for m in re.finditer(r"        (\w+) = (\{ \{ .*\}) \},?\n", data[data.index("paths = {"):data.index("stream = {")]):
+        sh.dashed(nums(m[2] + " }"), on=4.0, off=3.0)
+    stream = np.array([[float(a), float(b)] for a, b in re.findall(r"\{ (-?[\d.]+), -?[\d.]+, (-?[\d.]+) \}", data[data.index("stream = {"):])])
+    for s in (-1.4, 1.4):
+        d = np.gradient(stream, axis=0)
+        n = np.stack([-d[:, 1], d[:, 0]], 1) / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+        sh.clip_line("water", stream + n * s, eps=0.3, minlen=4.0)
+    at = {m[1]: (float(m[2]), float(m[3])) for m in re.finditer(r"(\w+) = vec3\((-?[\d.]+), -?[\d.]+, (-?[\d.]+)\)", data)}
+    for name, (w, d, deg) in {"mill": (20, 11, 12), "station": (12, 9, 0)}.items():
+        sh.turned(*at[name], w, d, deg)
+    x, z = at["moth"]
+    sh.turned(x, z, 9, 6, 0)
+    for k in range(3):
+        sh.turned(at["moth"][0] - 24 - 12 * k, at["moth"][1] - 4, 7, 16, 0)
+    x, z = at["yard"]
+    sh.circle(x, z, 23, "frame", n=40)
+    x, z = at["mast"]
+    sh.line("wall", [(x - 3, z + 5), (x, z - 7), (x + 3, z + 5)], eps=0.01)
+    for name, words in (("station", "THE END OF THE LINE"), ("mill", "SAW MILL"), ("nursery", "NURSERY"), ("mast", "MAST"), ("hollow", "THE HOLLOW")):
+        x, z = at[name]
+        sh.text(x, z + (18 if name != "mast" else -14), 2, words)
+    return sh
+
+
 # ---- the lands: beads on a line ---------------------------------------------------------------
 def lands():
     sh = Sheet("lands", (0, 0, 24, 10), cell=1)
@@ -779,7 +824,7 @@ def preview(sh, out, width=1600):
 
 def main():
     args = sys.argv[1:]
-    for make in (vault, valley, dam, lands):
+    for make in (vault, valley, dam, wood, lands):
         sh = make()
         sh.write()
         if "--preview" in args:

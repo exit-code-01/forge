@@ -44,7 +44,7 @@ wait(0.7)
 chk("standing still ends in Idle", function() return forge.body.state().clip == "" and forge.player.velocity():length() < 0.1 end)
 
 -- the slope: feet at different heights
-act(function() forge.player.teleport(vec3(O.x + 19.15, 1.6, O.z + 12)) forge.player.set_yaw(0, 0) end)
+act(function() forge.player.teleport(vec3(O.x + 19.12, 2.1, O.z + 12)) forge.player.set_yaw(0, 0) end)
 wait(0.8)
 chk("on the steps each foot finds its own ground", function()
     local a, b = forge.body.bone("foot.L"), forge.body.bone("foot.R")

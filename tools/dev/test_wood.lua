@@ -1,0 +1,138 @@
+-- tools/dev/test_wood.lua - the Hollow Wood (ADR-047): land, lamps, SPARK's thread, people, dying, saving.
+local Q = {}
+local function log(s) forge.log("T> " .. s) end
+local function act(fn) Q[#Q + 1] = { k = "a", fn = fn } end
+local function wait(sec) Q[#Q + 1] = { k = "w", t = sec } end
+local function untilC(label, fn, timeout) Q[#Q + 1] = { k = "u", fn = fn, timeout = timeout, label = label } end
+local function chk(label, fn)
+    act(function()
+        local ok, extra = fn()
+        log((ok and "PASS " or "FAIL ") .. label .. (extra ~= nil and (" [" .. tostring(extra) .. "]") or ""))
+    end)
+end
+local W, D = WOOD, WOOD_DATA
+local function key(k, v) COMBAT.fake[k] = v end
+local function M() return W.mem() end
+local function go(p, dx, dz) forge.player.teleport(W.stand(vec3(p.x + (dx or 0), 0, p.z + (dz or 0)))) end
+local function near(p) local q = forge.player.position() return math.sqrt((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2) end
+local function noFoes() local n = 0 for _, c in ipairs(W.CAMPS) do M().felled[c.id] = 1e9 end FOES.clear() end
+local mem = {}
+
+act(function() for _, k in ipairs({ "lmb", "rmb", "mmb", "c", "r", "t", "w", "a", "s", "d" }) do key(k, false) end WOOD.open() end)
+wait(1.2)
+chk("the wood is a land with its own ground", function() return LAND.id() == "wood" and forge.world.loaded() end)
+chk("one stands on it", function() local p = forge.player.position() return math.abs(p.y - 0.9 - W.y(p.x, p.z)) < 0.12 and forge.player.grounded(), string.format("%.2f", p.y - 0.9 - W.y(p.x, p.z)) end)
+chk("the height map, the collider and rays agree", function()
+    local worst = 0
+    for i = 1, 40 do
+        local x, z = 2090 + (i * 97) % 440, -230 + (i * 61) % 430
+        local _, d = forge.physics.raycast(vec3(x, 120, z), vec3(0, -1, 0), 200, true)
+        local h = d and 120 - d or -99
+        if h - W.y(x, z) < 0.5 then worst = math.max(worst, math.abs(h - W.y(x, z))) end -- (else a trunk or a roof)
+    end
+    return worst < 0.05, string.format("%.3f", worst)
+end)
+chk("thousands of plants stand on it", function() local t = forge.world.trunks() return #t > 4000, #t end)
+chk("no tree stands on a path or in the stream", function()
+    local n = 0
+    local t = forge.world.trunks()
+    for _, name in ipairs({ "s_fork", "loop", "s_mill", "hollow_gate" }) do
+        for _, q in ipairs(D.paths[name]) do for i = 1, #t, 1 do local dx, dz = t[i].x - q[1], t[i].y - q[2] if dx * dx + dz * dz < 1.6 then n = n + 1 end end end
+    end
+    return n == 0, n
+end)
+chk("there is a way from the station to every lamp and to the gate", function()
+    local s, bad = W.stand(D.places.station, 0), ""
+    local from = forge.nav.nearest(vec3(s.x, s.y, s.z - 14), 0.4, 6)
+    for _, l in ipairs(W.LAMPS) do local to = forge.nav.nearest(vec3(l.at.x + 3, l.at.y, l.at.z + 3), 0.4, 6) if not (to and forge.nav.path(from, to, 0.4)) then bad = bad .. " " .. l.id end end
+    local g = forge.nav.nearest(vec3(D.places.gate.x, D.places.gate.y, D.places.gate.z + 6), 0.4, 6)
+    if not (g and forge.nav.path(from, g, 0.4)) then bad = bad .. " gate" end
+    return bad == "", bad
+end)
+chk("closed, the gate stops everybody", function()
+    local a, b = forge.nav.nearest(vec3(D.places.gate.x, D.places.gate.y, D.places.gate.z + 6), 0.4, 6), forge.nav.nearest(D.places.yard, 0.4, 6)
+    local p = forge.nav.path(a, b, 0.4)
+    return not p or #p == 0, p and #p
+end)
+
+-- the lying light
+act(function() noFoes() go(D.places.station, 0, -14) end) wait(1.0)
+untilC("an amber light walks ahead", function() return W.guideAt ~= nil and near(W.guideAt) < 26 end, 4)
+act(function() M().boot = 1 W.atBoot = false go(D.places.boot, 1, 1) end) wait(0.6)
+chk("the same boot twice", function() return M().boot == 2, M().boot end)
+act(function() mem.n = W.askWay() end)
+chk("SPARK's thread leads on", function() return mem.n > 20, mem.n end)
+wait(2.5)
+chk("it glows along the way", function() local p = forge.scene.getPosition("Wood Trail 5") return p.y > -50, p.y end)
+
+-- people
+act(function() go(W.BRAM, 0, -2.2) forge.player.set_yaw(180, 0) end) wait(0.6)
+chk("Bram can be spoken to", function() return Interact.cur ~= nil and Interact.cur.id == "w_bram", Interact.cur and Interact.cur.id end)
+act(function() for i = 1, 4 do Interact.press() end end) wait(0.2)
+chk("he has told of the cabins", function() return M().talk.bram == 1 and QUESTS.state("wood_line") == "open", QUESTS.state("wood_line") end)
+act(function() go(W.WREN, -1.2, -2.2) forge.player.set_yaw(150, 0) end) wait(0.6)
+act(function() for i = 1, 5 do Interact.press() end end) wait(0.2)
+chk("Wren has told of the bench", function() return M().talk.wren == 1 and QUESTS.state("wood_parts") == "open", QUESTS.state("wood_parts") end)
+act(function() M().parts = { shear = "carried", spring = "carried", motor = "carried" } for i = 1, 5 do Interact.press() end end) wait(0.3)
+chk("three parts make a bench", function() return M().home.wren == true and QUESTS.state("wood_parts") == "done" and PACK.mem().plans.plate == true, QUESTS.state("wood_parts") end)
+act(function() PACK.mem().have.scrap, PACK.mem().have.wire = 5, 0 BOOK.opened("bench") BOOK.act("use", "t_wire") end)
+chk("he trades", function() return PACK.mem().have.scrap == 3 and PACK.mem().have.wire == 1, PACK.mem().have.scrap .. "/" .. PACK.mem().have.wire end)
+
+-- the line: stones, the trunk
+act(function() go(D.places.cabin_lake, 0, -4) for i = 1, 3 do forge.scene.setPosition("Wood Stone " .. i, W.stand(vec3(D.places.cabin_lake.x + 3.2 + i * 0.1, 0, D.places.cabin_lake.z - 1.6), 0.6 + i * 0.5)) end end)
+untilC("ballast frees the lake cabin", function() return M().stones == 3 end, 4)
+act(function() go(D.places.cabin_wood, 1.2, 6.2) forge.player.set_yaw(0, 0) end) wait(0.5)
+act(function() key("lmb", true) end) wait(1.1) act(function() key("lmb", false) end) wait(0.5)
+chk("the pulse shifts the trunk", function() return M().trunk == true end)
+act(function() go(W.BRAM, 0, -2.2) forge.player.set_yaw(180, 0) end) wait(0.6)
+act(function() for i = 1, 4 do Interact.press() end end) wait(0.3)
+chk("Bram gives his legs", function() return PACK.mem().plans.drum == true and QUESTS.state("wood_line") == "done", QUESTS.state("wood_line") end)
+
+-- TILL
+act(function() M().till, M().soil = 1, 1 go(W.TILL, 0, -3) forge.player.set_yaw(180, 0) end) wait(0.6)
+if forge.scene.exists("Wood Till") then
+    act(function() for i = 1, 3 do Interact.press() end end) wait(0.3)
+    chk("TILL digs, and loppers come", function() return M().till == 2 and FOES.count() >= 2, FOES.count() end)
+    act(function() FOES.clear() W.dig = 19.5 end)
+    untilC("the seedling stands", function() return M().till == 3 end, 3)
+end
+
+-- lamps, mist, gate
+act(function() noFoes() go(W.LAMPS[1].at, W.LAMPS[1].fuse.x - 1.4, W.LAMPS[1].fuse.z) forge.player.set_yaw(90, -10) end) wait(0.7)
+chk("the fuse can be pulled", function() return Interact.cur ~= nil and Interact.cur.id == "fuse_mill", Interact.cur and Interact.cur.id end)
+act(function() Interact.press() end) wait(0.3)
+chk("one lamp dark", function() return W.dark() == 1 and QUESTS.PEOPLE ~= nil end)
+act(function() W.pull("hollow") W.pull("nursery") end)
+wait(4.0)
+chk("three dark open the gate", function() return M().gate == true and W.gateK >= 0.99, W.gateK end)
+chk("and there is a way through it now", function()
+    local a, b = forge.nav.nearest(vec3(D.places.gate.x, D.places.gate.y, D.places.gate.z + 6), 0.4, 6), forge.nav.nearest(D.places.yard, 0.4, 6)
+    local p = forge.nav.path(a, b, 0.4)
+    return p ~= nil and #p > 0, p and #p
+end)
+
+-- dying, saving
+act(function() go(D.places.mill, 0, 6) PACK.mem().have.scrap = 4 end) wait(0.6)
+act(function() COMBAT.mem().hull = 5 mem.r = COMBAT.take(30, forge.player.position() + vec3(2, 0, 0)) end)
+chk("a machine can end it", function() return mem.r == "dead" and REBORN.last and REBORN.last.how == "broken" and REBORN.last.tube == "wood", REBORN.last and REBORN.last.tube end)
+untilC("one wakes at the end of the line", function() return not CINEMA.active end, 9)
+chk("whole again, and the things wait where it was", function() return COMBAT.mem().hull == 100 and PACK.mem().left ~= nil and near(D.places.station) < 16, PACK.mem().left and "left" or "gone" end)
+act(function() mem.text = saveState() resetGame() end) wait(0.2)
+chk("a new run knows nothing of it", function() return W.dark() == 0 and QUESTS.state("wood_parts") == "unknown", W.dark() end)
+act(function() mem.ok = loadState(mem.text) end) wait(1.0)
+chk("a save brings one back into the wood", function() return mem.ok and LAND.id() == "wood" and W.dark() == 3 and M().gate == true and M().home.wren == true, tostring(mem.ok) .. " " .. tostring(LAND.id()) .. " " .. W.dark() end)
+chk("the map knows the wood", function() PACK.mem().map = true for _, s in ipairs(BOOK.view("map").map.sheets) do if s.id == "wood" then return true end end return false end)
+act(function() log("DONE") end)
+
+local i, t = 1, 0.0
+DBG.tick = function(dt)
+    local s = Q[i]
+    if not s then return end
+    t = t + dt
+    if s.k == "a" then s.fn() i, t = i + 1, 0
+    elseif s.k == "w" then if t >= s.t then i, t = i + 1, 0 end
+    elseif s.k == "u" then
+        if s.fn() then log("PASS " .. s.label .. string.format(" [%.1fs]", t)) i, t = i + 1, 0
+        elseif t > s.timeout then log("FAIL " .. s.label .. " (timeout)") i, t = i + 1, 0 end
+    end
+end

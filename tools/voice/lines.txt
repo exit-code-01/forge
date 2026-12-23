@@ -198,3 +198,50 @@ b.9 | If it knows your name out there, do not answer.
 @ KEEPER 1.00
 e.1 | There you are, Seven.
 e.2 | I have left a light on for you.
+
+# ---- the Hollow Wood. From the lamps KEEPER uses the voice of the first rooms again.
+@ KEEPER 0.05
+h.in | There you are. I have lit the path for you.
+h.fork | Mind the boot. It hangs just at eye level.
+h.boot2 | 0.06 | There were two boots, Seven. One at each turning.
+h.boot3 | 0.10 | You are tired. That is why it looks the same.
+h.back | 0.10 | That is where he has been. You have it backwards.
+h.away | 0.12 | You are walking away from the light. Why would you do that?
+h.near | 0.12 | This one is old, and it means well. Please leave it burning.
+h.out1 | 0.32 | I could have dimmed it for you. You only had to ask.
+h.out2 | 0.46 | Please. Leave me the last one. I cannot see you in the dark.
+h.out3 | 1.00 | Now I can only see you from up here. Get down, Seven. There is something on that hill that I cannot stop.
+h.gate | 1.00 | I did not build that gate to keep you out. I built it to keep something in.
+h.legs | 0.30 | Those are a ferryman's legs. Give them back to him. Please.
+h.broken.1 | 0.15 | They were told to keep the wood tidy. I am sorry. I will tell them again.
+h.broken.2 | 0.20 | You see why I wanted you inside.
+h.broken.3 | 0.25 | I counted the pieces. They are all there. Come back.
+@ WREN 0
+hw.1 | Seven! You took the scenic way as well? I followed the cable. It only goes one place.
+hw.2 | I could stay here. There is a roof. Well, most of a roof.
+hw.3 | The bench wants three things I can't build. A shear, a drum spring, a grapple motor. The machines out there carry them around like it's nothing.
+hw.4 | Don't go poking them for my sake. If one happens to fall over near you, though.
+hw.shear | Look at that edge. Somebody looked after this once.
+hw.spring | Oh, good. Already bent the way I need it.
+hw.motor | It still turns! You feel that? It's pulling at my thumb.
+hw.done | That's a bench. That is an actual bench. Bring me a plan and some scrap, and I'll make you something that only rattles a little.
+hw.music | Tape's fine. He really does sing like that.
+hw.idle | Three carts, six radios. You'd think somebody would pick up.
+@ BRAM 0
+hb.1 | End of the line. I painted that sign myself. Long time ago.
+hb.2 | Stove's cold. Sit anyway. I have two cabins out there, stuck. One by the lake, one over the hollow.
+hb.3 | I would go. But somebody has to hold the brake.
+hb.stone | One more stone. About the size of my head.
+hb.lake | There she swings. Good girl.
+hb.bag | That one had somebody in it, the night it stopped. There's a bag. Still warm. Oh. The heater's on.
+hb.done | Line's whole again. I can hear it in my knees.
+hb.legs1 | These were mine. Before the cabin. They pull.
+hb.legs2 | You throw the hook, you hold on, you don't think. Thinking comes after.
+hb.page | They gave me the lists in the evening, so I could read them before the light went. I read them. I drove anyway.
+@ TILL 0
+ht.1 | Could you hold the dirt while I move my thumb?
+ht.2 | I can make a hole. How little?
+ht.3 | It wants light. I know where light is. I have made a lot of it.
+ht.4 | They come when I stand still. They think I am broken. Would you stay near?
+ht.5 | It is standing. By itself. Look.
+ht.page | I had a book of bridges. Each had a dotted line.
