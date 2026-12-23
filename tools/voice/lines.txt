@@ -212,6 +212,9 @@ h.out1 | 0.32 | I could have dimmed it for you. You only had to ask.
 h.out2 | 0.46 | Please. Leave me the last one. I cannot see you in the dark.
 h.out3 | 1.00 | Now I can only see you from up here. Get down, Seven. There is something on that hill that I cannot stop.
 h.gate | 1.00 | I did not build that gate to keep you out. I built it to keep something in.
+h.yard | 1.00 | Get down, Seven. It throws the whole tree.
+h.harv | 1.00 | I asked it to stop. It has not listened to me for years.
+h.harvend | 1.00 | You could have walked away. You could always have walked away.
 h.legs | 0.30 | Those are a ferryman's legs. Give them back to him. Please.
 h.broken.1 | 0.15 | They were told to keep the wood tidy. I am sorry. I will tell them again.
 h.broken.2 | 0.20 | You see why I wanted you inside.

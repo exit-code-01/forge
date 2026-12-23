@@ -2458,6 +2458,7 @@ forge.include("assets/scripts/combat.lua")    -- COMBAT: strikes, guard, steppin
 forge.include("assets/scripts/foe_parts.lua")  -- FOE_PARTS: what each forester breaks into (generated)
 forge.include("assets/scripts/foes.lua")      -- FOES: KEEPER's foresters
 forge.include("assets/scripts/hook.lua")      -- HOOK: the drum legs; the body wears what one wears
+forge.include("assets/scripts/harvester.lua") -- BOSS: the machine below the mast
 forge.include("assets/scripts/yard.lua")      -- YARD: a plain place to try fighting
 WOOD = nil
 forge.include("assets/scripts/wood.lua")      -- WOOD: the Hollow Wood

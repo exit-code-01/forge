@@ -7,7 +7,7 @@ local AMBER, BLUE = vec3(16, 6.4, 0.9), vec3(0.6, 2.4, 7.0)
 local P, LAMP = D.places, D.lamps
 
 local function fresh()
-    return { lamps = {}, felled = {}, parts = {}, talk = {}, got = {}, boot = 0, stones = 0, trunk = false, bag = false, soil = 0, till = 0, gate = false, mast = false, away = false, home = {}, clock = 0.0 }
+    return { lamps = {}, felled = {}, parts = {}, talk = {}, got = {}, boot = 0, stones = 0, trunk = false, bag = false, soil = 0, till = 0, gate = false, mast = false, pins = 3, harvester = false, away = false, home = {}, clock = 0.0 }
 end
 WOOD_MEM = WOOD_MEM and WOOD_MEM.felled and WOOD_MEM or fresh()
 local function M() return WOOD_MEM end
@@ -207,6 +207,7 @@ W.CAMPS = {
     { id = "road_w1", kind = "lopper", at = on(2202, 92), roam = 9, again = true }, { id = "road_e1", kind = "sower", at = on(2424, 134), roam = 8, again = true },
     { id = "road_n1", kind = "lopper", at = on(2214, -76), roam = 9, again = true }, { id = "road_n2", kind = "lopper", at = on(2219, -71), roam = 9, again = true },
     { id = "road_n3", kind = "sower", at = on(2440, -72), roam = 8, again = true }, { id = "mid_e", kind = "lopper", at = on(2398, -6), roam = 8, again = true },
+    -- (these only while the HARVESTER is not built)
     { id = "yard_f", kind = "feller", at = off(P.yard, 0, -8), roam = 6, gate = true }, { id = "yard_a", kind = "lopper", at = off(P.yard, -9, 0), roam = 5, gate = true },
     { id = "yard_b", kind = "lopper", at = off(P.yard, 9, 2), roam = 5, gate = true },
 }
@@ -273,7 +274,7 @@ local function updateCamps(dt, pp)
             local much = (owed.scrap or 0) + (owed.wire or 0) + (owed.glass or 0) > 0
             if much or m.clock - gone > 900 then m.felled[c.id] = nil gone = nil end
         end
-        if not there and not gone and d < 78 and d > 20 and (not c.gate or m.gate) then
+        if not there and not gone and d < 78 and d > 20 and (not c.gate or m.gate and not BOSS.there()) then
             local f = FOES.spawn(c.kind, id, on(c.at.x, c.at.z), { roam = c.roam or 0, asleep = c.asleep, yaw = (c.at.x * 37) % 360 })
             if f then f.on = W.fell end
         elseif there and there.state ~= "dead" and not there.awake and d > 125 then FOES.remove(id) end
@@ -363,6 +364,7 @@ local function quests()
         why = "Amber lamps stand along the paths, and mist lies between them. On the ridge blinks a mast.",
         steps = { lamp(W.LAMPS[1]), lamp(W.LAMPS[2]), lamp(W.LAMPS[3]),
                   { id = "gate", text = "The gate below the ridge", place = { P.gate.x, P.gate.z }, hidden = function() return W.dark() < 3 end, done = function() return M().gate and M().crossed == true end },
+                  { id = "yard", text = "What stands in the way", place = { P.yard.x, P.yard.z }, hidden = function() return not M().crossed or not BOSS.there() end, optional = true, done = function() return M().harvester end },
                   { id = "mast", text = "The mast", place = { P.mast.x, P.mast.z }, hidden = function() return not M().crossed end, done = function() return M().mast end } } })
     QUESTS.define({ id = "wood_parts", land = "wood", person = "wren", title = "Parts", why = "Wren wants to stay at the end of the line. His bench needs three things that only the machines carry.",
         steps = { { id = "shear", text = "A shear", done = function() return M().parts.shear == "given" end }, { id = "spring", text = "A drum spring", done = function() return M().parts.spring == "given" end },
@@ -458,9 +460,12 @@ function W.dress()
     if forge.nav then forge.nav.block_box(P.gate.x, P.gate.z, 5.0, 0.8, 0) end
     put("Wood Mast", "wood_mast", off(P.mast, 0, 0), { draw_distance = 700 }, "srf_mast")
     block("Wood Mast Col", off(P.mast, 0, 0), 2.4, 8, 2.4)
-    Interact.add({ id = "w_mast", pos = off(P.mast, 0, 2.4, 1.1), radius = 3.0, prompt = "E  Pull the plug", enabled = function() return LAND.id() == "wood" and M().gate and not M().mast and not FOES.fighting() end, use = W.unplug })
+    Interact.add({ id = "w_mast", pos = off(P.mast, 0, 2.4, 1.1), radius = 3.0, prompt = "E  Pull the plug", enabled = function() return LAND.id() == "wood" and M().gate and not M().mast and not FOES.fighting() and (not BOSS.there() or BOSS.dead()) end, use = W.unplug })
+    BOSS.build(P.yard, function(x, z) return on(x, z) end)
     -- the capsule at the end of the line
     local t = off(S, -7.5, -8.0)
+    local g = off(P.gate, 6.5, 9.0) -- another below the gate: what waits behind it, one tries more than once
+    REBORN.add("wood_gate", g.x, g.y + 0.03, g.z, 180, vec3(0.10, 0.34, 0.95), vec3(g.x, g.y + 0.95, g.z + 2.4))
     REBORN.add("wood", t.x, t.y + 0.03, t.z, 180, vec3(0.10, 0.34, 0.95), vec3(t.x, t.y + 0.95, t.z + 2.4))
     PACK.mem().free.wood = true -- (SPARK has been here before us)
     Interact.add({ id = "capsule_wood", pos = vec3(t.x, t.y + 1.1, t.z), radius = 3.0, body = "Tube wood Solid", prompt = "E  The capsule", enabled = function() return LAND.id() == "wood" end,
@@ -517,6 +522,7 @@ function W.update(dt, pp)
     if forge.input.pressed("g") and not CINEMA.active then W.askWay() end
     updateTrail(dt)
     updateCamps(dt, pp)
+    BOSS.update(dt, pp)
     updateDrops(dt, pp)
     updateTill(dt)
     gestures()
@@ -597,6 +603,7 @@ function W.resume()
     if M().gate then W.openGate(true) end
     if M().trunk then W.trunkT = 0.98 end
     W.dressHome()
+    BOSS.reset()
     forge.player.teleport(W.stand(VAULT.checkpoints[W.CP].pos))
     forge.player.set_yaw(0, 0)
     forge.view.set("third")
@@ -637,6 +644,6 @@ function W.load(text)
         elseif WOOD_MEM[k] ~= nil or k == "asked" or k == "greeted" or k == "crossed" then WOOD_MEM[k] = value(v) end
     end
 end
-function W.reset() WOOD_MEM = fresh() speaking, trail = nil, nil guide.s, guide.shown = 6, 0 W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil end
-W.tube = function() return REBORN.tubes.wood end
+function W.reset() WOOD_MEM = fresh() speaking, trail = nil, nil guide.s, guide.shown = 6, 0 W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil BOSS.reset() end
+W.tube = function(from) return from and flat(from, P.yard) < 40 and REBORN.tubes.wood_gate or REBORN.tubes.wood end
 quests()

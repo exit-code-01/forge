@@ -424,7 +424,7 @@ function C.update(dt, pp)
     end
 
     -- The picture
-    local fights = FOES and FOES.fighting() or false
+    local fights = FOES and FOES.fighting() or BOSS and BOSS.fighting or false
     forge.view.mood({ aims = act ~= nil and act.kind == "charge", faces = guard or (act and act.kind == "charge") or false,
                       fights = fights, walk = guard and T.guard.walk or act and act.kind == "charge" and 0.5 or mendT and 0.35 or 1.0 })
     local see = (fights or m.hull < T.hull - 0.5) and 1.0 or 0.0

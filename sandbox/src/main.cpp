@@ -2272,6 +2272,24 @@ int main() {
             }
             return {};
         });
+        const auto animatorOf = [&](const std::string& name) -> forge::anim::Animator* {
+            const auto e = findByName(name);
+            auto* c = scene.alive(e) ? scene.tryGet<AnimatorC>(e) : nullptr;
+            return c != nullptr ? &c->animator : nullptr;
+        };
+        script.expose("anim.bend", [&, animatorOf](const Args& a) -> Value { // entity, node, axis, degrees: kept
+            if (auto* an = animatorOf(a[0].text())) {
+                an->bend(an->node(a[1].text()),
+                         glm::angleAxis(glm::radians(a[3].number()), glm::normalize(a[2].vector({0, 1, 0}))));
+            }
+            return {};
+        });
+        script.expose("anim.shift", [&, animatorOf](const Args& a) -> Value { // entity, node, by: kept
+            if (auto* an = animatorOf(a[0].text())) {
+                an->shift(an->node(a[1].text()), a[2].vector());
+            }
+            return {};
+        });
         script.expose("anim.bone", [&](const Args& a) -> Value { // entity, node: where in the world
             const auto e = findByName(a[0].text());
             const auto* c = scene.alive(e) ? scene.tryGet<AnimatorC>(e) : nullptr;

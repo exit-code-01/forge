@@ -94,7 +94,7 @@ LAND.define({ id = "wood",
         if W.leave then W.leave() end
     end,
     reset = function() if W.reset then W.reset() end end,
-    tube = function() return W.tube and W.tube() end,
+    tube = function(from) return W.tube and W.tube(from) end,
     update = function(dt, pp)
         local want = W.dark() / 3
         if math.abs(want - shown) > 0.001 then
