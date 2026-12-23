@@ -162,14 +162,18 @@ float pointAttenuation(float dist, float radius) {
     return (window * window) / (dist * dist + 1.0);
 }
 
+const float kLampWeak = 0.02;
+
 // How much of point light i arrives: 1 all, 0 none. toLight: from the surface to
 // the light, not normalized; n: the surface's own normal, not a bumped one.
-float lampLight(int i, vec3 toLight, vec3 n) {
+// strength: what the light adds here at most. A shadow in light this weak would not
+// show, so it is not looked up (most lamps are that weak on most of what they reach).
+float lampLight(int i, vec3 toLight, vec3 n, float strength) {
     float code = frame.pointColor[i].a;
-    if (code < 1.0) {
-        return 1.0; // it has no shadows
+    if (code < 1.0 || strength <= kLampWeak) {
+        return 1.0; // it has no shadows (here)
     }
-    float faint = fract(code);
+    float faint = max(fract(code), 1.0 - smoothstep(kLampWeak, 2.5 * kLampWeak, strength));
     if (dot(n, toLight) <= 0.0) {
         return faint; // the surface turns its back on it
     }
@@ -324,11 +328,14 @@ vec3 lightSolid(vec3 n, vec3 geoNormal, vec3 v, float viewDist, vec3 albedo, vec
         if (dist >= radius || dot(n, toLight) <= 0.0) {
             continue;
         }
-        float arrives = lampLight(i, toLight, geoNormal);
+        vec3 radiance = frame.pointColor[i].rgb * pointAttenuation(dist, radius);
+        float arrives = lampLight(i, toLight, geoNormal,
+                                  max(radiance.r, max(radiance.g, radiance.b)) *
+                                      dot(n, toLight) / max(dist, 1e-5));
         if (arrives <= 0.0) {
             continue;
         }
-        vec3 radiance = frame.pointColor[i].rgb * (pointAttenuation(dist, radius) * arrives);
+        radiance *= arrives;
         color += shade(n, v, toLight / max(dist, 1e-5), albedo, f0, roughness, metallic, radiance);
     }
     return color;
@@ -381,8 +388,9 @@ vec3 lightPane(vec3 n, vec3 geoNormal, vec3 v, float viewDist, vec3 albedo, vec3
         if (dot(r, toLight) * near > least) {
             sent += highlight(n, v, toLight * near, f0, roughness);
         }
-        color += frame.pointColor[i].rgb * sent *
-                 (pointAttenuation(dist2 * near, radius) * lampLight(i, toLight, geoNormal));
+        vec3 radiance = frame.pointColor[i].rgb * pointAttenuation(dist2 * near, radius);
+        color += radiance * sent *
+                 lampLight(i, toLight, geoNormal, max(radiance.r, max(radiance.g, radiance.b)));
     }
     vec3 received = mix(frame.ambientGround.rgb, frame.ambientSky.rgb, n.y * 0.5 + 0.5);
     float up = clamp(r.y * mix(3.0, 1.0, roughness) * 0.5 + 0.5, 0.0, 1.0);

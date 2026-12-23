@@ -2748,7 +2748,7 @@ RenderSettings RenderSettings::preset(GraphicsTier tier) {
             .aoSlices = 2,
             .aoSteps = 4,
             .aoHalfSize = false,
-            .lampShadows = 16,
+            .lampShadows = 6,
             .antiAliasing = AntiAliasing::Taa,
             .renderScale = 1.0f};
 }

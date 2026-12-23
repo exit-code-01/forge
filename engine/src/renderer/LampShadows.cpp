@@ -67,11 +67,13 @@ uint64_t LampShadows::look(const glm::mat4& model, uint32_t mesh, uint32_t mater
     constexpr float kSteps = 512.0f;
     uint64_t sum = scramble((static_cast<uint64_t>(material) << 32 | mesh) + 0x9E3779B97F4A7C15ull);
     const float* m = glm::value_ptr(model);
-    for (uint64_t i = 0; i < 16; ++i) {
-        if (i % 4 != 3) { // (the bottom row is always 0 0 0 1)
-            const auto step = static_cast<int64_t>(std::floor(m[i] * kSteps + 0.5f));
-            sum = scramble(sum ^ static_cast<uint64_t>(step)) + i;
-        }
+    const auto step = [&](size_t i) { // (no std::floor: a library call each, thousands a frame)
+        return static_cast<uint64_t>(static_cast<uint32_t>(
+            static_cast<int32_t>(m[i] * kSteps + (m[i] < 0.0f ? -0.5f : 0.5f))));
+    };
+    constexpr size_t kPairs[6][2] = {{0, 1}, {2, 4}, {5, 6}, {8, 9}, {10, 12}, {13, 14}};
+    for (const auto& [a, b] : kPairs) { // (the bottom row, 3 7 11 15, is always 0 0 0 1)
+        sum = scramble(sum ^ (step(a) << 32 | step(b))) + a;
     }
     return sum;
 }
