@@ -1,5 +1,6 @@
 // engine/src/renderer/Renderer.cpp
 #include "AmbientOcclusion.hpp"
+#include "LampShadows.hpp"
 #include "RendererInternal.hpp"
 #include "TemporalAa.hpp"
 #include "VulkanBuffer.hpp"
@@ -105,10 +106,10 @@ constexpr uint32_t kMaxTextures = Renderer::kMaxTextures;
 // one instanced draw.
 constexpr uint32_t kMaxInstances = 8192;
 constexpr uint32_t kMaxMaterials = 2 * kMaxTextures; // one per texture, and as many named
-constexpr uint32_t kMaxDrawRefs = 65536;
-static_assert(kMaxDrawRefs >= kMaxInstances * (kShadowCascades + 4),
-              "each cascade, the prepass, the scene (see-through items twice) and the motion pass "
-              "may draw every instance once");
+// Each cascade, the prepass, the scene (see-through items twice), the motion pass and
+// each tile of the lamps' shadows may draw every instance once.
+constexpr uint32_t kMaxDrawRefs =
+    kMaxInstances * (kShadowCascades + 4 + LampShadows::kMaxTilesAfterCut);
 
 // Per-frame GPU data (ADR-012). Layout mirrors the std140 block in
 // common/frame.glsl: mat4s then vec4s — nothing that std140 would repack.
@@ -123,7 +124,7 @@ struct FrameUbo {
     glm::vec4 ambientGround;  // hemisphere ambient, normal pointing down
     glm::vec4 counts;         // x: active point lights
     glm::vec4 pointPosRadius[Renderer::kMaxPointLights]; // xyz world pos, w radius
-    glm::vec4 pointColor[Renderer::kMaxPointLights];     // rgb * HDR intensity
+    glm::vec4 pointColor[Renderer::kMaxPointLights];     // rgb * HDR intensity, a: its shadows
     // Sky (ADR-030), read by sky.frag.
     glm::mat4 invViewProj; // clip -> world, for sky view rays
     glm::vec4 skyZenith;   // rgb
@@ -139,10 +140,12 @@ struct FrameUbo {
     glm::vec4 screen;       // xy: 1 / the scene's size in pixels, z: 1 = show ambient occlusion
     // Temporal anti-aliasing (R8). viewProj and invViewProj include the jitter.
     glm::mat4 prevViewProj; // world -> clip in the last frame, without its jitter
-    glm::vec4 jitter;       // xy: how far this frame's picture is shifted, in pixels
+    glm::vec4 jitter;       // xy: how far this frame's picture is shifted, in pixels, z: a number
+                            // for this frame's noise, w: 1 = averaged over time
+    glm::vec4 lampShadows;  // x: 1 / rows in the point lights' shadow image
 };
 static_assert(sizeof(FrameUbo) ==
-                  240 + 32 * Renderer::kMaxPointLights + 144 + 64 * kShadowCascades + 48 + 80,
+                  240 + 32 * Renderer::kMaxPointLights + 144 + 64 * kShadowCascades + 48 + 96,
               "must match the std140 block in common/frame.glsl");
 
 // One DrawItem on the GPU, and one material (std430, ADR-038).
@@ -374,6 +377,8 @@ struct Renderer::Impl {
     // Null when the GPU cannot run it; without targets while it is off.
     std::unique_ptr<AmbientOcclusion> ao;
     std::unique_ptr<TemporalAa> taa; // without targets while it is off
+    std::unique_ptr<LampShadows> lamps;
+    std::chrono::steady_clock::time_point lastFrame{}; // when it was drawn
 
     // Descriptors split by UPDATE FREQUENCY (ADR-017): set 0 = per-frame
     // (UBO, shadow map, per-draw buffers), set 1 = every texture in one array
@@ -502,6 +507,7 @@ struct Renderer::Impl {
     MeshPipelines scenePipelines{};
     MeshPipelines prepassPipelines{};            // depth-only, the camera's
     MeshPipelines shadowPipelines{};             // depth-only, light's POV
+    MeshPipelines lampPipelines{};               // the same for the point lights
     std::array<VkPipeline, 2> motionPipelines{}; // [1] skinned; for temporal anti-aliasing
     std::array<VkPipeline, 2> blendPipelines{};  // [1] skinned; see-through surfaces
     VkPipeline skyPipeline = VK_NULL_HANDLE;     // ADR-030: fullscreen, behind all
@@ -549,6 +555,7 @@ struct Renderer::Impl {
     std::vector<ItemSphere> itemSpheres;
     std::vector<Caster> casters;
     std::vector<Caster> skinnedCasters;
+    std::vector<LampShadows::Caster> lampCasters;
     std::vector<uint64_t> drawKeys;
     std::vector<uint64_t> movers;                  // those of drawKeys that moved by themselves
     std::vector<std::pair<float, uint32_t>> panes; // see-through items: distance, index
@@ -571,6 +578,7 @@ struct Renderer::Impl {
     bool textureCapWarned = false;
     bool materialCapWarned = false;
     bool instanceCapWarned = false;
+    uint64_t poses = 0;                       // counts animated casters, so that no two look alike
     internal::UiRenderHook* uiHook = nullptr; // borrowed; EditorUi outlives its use
 
     // Per-room lighting (week 5): app-settable key light. Defaults match the
@@ -608,7 +616,8 @@ struct Renderer::Impl {
     void createPipelineLayout();
     enum class MeshPass : uint8_t { Depth, Shaded, Blended, Motion };
     [[nodiscard]] VkPipeline makeScenePipeline(MeshPass pass, bool skinned, bool cutout) const;
-    [[nodiscard]] VkPipeline makeShadowPipeline(bool skinned, bool cutout) const;
+    // lamp: into the point lights' image, else into a cascade.
+    [[nodiscard]] VkPipeline makeShadowPipeline(bool lamp, bool skinned, bool cutout) const;
     [[nodiscard]] VkPipeline makeSkyPipeline() const;
     void createPostResources();
     void destroyPostResources();
@@ -714,19 +723,24 @@ void Renderer::Impl::destroyShadowImage() {
     vkFreeMemory(dev, shadowMemory, nullptr);
 }
 
-// Points set 0 binding 1 of every frame at the live shadow map.
+// Points set 0 binding 1 of every frame at the live shadow map, and binding 7 at the
+// point lights' (at a cascade while they have none: it is not read then, but
+// must be there).
 void Renderer::Impl::writeShadowDescriptors() const {
-    const VkDescriptorImageInfo shadowInfo{shadowSampler, shadowView,
-                                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    for (const VkDescriptorSet set : frameSets) {
-        VkWriteDescriptorSet write{};
-        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = set;
-        write.dstBinding = 1;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        write.pImageInfo = &shadowInfo;
-        vkUpdateDescriptorSets(device->device(), 1, &write, 0, nullptr);
+    const VkImageView lampView = lamps->capacity() > 0 ? lamps->view() : shadowLayerViews[0];
+    for (const auto& [binding, view] : {std::pair{1u, shadowView}, std::pair{7u, lampView}}) {
+        const VkDescriptorImageInfo info{shadowSampler, view,
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        for (const VkDescriptorSet set : frameSets) {
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = set;
+            write.dstBinding = binding;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &info;
+            vkUpdateDescriptorSets(device->device(), 1, &write, 0, nullptr);
+        }
     }
 }
 
@@ -822,11 +836,11 @@ void Renderer::Impl::createDescriptors() {
 
     // SET 0 (per-frame): 0 UBO, 1 shadow map, 2 joint palette (skinned vertex
     // stages, ADR-030), 3 instances, 4 materials, 5 draw refs, 6 ambient
-    // occlusion (ADR-038).
+    // occlusion, 7 the point lights' shadows (ADR-038).
     constexpr VkShaderStageFlags kVertex = VK_SHADER_STAGE_VERTEX_BIT;
     constexpr VkShaderStageFlags kFragment = VK_SHADER_STAGE_FRAGMENT_BIT;
     constexpr VkShaderStageFlags kBoth = kVertex | kFragment;
-    const std::array<VkDescriptorSetLayoutBinding, 7> frameBindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 8> frameBindings{{
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kBoth, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kFragment, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVertex, nullptr},
@@ -834,6 +848,7 @@ void Renderer::Impl::createDescriptors() {
         {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kBoth, nullptr},
         {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVertex, nullptr},
         {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kFragment, nullptr},
+        {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kFragment, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo frameLayoutInfo{};
     frameLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -864,7 +879,7 @@ void Renderer::Impl::createDescriptors() {
     VkDescriptorPoolSize poolSizes[3]{};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight};
     poolSizes[1] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                    2 * kFramesInFlight + kMaxTextures}; // shadow map + AO, and the array
+                    3 * kFramesInFlight + kMaxTextures}; // shadow maps + AO, and the array
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kFramesInFlight};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1168,7 +1183,7 @@ VkPipeline Renderer::Impl::makeScenePipeline(MeshPass pass, bool skinned, bool c
     return result;
 }
 
-VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned, bool cutout) const {
+VkPipeline Renderer::Impl::makeShadowPipeline(bool lamp, bool skinned, bool cutout) const {
     const VkDevice dev = device->device();
     const auto module = [&](const auto& words) {
         return makeShaderModule(dev, words, sizeof(words));
@@ -1219,8 +1234,8 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned, bool cutout) const {
     // Rasterizer-level depth bias: the canonical acne fix. Bias at RENDER
     // time beats shader-side epsilon because it slope-scales per triangle.
     raster.depthBiasEnable = VK_TRUE;
-    raster.depthBiasConstantFactor = 1.25f;
-    raster.depthBiasSlopeFactor = 1.75f;
+    raster.depthBiasConstantFactor = lamp ? 1.0f : 1.25f;
+    raster.depthBiasSlopeFactor = lamp ? 1.25f : 1.75f; // (mesh.frag's lampLight does the rest)
     raster.lineWidth = 1.0f;
 
     VkPipelineMultisampleStateCreateInfo multisample{};
@@ -1237,7 +1252,7 @@ VkPipeline Renderer::Impl::makeShadowPipeline(bool skinned, bool cutout) const {
     // identically across both passes.
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+    rendering.depthAttachmentFormat = lamp ? lamps->format() : VK_FORMAT_D32_SFLOAT;
 
     VkGraphicsPipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -2216,6 +2231,101 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     shadowZone.end();
+
+    // ---- Pass 1b: the point lights' shadows (ADR-038, R10): the few tiles of their
+    // image that are out of date. The glove casts none, or its lamp's tiles would
+    // change with every step; nor do sparks.
+    lampCasters.clear();
+    if (lamps->capacity() > 0) {
+        for (size_t i = 0; i < items.size(); ++i) {
+            const DrawItem& item = items[i];
+            ItemSphere sphere = itemSpheres[i];
+            if (sphere.r == -2.0f) {
+                continue;
+            }
+            const bool skinned = isSkinned(item);
+            if (sphere.r < 0.0f) { // its bind pose and half as much again holds most poses
+                const glm::vec4& b = meshes[item.mesh.value].bounds;
+                const glm::vec3 center = item.model * glm::vec4(glm::vec3(b), 1.0f);
+                sphere = {center.x, center.y, center.z,
+                          1.5f * std::abs(b.w) * glm::length(glm::vec3(item.model[0]))};
+            }
+            if (!lamps->reaches(sphere.x, sphere.y, sphere.z, sphere.r) || !item.castsShadow ||
+                item.viewModel || item.fleeting || glows(item) || seeThrough(item)) {
+                continue;
+            }
+            const uint32_t material = materialOf(item);
+            const uint32_t holes = materialTraits[material].cutout ? material : 0u;
+            uint64_t look = LampShadows::look(item.model, item.mesh.value, holes);
+            look += skinned ? ++poses : 0u; // an animated one looks different every time
+            lampCasters.push_back(
+                {sphere.x, sphere.y, sphere.z, sphere.r, look,
+                 (static_cast<uint64_t>(holes != 0) << 62) |
+                     (static_cast<uint64_t>(skinned) << 61) | (static_cast<uint64_t>(holes) << 48) |
+                     ((static_cast<uint64_t>(item.mesh.value) & 0xFFFFFFu) << 24) |
+                     static_cast<uint64_t>(i)});
+        }
+    }
+    const std::span<const LampShadows::Tile> tiles = lamps->plan(lampCasters, frustum);
+    stats.lampTiles = static_cast<uint32_t>(tiles.size());
+    if (lamps->capacity() > 0 && (lamps->fresh() || !tiles.empty())) {
+        const ZoneScope lampZone(*this, cmd, frame, kZoneLamps);
+        constexpr VkPipelineStageFlags2 kDepthStages =
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        // The last frame may still read it. Its other tiles stay as they are.
+        transitionImage(cmd, lamps->image(), VK_IMAGE_ASPECT_DEPTH_BIT,
+                        lamps->fresh() ? VK_IMAGE_LAYOUT_UNDEFINED
+                                       : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE, kDepthStages,
+                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        VkRenderingAttachmentInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        depth.imageView = lamps->view();
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.loadOp = lamps->fresh() ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depth.clearValue.depthStencil = {1.0f, 0};
+        VkRenderingInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering.renderArea = {{0, 0}, lamps->extent()};
+        rendering.layerCount = 1;
+        rendering.pDepthAttachment = &depth;
+        vkCmdBeginRendering(cmd, &rendering);
+        for (const LampShadows::Tile& tile : tiles) {
+            const VkViewport viewport{static_cast<float>(tile.area.offset.x),
+                                      static_cast<float>(tile.area.offset.y),
+                                      static_cast<float>(tile.area.extent.width),
+                                      static_cast<float>(tile.area.extent.height),
+                                      0.0f,
+                                      1.0f};
+            vkCmdSetViewport(cmd, 0, 1, &viewport);
+            vkCmdSetScissor(cmd, 0, 1, &tile.area);
+            const VkClearAttachment clear{VK_IMAGE_ASPECT_DEPTH_BIT, 0, depth.clearValue};
+            const VkClearRect clearRect{tile.area, 0, 1};
+            vkCmdClearAttachments(cmd, 1, &clear, 1, &clearRect);
+            const ShadowPush push{tile.viewProj};
+            vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push),
+                               &push);
+            for (const uint64_t key : tile.keys) {
+                const auto index = static_cast<uint32_t>(key & 0xFFFFFFu);
+                const bool skinned = ((key >> 61) & 1u) != 0;
+                draw(index, items[index].mesh.value, skinned,
+                     static_cast<uint32_t>((key >> 48) & 0x1FFFu),
+                     lampPipelines[variant(skinned, (key >> 62) != 0)], kCullUnset);
+            }
+            flushRun();
+        }
+        vkCmdEndRendering(cmd);
+        transitionImage(
+            cmd, lamps->image(), VK_IMAGE_ASPECT_DEPTH_BIT,
+            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            kDepthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        lamps->drawn();
+    }
     // Scene-pass culling and ordering (ADR-036): each item's world sphere
     // against the camera frustum, far plane = Camera::farPlane (the other
     // locations, 400 m off, and everything behind the camera cost nothing).
@@ -2616,6 +2726,7 @@ RenderSettings RenderSettings::preset(GraphicsTier tier) {
                 .aoSlices = 1,
                 .aoSteps = 5,
                 .aoHalfSize = true,
+                .lampShadows = 0,
                 .antiAliasing = AntiAliasing::Fxaa,
                 .renderScale = 0.67f};
     case GraphicsTier::Medium:
@@ -2625,6 +2736,7 @@ RenderSettings RenderSettings::preset(GraphicsTier tier) {
                 .aoSlices = 2,
                 .aoSteps = 6,
                 .aoHalfSize = true,
+                .lampShadows = 2,
                 .antiAliasing = AntiAliasing::Taa,
                 .renderScale = 0.8f};
     case GraphicsTier::High:
@@ -2636,6 +2748,7 @@ RenderSettings RenderSettings::preset(GraphicsTier tier) {
             .aoSlices = 2,
             .aoSteps = 4,
             .aoHalfSize = false,
+            .lampShadows = 16,
             .antiAliasing = AntiAliasing::Taa,
             .renderScale = 1.0f};
 }
@@ -2648,6 +2761,9 @@ void Renderer::Impl::clampSettings() {
         std::clamp(settings.shadowMapSize, 256u, std::min(caps.limits.maxImageDimension2D, 8192u));
     settings.aoSlices = std::min(settings.aoSlices, 16u);
     settings.aoSteps = std::clamp(settings.aoSteps, 1u, 16u);
+    settings.lampShadows =
+        std::min({settings.lampShadows, static_cast<uint32_t>(Renderer::kMaxPointLights),
+                  caps.limits.maxImageDimension2D / LampShadows::kTile});
     settings.renderScale = std::clamp(settings.renderScale, 0.5f, 1.0f);
 }
 
@@ -2666,7 +2782,8 @@ void Renderer::setRenderSettings(const RenderSettings& wanted) {
     const bool shadow = impl.settings.shadowMapSize != old.shadowMapSize;
     const bool ao = (impl.settings.aoSlices > 0) != (old.aoSlices > 0) ||
                     impl.settings.aoHalfSize != old.aoHalfSize;
-    if (sampler || shadow || ao || resolution) {
+    const bool lampShadows = impl.settings.lampShadows != old.lampShadows;
+    if (sampler || shadow || ao || resolution || lampShadows) {
         impl.device->waitIdle(); // in-flight frames read them
     }
     if (sampler) {
@@ -2677,6 +2794,11 @@ void Renderer::setRenderSettings(const RenderSettings& wanted) {
     if (shadow) {
         impl.destroyShadowImage();
         impl.createShadowImage();
+    }
+    if (lampShadows) {
+        impl.lamps->resize(impl.settings.lampShadows);
+    }
+    if (shadow || lampShadows) {
         impl.writeShadowDescriptors();
     }
     if (impl.swapchain) { // (without one, its rebuild makes these)
@@ -2689,12 +2811,12 @@ void Renderer::setRenderSettings(const RenderSettings& wanted) {
             impl.createAoTargets();
         }
     }
-    FORGE_INFO("render settings: tier {}, anisotropy {}x, shadow maps {}, ambient occlusion {}, "
-               "anti-aliasing {}, render scale {:.2f}",
+    FORGE_INFO("render settings: tier {}, anisotropy {}x, shadow maps {}, lamps with shadows {}, "
+               "ambient occlusion {}, anti-aliasing {}, render scale {:.2f}",
                impl.settings.tier == GraphicsTier::High     ? "high"
                : impl.settings.tier == GraphicsTier::Medium ? "medium"
                                                             : "low",
-               impl.settings.anisotropy, impl.settings.shadowMapSize,
+               impl.settings.anisotropy, impl.settings.shadowMapSize, impl.settings.lampShadows,
                !impl.aoOn()               ? "off"
                : impl.settings.aoHalfSize ? "at half size"
                                           : "at full size",
@@ -2843,6 +2965,8 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
         }
     }
     m_impl->createShadowImage();
+    m_impl->lamps = std::make_unique<LampShadows>(*m_impl->device);
+    m_impl->lamps->resize(m_impl->settings.lampShadows);
     m_impl->createShadowSampler();
     m_impl->createMaterialSampler(); // before any texture slot is written
     m_impl->createDescriptors();
@@ -2854,7 +2978,8 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
                 m_impl->makeScenePipeline(Impl::MeshPass::Depth, skinned, cutout);
             m_impl->scenePipelines[at] =
                 m_impl->makeScenePipeline(Impl::MeshPass::Shaded, skinned, cutout);
-            m_impl->shadowPipelines[at] = m_impl->makeShadowPipeline(skinned, cutout);
+            m_impl->shadowPipelines[at] = m_impl->makeShadowPipeline(false, skinned, cutout);
+            m_impl->lampPipelines[at] = m_impl->makeShadowPipeline(true, skinned, cutout);
         }
         m_impl->motionPipelines[skinned ? 1u : 0u] =
             m_impl->makeScenePipeline(Impl::MeshPass::Motion, skinned, false);
@@ -2907,8 +3032,8 @@ Renderer::~Renderer() {
         if (m_impl->timestampPool != VK_NULL_HANDLE) {
             vkDestroyQueryPool(dev, m_impl->timestampPool, nullptr);
         }
-        for (const auto* pipelines :
-             {&m_impl->prepassPipelines, &m_impl->scenePipelines, &m_impl->shadowPipelines}) {
+        for (const auto* pipelines : {&m_impl->prepassPipelines, &m_impl->scenePipelines,
+                                      &m_impl->shadowPipelines, &m_impl->lampPipelines}) {
             for (const VkPipeline pipeline : *pipelines) {
                 vkDestroyPipeline(dev, pipeline, nullptr);
             }
@@ -2922,6 +3047,7 @@ Renderer::~Renderer() {
         m_impl->destroyPostTargets();
         m_impl->ao.reset();
         m_impl->taa.reset();
+        m_impl->lamps.reset();
         m_impl->destroyPostResources();
         vkDestroyPipelineLayout(dev, m_impl->pipelineLayout, nullptr);
         vkDestroyDescriptorPool(dev, m_impl->descriptorPool, nullptr); // frees ALL sets
@@ -3451,7 +3577,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
         impl.jitterStep = (impl.jitterStep + 1) % steps;
         taaView.jitter = {halton(impl.jitterStep + 1, 2) - 0.5f,
                           halton(impl.jitterStep + 1, 3) - 0.5f};
-        ubo.jitter = glm::vec4(taaView.jitter, 0.0f, 0.0f);
+        ubo.jitter = glm::vec4(taaView.jitter, halton(impl.jitterStep + 1, 7), 1.0f);
         const glm::vec3 shift(2.0f * taaView.jitter.x / static_cast<float>(sceneSize.width),
                               2.0f * taaView.jitter.y / static_cast<float>(sceneSize.height), 0.0f);
         ubo.viewProj = glm::translate(glm::mat4(1.0f), shift) * ubo.viewProj;
@@ -3474,10 +3600,17 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
                                   : defaultGround,
         0.0f);
     ubo.counts = glm::vec4(static_cast<float>(impl.pointLightCount), 0.0f, 0.0f, 0.0f);
+    const float sinceLast =
+        std::chrono::duration<float>(recordStart - std::exchange(impl.lastFrame, recordStart))
+            .count();
+    impl.lamps->choose({impl.pointLights.data(), impl.pointLightCount}, camera.position,
+                       taaView.cut, sinceLast);
+    ubo.lampShadows = glm::vec4(1.0f / static_cast<float>(std::max(impl.lamps->capacity(), 1u)),
+                                0.0f, 0.0f, 0.0f);
     for (uint32_t i = 0; i < impl.pointLightCount; ++i) {
         const PointLight& light = impl.pointLights[i];
         ubo.pointPosRadius[i] = glm::vec4(light.position, light.radius);
-        ubo.pointColor[i] = glm::vec4(light.color, 0.0f);
+        ubo.pointColor[i] = glm::vec4(light.color, impl.lamps->code(i));
     }
     // Sky tail (ADR-030). The sun disc tracks the key light: its direction
     // AND its colour (setLighting), scaled by the sky's sunIntensity.

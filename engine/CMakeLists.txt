@@ -58,6 +58,7 @@ add_library(forge_engine STATIC
     src/renderer/VulkanBuffer.cpp
     src/renderer/VulkanTexture.cpp
     src/renderer/AmbientOcclusion.cpp
+    src/renderer/LampShadows.cpp
     src/renderer/TemporalAa.cpp
     src/renderer/Renderer.cpp
     src/renderer/Model.cpp

@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 // Cook-Torrance PBR: one shadowed directional key light (3 shadow cascades,
-// ADR-033) + up to 16 unshadowed point lights + hemisphere ambient +
+// ADR-033) + up to 16 point lights, the nearest with shadows + hemisphere ambient +
 // exponential fog + emissive. The surface comes from the draw's material
 // (ADR-038): base colour, normal, occlusion/roughness/metallic and emissive
 // maps, on the mesh's UVs or projected in metres (common/surface.glsl). The
@@ -33,6 +33,9 @@ layout(location = 8) flat in vec4 vTint;     // rgb: albedo multiplier, a: metal
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadowMap;
 // Ambient occlusion of the pixel (R5): 1 = open. Plain white while it is off.
 layout(set = 0, binding = 6) uniform sampler2D uAo;
+
+// The point lights' shadows: a row per light, a tile per side of the cube around it.
+layout(set = 0, binding = 7) uniform sampler2DShadow uLampShadows;
 
 layout(location = 0) out vec4 outColor; // a: see the end of main
 
@@ -159,6 +162,62 @@ float pointAttenuation(float dist, float radius) {
     return (window * window) / (dist * dist + 1.0);
 }
 
+// How much of point light i arrives: 1 all, 0 none. toLight: from the surface to
+// the light, not normalized; n: the surface's own normal, not a bumped one.
+float lampLight(int i, vec3 toLight, vec3 n) {
+    float code = frame.pointColor[i].a;
+    if (code < 1.0) {
+        return 1.0; // it has no shadows
+    }
+    float faint = fract(code);
+    if (dot(n, toLight) <= 0.0) {
+        return faint; // the surface turns its back on it
+    }
+    // The side of the cube it is seen through, and the point and normal as that side
+    // has them: x and y across it, z the way it looks (LampShadows' faceMatrix).
+    vec3 v = -toLight;
+    vec3 a = abs(v);
+    int axis = a.x >= a.y && a.x >= a.z ? 0 : a.y >= a.z ? 1 : 2;
+    vec3 p = axis == 0 ? v.yzx : axis == 1 ? v.zxy : v;
+    vec3 m = axis == 0 ? n.yzx : axis == 1 ? n.zxy : n;
+    float side = float(2 * axis + (p.z < 0.0 ? 1 : 0));
+    const float inner = kLampTile - 2.0 * kLampBorder;
+    float texel = 2.0 / inner; // how wide one is, a metre from the light
+    p += m * (texel * abs(p.z)); // off the surface, against speckles
+    float depth = abs(p.z);
+    vec2 at = p.xy / depth;
+
+    // Taps around the point. Each is compared with where THIS surface's plane lies
+    // on its way, not with the point's own depth: a slanted wall does not shadow
+    // itself then, however wide the taps are.
+    float plane = min(dot(m, p) / depth, -1.0e-3);
+    float range = frame.pointPosRadius[i].w;
+    float scale = range / (range - kLampNear);
+    bool averaged = frame.jitter.w > 0.5;
+    int taps = kBlend ? 1 : averaged ? 4 : 9;
+    float turn = 0.0;
+    if (averaged && !kBlend) { // a different turn per pixel and frame, which TAA evens out
+        turn = 6.2831853 * fract(frame.jitter.z +
+                                 52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    }
+    mat2 turned = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+    const vec2 kDisc[4] = vec2[](vec2(0.354, 0.0), vec2(-0.452, 0.414), vec2(0.069, -0.788),
+                                 vec2(0.569, 0.742));
+    float lit = 0.0;
+    for (int t = 0; t < taps; ++t) {
+        vec2 o = kBlend     ? vec2(0.0)
+                 : averaged ? turned * kDisc[t] * (2.8 * texel)
+                            : vec2(t % 3 - 1, t / 3 - 1) * (1.4 * texel);
+        float nearer = clamp(1.0 + dot(m.xy, o) / plane, 0.75, 1.33);
+        float z = scale - scale * kLampNear * nearer / depth;
+        vec2 uv = (at + o) * (0.5 * inner / kLampTile) + 0.5;
+        uv = clamp(uv, vec2(0.75 / kLampTile), vec2(1.0 - 0.75 / kLampTile));
+        lit += texture(uLampShadows, vec3((side + uv.x) / 6.0,
+                                          (floor(code) - 1.0 + uv.y) * frame.lampShadows.x, z));
+    }
+    return mix(lit / float(taps), 1.0, faint);
+}
+
 // The world normal the material's normal map gives. Maps are "OpenGL" / glTF
 // style: green points toward DECREASING v, which is where b points here.
 vec3 mappedNormal(GpuMaterial mat, MapCoord c, vec3 n) {
@@ -265,7 +324,11 @@ vec3 lightSolid(vec3 n, vec3 geoNormal, vec3 v, float viewDist, vec3 albedo, vec
         if (dist >= radius || dot(n, toLight) <= 0.0) {
             continue;
         }
-        vec3 radiance = frame.pointColor[i].rgb * pointAttenuation(dist, radius);
+        float arrives = lampLight(i, toLight, geoNormal);
+        if (arrives <= 0.0) {
+            continue;
+        }
+        vec3 radiance = frame.pointColor[i].rgb * (pointAttenuation(dist, radius) * arrives);
         color += shade(n, v, toLight / max(dist, 1e-5), albedo, f0, roughness, metallic, radiance);
     }
     return color;
@@ -319,7 +382,7 @@ vec3 lightPane(vec3 n, vec3 geoNormal, vec3 v, float viewDist, vec3 albedo, vec3
             sent += highlight(n, v, toLight * near, f0, roughness);
         }
         color += frame.pointColor[i].rgb * sent *
-                 pointAttenuation(dist2 * near, radius);
+                 (pointAttenuation(dist2 * near, radius) * lampLight(i, toLight, geoNormal));
     }
     vec3 received = mix(frame.ambientGround.rgb, frame.ambientSky.rgb, n.y * 0.5 + 0.5);
     float up = clamp(r.y * mix(3.0, 1.0, roughness) * 0.5 + 0.5, 0.0, 1.0);

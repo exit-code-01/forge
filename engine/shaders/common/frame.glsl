@@ -4,6 +4,11 @@
 const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights (and fit a half uint)
 const int kCascades = 3;        // must match kShadowCascades in Renderer.cpp
 
+// The shadow image of the point lights: must match LampShadows.hpp.
+const float kLampTile = 384.0;
+const float kLampBorder = 4.0;
+const float kLampNear = 0.1;
+
 layout(set = 0, binding = 0) uniform FrameData {
     mat4 viewProj;
     mat4 lightViewProj;  // cascade 0
@@ -15,7 +20,7 @@ layout(set = 0, binding = 0) uniform FrameData {
     vec4 ambientGround;  // rgb: same, for normals pointing down
     vec4 counts;         // x: number of active point lights
     vec4 pointPosRadius[kMaxPointLights]; // xyz: world position, w: radius
-    vec4 pointColor[kMaxPointLights];     // rgb * HDR intensity
+    vec4 pointColor[kMaxPointLights];     // rgb * HDR intensity, a: its shadows (LampShadows::code)
     // Sky (ADR-030), read by sky.frag.
     mat4 invViewProj;    // clip -> world (sky view rays)
     vec4 skyZenith;      // rgb
@@ -30,6 +35,8 @@ layout(set = 0, binding = 0) uniform FrameData {
     vec4 screen;         // xy: 1 / the scene's size in pixels, z: 1 = show ambient occlusion
     // Temporal anti-aliasing (R8). viewProj and invViewProj include the jitter.
     mat4 prevViewProj;   // world -> clip in the last frame, without its jitter
-    vec4 jitter;         // xy: how far this frame's picture is shifted, in pixels
+    vec4 jitter;         // xy: how far this frame's picture is shifted, in pixels, z: a different
+                         // number in each frame, 0..1, w: 1 = frames are averaged over time
+    vec4 lampShadows;    // x: 1 / how many lights have a row of tiles in the shadow image
 }
 frame;
