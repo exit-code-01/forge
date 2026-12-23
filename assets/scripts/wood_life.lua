@@ -440,7 +440,7 @@ function W.dress()
     put("Wood Trunk", "wood_fallen", off(H, 1.2, 3.4, 0.1), { yaw = 70 }, "srf_log_large") block("Wood Trunk Col", off(H, 1.2, 3.4), 3.4, 1.2, 1.4, 70)
     Interact.add({ id = "w_bag", pos = off(H, 0, 2.0, 1.2), radius = 3.0, prompt = "E  The bag on the seat", enabled = function() return LAND.id() == "wood" and M().trunk and not M().bag end, use = function() M().bag = true W.say("hb.bag") sound("grab", 0.8, 0.9) end })
     -- mill, nursery, boot, gate, mast: as far as they are built
-    for _, q in ipairs({ { "Wood Mill", "wood_mill", P.mill, 0, 0, 12 }, { "Wood Deck", "wood_deck", P.mill, 14, -10, 12 }, { "Wood Flume", "wood_flume", P.mill, -12, 6, 12 }, { "Wood House 1", "wood_glasshouse", P.moth, -24, -4, 0 },
+    for _, q in ipairs({ { "Wood Mill", "wood_mill", P.mill, 0, 0, 12 }, { "Wood Deck", "wood_deck", P.mill, 14, -10, 12 }, { "Wood Flume", "wood_flume", P.mill, -16, 10, 12 }, { "Wood House 1", "wood_glasshouse", P.moth, -24, -4, 0 },
                          { "Wood House 2", "wood_glasshouse", P.moth, -36, -4, 0 }, { "Wood House 3", "wood_glasshouse", P.moth, -48, -4, 0 }, { "Wood Boot", "wood_boot", P.boot, 0, 0, 0 }, { "Wood Lookout", "wood_lookout", P.lookout, 0, 0, 0 } }) do
         put(q[1], q[2], off(q[3], q[4], q[5]), { yaw = q[6], collider = "mesh" })
     end
