@@ -67,7 +67,12 @@ local function marks(s)
     if s.id == "valley" and Missions.status("signal") > 0 then add("person", vec3(394.5, 0, 13), "Wren") end
     if s.id == "dam" and ENDING and ENDING.mem().line > 0 then add("person", ENDING.near(0.75, 0, 2.1), "Bram") end
     for _, p in ipairs(BOOK_PINS[s.id] or {}) do add("pin", vec3(p[1], 0, p[2]), "") end
+    for _, q in ipairs(QUESTS and QUESTS.places() or {}) do add("goal", vec3(q.x, 0, q.z), q.text) end
     return r
+end
+function B.marksAt(p) -- for the compass; nil where there is no sheet
+    local s = B.sheetAt(p)
+    return s and marks(s) or nil
 end
 local shown = nil
 local function mapPage()
@@ -157,14 +162,15 @@ local function storePage()
     return rows, details
 end
 
-local TITLES = { map = "THE MAP", body = "THE BODY", things = "THINGS", store = "THE STORE" }
-function B.may() return not (CINEMA.active or VAULT.isWon()) and (PACK.mem().map or next(PACK.mem().plans) ~= nil or PACK.mem().have.scrap + PACK.mem().have.wire + PACK.mem().have.glass > 0) end
+local TITLES = { map = "THE MAP", body = "THE BODY", things = "THINGS", journal = "JOURNAL", store = "THE STORE" }
+function B.may() return not (CINEMA.active or VAULT.isWon()) and (QUESTS and QUESTS.any() or PACK.mem().map or next(PACK.mem().plans) ~= nil or PACK.mem().have.scrap + PACK.mem().have.wire + PACK.mem().have.glass > 0) end
 function B.view(page)
     local m, pages = PACK.mem(), {}
     B.seen = true
     if m.map then pages[1] = "map" end
     pages[#pages + 1] = "body"
     pages[#pages + 1] = "things"
+    if QUESTS then pages[#pages + 1] = "journal" end
     if B.at then pages[#pages + 1] = "store" end
     if page == "map" and not m.map or page == "store" and not B.at then page = "things" end
     local v = { title = TITLES[page], page = page, pages = pages, wallet = {}, rows = {}, details = {}, empty = "Nothing yet." }
@@ -172,6 +178,7 @@ function B.view(page)
     if page == "map" then v.map = mapPage()
     elseif page == "body" then v.rows, v.details = bodyPage()
     elseif page == "things" then v.rows, v.details = thingsPage()
+    elseif page == "journal" then v.rows, v.details = QUESTS.journal()
     else v.rows, v.details = storePage() end
     return v
 end
@@ -189,6 +196,7 @@ function B.act(action, id)
         return
     end
     if action ~= "use" and action ~= "use_all" then return end
+    if QUESTS and id:match("^[qw]_") then QUESTS.follow(id) return end -- a journal row
     local way, kind = id:match("^(%a+)_(%a+)$")
     if way == "in" or way == "out" then
         local a, b = m.have, m.store

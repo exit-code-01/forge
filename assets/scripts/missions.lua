@@ -83,6 +83,7 @@ local function textOf(o)
 end
 
 local function pushHud()
+    if QUESTS and QUESTS.panel() then Missions.hudKey = nil return end -- a followed quest has the panel
     local def = Missions.tracked and Missions.byId[Missions.tracked]
     if not def then
         if Missions.hudKey ~= "" then

@@ -68,6 +68,7 @@ add_library(forge_engine STATIC
     src/renderer/Renderer.cpp
     src/renderer/Model.cpp
     src/anim/Animator.cpp
+    src/nav/NavGrid.cpp
 )
 add_library(forge::engine ALIAS forge_engine)  # consumers use the namespaced name
 

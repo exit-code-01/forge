@@ -36,6 +36,9 @@ class Input;
 class Audio;
 struct BodyId;
 
+namespace nav {
+class NavGrid;
+}
 namespace fx {
 class ParticleEmitter;
 }
@@ -109,6 +112,7 @@ struct BookView {
     struct Detail {
         std::string title, maker, text, action, blocked;
         std::vector<Count> costs;
+        std::vector<std::string> steps; // "[x] ", "[ ] " or plain, as the mission panel's
     };
     struct Sheet {
         std::string id, name;
@@ -153,6 +157,10 @@ public:
     void bindAudio(Audio& audio);
     // forge.fx: burst(vec3, count) — scripted spark/dust bursts.
     void bindFx(fx::ParticleEmitter& emitter);
+    // forge.nav: walking ways over the host's one grid. `ground` is the host's
+    // look downward: the height of what is first hit between top and bottom.
+    using GroundAt = std::function<std::optional<float>(float x, float z, float top, float bottom)>;
+    void bindNav(nav::NavGrid& grid, GroundAt ground);
 
     // Fired when a script spawns a body, so the host can register it for
     // drawing. Kept as a hook because rendering is the HOST's business.
@@ -292,6 +300,10 @@ public:
     std::function<void(const std::string& text)> onSetPrompt; // "E  Talk"
     std::function<void(const std::string& title, const std::vector<std::string>& lines)>
         onSetMission;
+    // forge.hud.set_compass(on) and compass_marks({ {kind=, x=, z=, label=}, ... }):
+    // the lands that want one; the host draws it.
+    std::function<void(bool on)> onSetCompass;
+    std::function<void(std::vector<BookView::Mark> marks)> onCompassMarks;
     // voiced: it is also heard, so the player may have turned the subtitle off.
     std::function<void(const std::string& speaker, const std::string& text, float seconds,
                        bool voiced)>

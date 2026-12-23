@@ -52,6 +52,14 @@ public:
     // Right-aligned at (right, top): title + objective lines ("[x] ", "[ ] " or plain).
     void missionPanel(ImDrawList* draw, float right, float top, const std::string& title,
                       const std::vector<std::string>& lines) const;
+    // The compass, top centre: 60 degrees to either side of yawDeg (0 = north, -z; 90 =
+    // east). A mark's bearing is in the same degrees; "goal" keeps to the edge when outside.
+    struct CompassMark {
+        std::string kind; // goal, tube, tube_free, pin, person, body
+        float bearing = 0.0f;
+    };
+    void compass(ImDrawList* draw, float centreX, float y, float yawDeg,
+                 const std::vector<CompassMark>& marks) const;
     // One subtitle, bottom centre: the speaker in their colour, then the text, in as many
     // rows as it takes. lift: how much higher than usual (above a cutscene's lower bar).
     void subtitle(ImDrawList* draw, ImVec2 display, const std::string& speaker,

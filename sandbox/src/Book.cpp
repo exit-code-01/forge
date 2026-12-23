@@ -113,6 +113,11 @@ bool Book::refresh() {
                                        [&](const auto& r) { return r.id == id; });
         if (!there) {
             id = m_view.rows.empty() ? std::string{} : m_view.rows.front().id;
+            for (const auto& r : m_view.rows) { // the journal opens at what is followed
+                if (m_page == "journal" && r.mark == "blue") {
+                    id = r.id;
+                }
+            }
         }
     }
     return true;
@@ -209,6 +214,12 @@ void Book::key(const std::string& name) {
         close();
     } else if (name == "m") {
         turnTo("map");
+    } else if (name == "j") {
+        if (m_page == "journal") {
+            close();
+        } else {
+            turnTo("journal");
+        }
     } else if (name == "i") {
         if (m_page != "things") {
             turnTo("things");
@@ -591,7 +602,13 @@ void Book::list(ImDrawList* d, const Rect& r, const std::vector<int>& rows, bool
                                      : ink(89, 173, 255, row.dim ? 0.5f : 1.0f));
         }
         float valueW = 0.0f;
-        if (!row.value.empty()) {
+        if (row.value == "tick") {
+            const float tx = line.x + line.w - 22.0f, ty = y + kRow * 0.5f;
+            const ImU32 c = ink(190, 216, 250, strength);
+            d->AddLine({tx, ty}, {tx + 4.0f, ty + 4.0f}, c, 1.6f);
+            d->AddLine({tx + 4.0f, ty + 4.0f}, {tx + 12.0f, ty - 5.0f}, c, 1.6f);
+            valueW = 12.0f;
+        } else if (!row.value.empty()) {
             valueW = fitted(d, m_ui.semibold(), 12.0f, 10.0f,
                             {line.x + line.w - 10.0f, y + 8.0f}, line.w * 0.38f,
                             ink(190, 216, 250, strength * 0.75f), row.value, 0.6f, 1.0f);
@@ -717,8 +734,43 @@ void Book::detailPanel(ImDrawList* d, const Rect& r) {
         }
         bottom -= tall + 18.0f;
     }
-    paragraph(d, m_ui.regular(), 15.0f, 12.5f, {x, y, w, bottom - y},
-              ink(214, 229, 250, 0.86f), info->text);
+    if (info->steps.empty()) {
+        paragraph(d, m_ui.regular(), 15.0f, 12.5f, {x, y, w, bottom - y},
+                  ink(214, 229, 250, 0.86f), info->text);
+        return;
+    }
+    // words first, the steps right under them
+    constexpr float kStep = 25.0f;
+    const float want = kStep * static_cast<float>(info->steps.size()) + 26.0f;
+    const float words = std::max(bottom - y - want, 42.0f);
+    y += paragraph(d, m_ui.regular(), 15.0f, 12.5f, {x, y, w, words}, ink(214, 229, 250, 0.86f),
+                   info->text);
+    y += 12.0f;
+    d->AddLine({x, y}, {x + w, y}, ink(170, 205, 255, 0.10f));
+    y += 14.0f;
+    for (const std::string& step : info->steps) {
+        if (y + kStep > bottom + 1.0f) {
+            break;
+        }
+        const bool done = step.rfind("[x] ", 0) == 0;
+        const bool open = step.rfind("[ ] ", 0) == 0;
+        const ImVec2 box{x + 1.0f, y + 3.0f};
+        if (done || open) {
+            d->AddRect(box, {box.x + 11.0f, box.y + 11.0f},
+                       done ? ink(89, 173, 255, 0.75f) : ink(214, 232, 255, 0.80f), 1.5f, 0, 1.2f);
+        }
+        if (done) {
+            d->AddLine({box.x + 2.5f, box.y + 5.5f}, {box.x + 4.6f, box.y + 8.0f},
+                       ink(140, 208, 255, 1.0f), 1.6f);
+            d->AddLine({box.x + 4.6f, box.y + 8.0f}, {box.x + 9.0f, box.y + 2.8f},
+                       ink(140, 208, 255, 1.0f), 1.6f);
+        }
+        const bool tagged = done || open;
+        fitted(d, m_ui.regular(), 14.5f, 11.0f, {x + 22.0f, y}, w - 22.0f,
+               ink(236, 244, 255, done ? 0.45f : tagged ? 0.95f : 0.40f),
+               tagged ? step.substr(4) : step);
+        y += kStep;
+    }
 }
 
 void Book::thingsPage(ImDrawList* d, const Rect& r) {
@@ -1022,7 +1074,7 @@ void Book::draw(ImDrawList* d, ImVec2 display, float dt) {
                 thingsPage(d, body);
             }
             keys.push_back({"UP|DOWN", "D-PAD", "choose"});
-            keys.push_back({"ENTER", "A", "use"});
+            keys.push_back({"ENTER", "A", page == "journal" ? "follow" : "use"});
         }
         keys.push_back({"Q|E", "LB RB", "page"});
         keys.push_back({"ESC", "B", "close"});
