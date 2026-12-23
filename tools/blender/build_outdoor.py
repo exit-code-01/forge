@@ -2185,6 +2185,121 @@ def portal():  # the tunnel's mouth in a rock face; the face is x = 0, the openi
     return p.build()
 
 
+# The Surface's end of the rail tunnel. The rail's height along the line, x in world metres
+# (the same line as in tools/gen_terrain.py and assets/scripts/spillway.lua).
+RAIL = [(413.5, 0.04), (415.5, -0.21), (430.0, -3.835), (436.0, -4.585)]
+
+
+def rail_at(x):
+    return float(np.interp(x, [a for a, _ in RAIL], [b for _, b in RAIL]))
+
+
+def valley_cut():  # rails from the yard, the ramp with its retaining walls, the portal's inner collar; origin x = 413
+    p = Prop("spl_valley_cut")
+
+    def run(x0, x1, y0, y1, lo, hi, mat, step=0.5):  # a bar along the line: lo/hi are heights as functions of x
+        xs = sorted({x0, x1, *[a for a, _ in RAIL if x0 < a < x1], *np.arange(x0 + step, x1, step).tolist()})
+        for a, b in zip(xs, xs[1:]):
+            v = [Vector((x - 413.0, y, z)) for x in (a, b) for y, z in ((y0, lo(x)), (y1, lo(x)), (y1, hi(x)), (y0, hi(x)))]
+            faces = [(0, 3, 7, 4), (1, 5, 6, 2), (3, 2, 6, 7), (0, 4, 5, 1)]
+            if a == x0:
+                faces.append((0, 1, 2, 3))
+            if b == x1:
+                faces.append((4, 7, 6, 5))
+            p.mesh(v, faces, mat)
+
+    def off(d):
+        return lambda x: rail_at(x) + d
+
+    def flat(z):
+        return lambda x: z
+
+    run(413.0, 424.3, -1.8, 1.8, off(-0.6), off(-0.055), DAM)  # the ramp's floor
+    for s in (-1, 1):
+        run(402.0, 424.3, s * 1.0 - 0.035, s * 1.0 + 0.035, off(-0.07), off(0.0), STEEL)
+        run(402.0, 424.3, s * 1.0 - 0.07, s * 1.0 + 0.07, off(-0.10), off(-0.07), METAL)
+        run(414.6, 423.6, s * 1.60 - 0.09, s * 1.60 + 0.09, off(-0.07), off(-0.035), DARK)  # drain grates
+    x = 402.35
+    while x < 424.0:
+        tilt = math.atan((rail_at(x + 0.1) - rail_at(x - 0.1)) / 0.2)
+        p.box((x - 413.0, 0, rail_at(x) - 0.078), (0.24, 2.4, 0.13), METAL if x < 413.4 else DAM, 0.012, 1,
+              Matrix.Rotation(-tilt, 3, "Y"))
+        x += 0.6
+    p.box((402.05 - 413.0, 0, 0.18), (0.28, 2.3, 0.34), DARK, 0.05, 2)  # the buffer stop
+    p.box((402.20 - 413.0, 0, 0.24), (0.04, 2.1, 0.16), HAZ, 0.0)
+
+    for s in (-1, 1):
+        def band(a, b):
+            return (min(s * a, s * b), max(s * a, s * b))
+        run(414.0, 423.5, *band(1.86, 2.22), off(-0.7), flat(0.14), DARK)  # behind the joints
+        x = 414.0
+        while x < 423.4:  # cast panels, a joint between them
+            run(x + 0.015, min(x + 2.4, 423.5) - 0.015, *band(1.72, 2.18), off(-0.65), flat(0.14), DAM)
+            x += 2.4
+        run(413.9, 423.45, *band(1.64, 2.30), flat(0.14), flat(0.27), DAM)  # the coping
+        run(414.0, 423.45, *band(1.70, 1.74), off(-0.07), off(0.16), DARK)  # a damp plinth
+        for x in (415.0, 416.7, 418.4, 420.1, 421.8, 423.3):  # the fence on the coping
+            p.box((x - 413.0, s * 1.98, 0.70), (0.07, 0.07, 0.90), METAL, 0.01, 1)
+            p.box((x - 413.0, s * 1.98, 0.285), (0.18, 0.18, 0.03), DARK, 0.0)
+        for z in (0.72, 1.14):
+            p.cyl((2.0, s * 1.98, z), (10.35, s * 1.98, z), 0.028, ORANGE, n=10)
+        p.cyl((2.0, s * 1.98, 1.14), (1.45, s * 1.98, 0.30), 0.028, ORANGE, n=10)
+        for x in (416.4, 418.8, 421.2):  # weep holes
+            p.box((x - 413.0, s * 1.715, rail_at(x) + 0.35), (0.12, 0.02, 0.09), DARK, 0.0)
+
+    # the collar: closes the gap between the portal's arch and the tunnel's own, behind the gate
+    x, base = 424.34 - 413.0, rail_at(424.34)
+    R, H = 1.66, 2.02
+    inner = [(-R, -0.6)] + [(-R * math.cos(math.pi * k / 16), H + R * math.sin(math.pi * k / 16)) for k in range(17)] + [(R, -0.6)]
+    outer = [(-2.25, -0.6)] + [(-2.25 if k < 5 else (2.25 if k > 11 else -2.25 + 4.5 * (k - 4) / 8), 4.5 if 4 <= k <= 12 else H + (4.5 - H) * min(k, 16 - k) / 4) for k in range(17)] + [(2.25, -0.6)]
+    for i in range(len(inner) - 1):
+        q = [inner[i], inner[i + 1], outer[i + 1], outer[i]]
+        v = [Vector((x + d, y, base + z)) for d in (0.0, 0.16) for y, z in q]
+        p.mesh(v, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1)], DAM)
+    g, gz = 423.62 - 413.0, rail_at(423.62)  # fixed bars over the gate, up into the arch
+    for k in range(-11, 12):
+        y = k * 0.14
+        top = min(3.9, 2.95 + math.sqrt(max(1.66 ** 2 - y * y, 0.0)) * 0.75)
+        p.cyl((g, y, gz + 3.08), (g, y, gz + top), 0.018, METAL, n=8)
+    p.box((g, 0, gz + 3.10), (0.10, 3.42, 0.10), DARK, 0.02, 2)
+    return p.build()
+
+
+def tunnel_gate():  # one leaf of the portal's gate: origin at the hinge's foot, the leaf toward +y
+    p = Prop("spl_tgate")
+    W = 1.63
+    for y in (0.04, W - 0.04):
+        p.box((0, y, 1.53), (0.09, 0.08, 2.98), DARK, 0.015, 2)
+    for z in (0.10, 1.05, 2.96):
+        p.box((0, W / 2, z), (0.08, W, 0.09), DARK, 0.015, 2)
+    for k in range(1, 11):
+        p.cyl((0, 0.04 + k * 0.141, 0.10), (0, 0.04 + k * 0.141, 2.96), 0.020, METAL, n=10)
+    p.box((-0.052, W / 2, 1.05), (0.012, W - 0.16, 0.20), HAZ, 0.0)
+    for z in (0.45, 2.55):
+        p.cyl((0, 0.0, z - 0.14), (0, 0.0, z + 0.14), 0.05, STEEL, n=14)
+    return p.build()
+
+
+def shutter():  # the tunnel's roller shutter, hanging from its origin (scaled upward into the drum to open)
+    p = Prop("spl_shutter")
+    for k in range(24):
+        z = -0.08 - k * 0.16
+        p.box((0, 0, z), (0.07, 3.36, 0.152), METAL if k % 2 else DARK, 0.018, 1)
+    p.box((0, 0, -3.91), (0.14, 3.38, 0.16), HAZ, 0.012, 1)
+    return p.build()
+
+
+def shutter_frame():  # its guides and drum; origin on the rail
+    p = Prop("spl_shutter_frame")
+    for s in (-1, 1):
+        for x in (-0.11, 0.11):
+            p.box((x, s * 1.62, 1.62), (0.07, 0.14, 3.72), DARK, 0.01, 1)
+        p.box((0.155, s * 1.60, 2.25), (0.03, 0.10, 0.16), "emit_amber", 0.004, 1)
+        p.box((-0.155, s * 1.60, 2.25), (0.03, 0.10, 0.16), "emit_amber", 0.004, 1)
+    p.box((0, 0, 3.68), (0.42, 3.4, 0.40), METAL, 0.05, 2)
+    return p.build()
+
+
 def railcar():  # work car along x, 3.4 x 2.6 m deck at z = 0.15 (the collider box is 0.3 thick around 0)
     p = Prop("spl_railcar")
     p.box((0, 0, 0.0), (3.4, 2.5, 0.16), METAL, 0.02, 2)
@@ -2626,6 +2741,7 @@ ALL = {
     "kit_pod": hard(pod), "kit_pod_glass": hard(pod_glass), "kit_pod_glass_broken": hard(pod_glass_broken), "kit_pod_mist": hard(pod_mist), "kit_pod_ring": hard(pod_ring),
     **{"kit_pod_n%d" % k: hard(pod_number(k)) for k in range(1, 8)},
     "spl_gantry": hard(gantry), "spl_dock": hard(dock), "spl_striker": hard(striker), "spl_tunnel": hard(tunnel), "spl_portal": hard(portal), "spl_railcar": hard(railcar),
+    "spl_valley_cut": hard(valley_cut), "spl_tgate": hard(tunnel_gate), "spl_shutter": hard(shutter), "spl_shutter_frame": hard(shutter_frame),
     "srf_shaft": hard(lift_shaft), "srf_sheave": hard(sheave), "srf_counterweight": hard(counterweight), "srf_yard_door": hard(yard_door),
     "srf_lamp_lens": hard(lamp_lens), "srf_pole": hard(pole), "srf_feeder": hard(feeder), "srf_bench_frame": hard(bench_frame),
     "srf_roots_a": hard(lambda: roots("srf_roots_a", 4)), "srf_roots_b": hard(lambda: roots("srf_roots_b", 11)),
