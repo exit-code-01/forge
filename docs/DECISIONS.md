@@ -2092,3 +2092,15 @@ leave (`hdrCameOnSinceStart`). "Is the window in front" does not tell the two ap
 
 **Molten ground.** The arc yard has a death of its own ("scorch"): struck in mid-air, limp, then
 the ground takes the body. The melt under the arcs is what years of them have made of it.
+
+## ADR-044: Going from one location to the next without a cut
+
+The rail cart used to roll a metre, fade out, and be elsewhere. Now it leaves the valley on real
+rails: a gate in the yard's fence, a ramp cut into the terrain (`gen_terrain.py`), a portal, a
+tunnel. The dam's tunnel stays where it is, 210 m further on: both have, metre for metre, the
+same 18 m between two steel shutters. One drops behind the cart, everything jumps, the one
+ahead winds up. Dark alone was not enough, one would have seen the daylight behind. This is
+the pattern for the next locations, and the place where they can load.
+
+While it rides, the cart's collider is put away and the player is carried by script at their own
+offset from it: on a slope the character controller drifted on the moving body.

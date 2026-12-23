@@ -335,6 +335,7 @@ def keep_out():
         if y0 < 0.6 and y1 > 0.03 and "Ground" not in m[1]:
             rects.append((x0, x1, z0, z1))
     return rects + [(391.0, 409.0, -9.0, 9.0),      # inside the relay compound
+                    (412.5, 424.5, 0.8, 3.2),       # the rail cart's ramp
                     (397.0, 403.0, 8.0, 12.5),      # its gate
                     (395.4, 404.6, 31.4, 41.6),     # the head-house and the lift pit
                     (402.8, 409.2, 8.6, 12.2),      # the junction box and its cables

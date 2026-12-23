@@ -1209,7 +1209,8 @@ local function updateAreas(dt, pp)
         K.setCp(CP[a], m.visited[a] == true)
         m.visited[a] = true
     end
-    local h = hintFor(m.area)
+    -- (nothing about the dam before one has seen it: the ride is still in the dark)
+    local h = m.ride.phase == "arrive" and m.ride.x < TUNNEL.mouth and "" or hintFor(m.area)
     if h ~= m.hint then
         m.hint = h
         forge.hud.set_hint(h)
