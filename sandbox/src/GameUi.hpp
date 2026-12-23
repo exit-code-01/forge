@@ -1,0 +1,70 @@
+// sandbox/src/GameUi.hpp
+//
+// How the HUD and the menus look (ADR-038): fonts, colours and the pieces the
+// host draws them from. The words and the state stay in main.cpp and the
+// scripts (ADR-031); this owns the pixels. Everything is laid out in points of
+// a 720-point-tall screen (ADR-036). Without assets/fonts the pieces fall back
+// to ImGui's own font. Developer panels keep the plain ImGui look.
+#pragma once
+
+#include <imgui.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace sandbox {
+
+class GameUi {
+public:
+    // Call once an ImGui context exists.
+    void loadFonts(const std::string& folder);
+
+    // ---- HUD
+    void crosshair(ImDrawList* draw, ImVec2 centre, float radius, ImU32 colour,
+                   float thickness) const;
+    // Top centre: the room's objective in one line.
+    void hint(ImDrawList* draw, float centreX, float y, const std::string& text) const;
+    // Top left: one "LABEL value" pair; returns the height used.
+    float stat(ImDrawList* draw, ImVec2 at, const std::string& label,
+               const std::string& value) const;
+    // "E  Talk": the first word sits in a key cap.
+    void prompt(ImDrawList* draw, ImVec2 centreTop, const std::string& text) const;
+    // Right-aligned at (right, top): title + objective lines ("[x] ", "[ ] " or plain).
+    void missionPanel(ImDrawList* draw, float right, float top, const std::string& title,
+                      const std::vector<std::string>& lines) const;
+    // One subtitle line, bottom centre: speaker in amber, then the text.
+    void subtitle(ImDrawList* draw, ImVec2 display, const std::string& speaker,
+                  const std::string& text, float alpha) const;
+    // Bottom left: key caps with what they do.
+    void legend(ImDrawList* draw, ImVec2 at,
+                const std::vector<std::pair<const char*, const char*>>& keys) const;
+    // A short message that fades; returns the height used.
+    float toast(ImDrawList* draw, float centreX, float y, const std::string& text,
+                float alpha) const;
+
+    // ---- Menus: style and backdrop around an ordinary ImGui window.
+    void beginMenuStyle(ImVec2 display) const;
+    void endMenuStyle() const;
+    void menuTitle(const char* text, bool large = false) const;
+    void menuSection(const char* text) const;
+    // A menu row's own drawing, over a Button with no label of its own: the
+    // label left, whatever follows its first four spaces right.
+    void menuRowText(const std::string& label, bool selected, bool enabled) const;
+
+private:
+    [[nodiscard]] ImVec2 measure(ImFont* font, float size, const std::string& text,
+                                 float spacing = 0.0f) const;
+    void write(ImDrawList* draw, ImFont* font, float size, ImVec2 at, ImU32 colour,
+               const std::string& text, float spacing = 0.0f, bool shadow = true) const;
+    // A dark band that fades out to both sides: legible, without a hard box.
+    void band(ImDrawList* draw, float centreX, float y, ImVec2 size, float alpha) const;
+    float keyCap(ImDrawList* draw, ImVec2 at, float size, const std::string& key,
+                 float alpha) const; // returns the width
+
+    ImFont* m_regular = nullptr;
+    ImFont* m_semibold = nullptr;
+    ImFont* m_light = nullptr;
+};
+
+} // namespace sandbox

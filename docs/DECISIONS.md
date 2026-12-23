@@ -1562,3 +1562,29 @@ once.
 
 On High the occlusion costs more than the 0.6 to 1.1 ms planned for it; Medium takes
 about 0.7 ms on the same GPU.
+
+### Content on top of it: dressing, sky, interface
+
+**Context.** With materials in place the levels were still boxes with props, a two-colour
+sky and ImGui's debug font.
+
+**Decision.**
+- The puzzle geometry and its colliders stay as they were. Dressing is generated, never
+  placed by hand room by room: `facility_dress.lua` reads the recorded grey-box slabs and
+  fits wall panels, frames, tiles, ceilings, lamps, room numbers and corner equipment to
+  them; `tools/gen_grass.py` reads the terrain's materials and `surface.lua`'s boxes and
+  writes `surface_grass.lua`; `tools/gen_spl_cliffs.py` skins the Spillway's box walls.
+  New visual pieces have no collider, except raised walls and ceilings, equipment, lamp
+  posts, buttresses, railings and rocks, which would look wrong to walk through.
+- Two materials meet along a torn strip of the upper one (a cutout on the lower one's
+  side, `srf_terr_fringe`), so terrain needs no blend weights in the vertex format.
+- Skies are Poly Haven panoramas packed to 8 bits (`tools/pbr/pack_sky.py`), turned so
+  that their sun stands on the key light's side.
+- Sky fog is a layer over the ground: a ray that climbs leaves it early (`sky.frag`).
+  Before, the whole sky faded toward the fog colour alike.
+- `sandbox/src/GameUi.*` owns how the HUD and the menus look (fonts in `assets/fonts`,
+  colours, key caps); words and state stay in main.cpp and the scripts (ADR-031).
+  Developer panels keep the plain ImGui look. Without the fonts it falls back to ImGui's.
+
+**Consequences.** About 2,000 grass patches on the Surface cost 0.4 ms of CPU time per
+frame there (each is an entity). Glass still draws opaque.

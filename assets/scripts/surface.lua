@@ -52,7 +52,7 @@ local SUR = { -- afternoon valley: sun in the south-east behind the head-house,
     zenith = vec3(0.10, 0.24, 0.72), horizon = vec3(0.46, 0.58, 0.80),
     ground = vec3(0.26, 0.25, 0.22), sunSize = 2.2, sunInt = 3.0, halo = 0.30,
     fog = vec3(0.48, 0.60, 0.80), fogD = 0.0026, exposure = 0.80, bloom = 0.30,
-    key = vec3(5.4, 5.0, 4.3), dir = vec3(0.63, 0.57, 0.53), far = 320,
+    key = vec3(5.4, 5.0, 4.3), dir = vec3(0.55, 0.68, 0.46), far = 320,
     amb = 0.06, music = 0.14, -- the HVAC bed drops to a far-off wind-like hush
     -- hemisphere ambient (ADR-033): blue sky light from above, a warm bounce
     -- off the sunlit valley floor from below. The facility keeps the
@@ -66,8 +66,10 @@ local function applyMood(t, keyFrom)
     local k = t * t * (3 - 2 * t)
     forge.render.set_sky({
         zenith = lv(FAC.zenith, SUR.zenith, k), horizon = lv(FAC.horizon, SUR.horizon, k),
-        ground = lv(FAC.ground, SUR.ground, k), sun_size = lerp(FAC.sunSize, SUR.sunSize, k),
-        sun_intensity = lerp(FAC.sunInt, SUR.sunInt, k), sun_halo = lerp(FAC.halo, SUR.halo, k),
+        ground = lv(FAC.ground, SUR.ground, k), sun_size = k > 0.4 and 0 or FAC.sunSize,
+        sun_intensity = lerp(FAC.sunInt, SUR.sunInt, k), sun_halo = lerp(FAC.halo, SUR.halo * 0.15, k),
+        -- up on the surface a real sky (ADR-038), turned so its sun stands on the key light's side
+        texture = k > 0.4 and "sky_day" or nil, texture_intensity = 1.6 * k, texture_yaw = -96.0,
     })
     forge.render.set_fog(lv(FAC.fog, SUR.fog, k), lerp(FAC.fogD, SUR.fogD, k))
     forge.render.set_exposure(lerp(FAC.exposure, SUR.exposure, k))

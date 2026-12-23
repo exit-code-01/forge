@@ -1149,6 +1149,19 @@ local function crateStrike(center, half, minSpeed)
     return nil
 end
 
+-- The crate that broke a pane flies on. At 60 fps the pane is gone before the crate
+-- touches it; below about 30 fps the physics can bounce the crate off it first, within
+-- one update, and then the pane broke but the shot came back (ADR-038). So a crate
+-- that lost its approach speed on the pane gets it back.
+local function carryThrough(name)
+    local tr = name and crateTrack[name]
+    if not (tr and tr.id and tr.ox) then return end
+    local o2 = tr.ox * tr.ox + tr.oy * tr.oy + tr.oz * tr.oz
+    if o2 < 4.5 * 4.5 or tr.vx * tr.ox + tr.vy * tr.oy + tr.vz * tr.oz > 0.5 * o2 then return end
+    forge.physics.set_velocity(tr.id, vec3(tr.ox, tr.oy, tr.oz))
+    tr.vx, tr.vy, tr.vz, tr.speed = tr.ox, tr.oy, tr.oz, math.sqrt(o2)
+end
+
 -- Resonance bells: hit hard enough and they RING (latched green signal any
 -- door can read); too soft answers a dull thunk — "harder". relatch bells
 -- re-arm after N seconds (R14's timed gate). Instruments, not enemies.
@@ -2559,7 +2572,7 @@ function onUpdate(dt)
     if not glass.broken then
         -- ADR-036: a tracked crate whose sweep struck the pane counts even
         -- when the physics already stopped it (a slow frame runs several ticks)
-        local speed = crateStrike(glass.center, glass.half, glass.breakSpeed)
+        local speed, struck = crateStrike(glass.center, glass.half, glass.breakSpeed)
         if not speed then
             for _, body in ipairs(forge.physics.overlap(glass.center, glass.half)) do
                 local v = forge.physics.velocity(body)
@@ -2573,6 +2586,7 @@ function onUpdate(dt)
         if speed then
             glass.broken = true
             forge.scene.destroy(glass.name)
+            carryThrough(struck)
             forge.fx.burst(glass.center, 40)
             forge.audio.play("assets/sounds/shatter.wav")
             forge.log("glass: SHATTERED (impact " .. string.format("%.1f", speed) .. " m/s)")
@@ -2669,7 +2683,7 @@ function onUpdate(dt)
     end
     for _, gl in ipairs(glasses2) do
         if not gl.broken and math.abs(gl.center.x - pp.x) <= ELSEWHERE_X then
-            local hit = crateStrike(gl.center, gl.half, 4.5) -- swept first (ADR-036)
+            local hit, struck = crateStrike(gl.center, gl.half, 4.5) -- swept first (ADR-036)
             if not hit then
                 for _, body in ipairs(forge.physics.overlap(gl.center, gl.half)) do
                     local v2 = forge.physics.velocity(body)
@@ -2682,6 +2696,7 @@ function onUpdate(dt)
             if hit then
                 gl.broken = true
                 forge.scene.destroy(gl.name)
+                carryThrough(struck)
                 forge.fx.burst(gl.center, 40)
                 forge.audio.play("assets/sounds/shatter.wav")
                 forge.log(gl.name .. " SHATTERED")

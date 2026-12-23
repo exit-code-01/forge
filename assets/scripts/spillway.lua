@@ -95,7 +95,8 @@ local function vmix(a, b, t) return vec3(mix(a.x, b.x, t), mix(a.y, b.y, t), mix
 local function applySky()
     forge.render.set_sky({
         zenith = DUSK.zenith, horizon = DUSK.horizon, ground = DUSK.ground,
-        sun_size = DUSK.sunSize, sun_intensity = DUSK.sunInt, sun_halo = DUSK.halo,
+        sun_size = 0, sun_intensity = DUSK.sunInt, sun_halo = DUSK.halo * 0.15, -- the panorama has the sun
+        texture = "sky_dusk", texture_intensity = 1.35, texture_yaw = 157.8, -- its glow on the key light's side
     })
     forge.render.set_exposure(DUSK.exposure)
     forge.render.set_bloom(DUSK.bloom)

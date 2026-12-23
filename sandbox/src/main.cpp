@@ -4,6 +4,7 @@
 // OPTIONAL: no Vulkan means warn and keep running windowed.
 // Window must precede VulkanContext: the surface extensions come from GLFW.
 
+#include "GameUi.hpp"
 #include "MaterialLibrary.hpp"
 
 #include "forge/anim/Clip.hpp"
@@ -619,7 +620,6 @@ struct MenuItem {
     std::string label;
     std::function<void()> activate;
     bool enabled = true;
-    bool leftAlign = false; // slot rows: two lines of details
     float* value = nullptr;
     float minValue = 0.0f;
     float maxValue = 1.0f;
@@ -657,87 +657,6 @@ private:
     std::filesystem::path m_path;
     std::filesystem::file_time_type m_lastWrite;
 };
-
-// ---- ADR-031 HUD pieces. The script owns the words; these own the pixels.
-// Prompt: "E  Talk" -> the first word sits in an orange key cap.
-void drawPrompt(ImDrawList* draw, ImVec2 at, const std::string& text) {
-    const auto split = text.find(' ');
-    const std::string key = text.substr(0, split);
-    std::string rest = split == std::string::npos ? std::string() : text.substr(split);
-    rest.erase(0, rest.find_first_not_of(' '));
-    const ImVec2 ks = ImGui::CalcTextSize(key.c_str());
-    const ImVec2 rs = ImGui::CalcTextSize(rest.c_str());
-    const float capW = std::max(ks.x + 10.0f, ks.y + 6.0f);
-    const float total = capW + (rest.empty() ? 0.0f : 8.0f + rs.x);
-    const float x0 = at.x - total * 0.5f;
-    draw->AddRectFilled({x0 - 8.0f, at.y - 5.0f}, {x0 + total + 8.0f, at.y + ks.y + 5.0f},
-                        IM_COL32(0, 0, 0, 120), 5.0f);
-    draw->AddRect({x0, at.y - 2.0f}, {x0 + capW, at.y + ks.y + 2.0f}, IM_COL32(255, 170, 60, 240),
-                  3.0f, 0, 1.5f);
-    draw->AddText({x0 + (capW - ks.x) * 0.5f, at.y}, IM_COL32(255, 190, 90, 255), key.c_str());
-    if (!rest.empty()) {
-        draw->AddText({x0 + capW + 8.0f, at.y}, IM_COL32(255, 255, 255, 230), rest.c_str());
-    }
-}
-
-// Mission panel, right-aligned at (right, top): title + objective lines.
-// "[x] " lines draw dimmed green with a filled box, "[ ] " white with an
-// open box; anything else is plain grey text.
-void drawMissionPanel(ImDrawList* draw, float right, float top, const std::string& title,
-                      const std::vector<std::string>& lines) {
-    if (title.empty()) {
-        return;
-    }
-    constexpr float kPad = 10.0f;
-    constexpr float kBox = 9.0f;
-    constexpr float kIndent = kBox + 7.0f;
-    const auto body = [](const std::string& l) {
-        return (l.rfind("[x] ", 0) == 0 || l.rfind("[ ] ", 0) == 0) ? l.substr(4) : l;
-    };
-    float width = ImGui::CalcTextSize(title.c_str()).x;
-    for (const std::string& l : lines) {
-        width = std::max(width, kIndent + ImGui::CalcTextSize(body(l).c_str()).x);
-    }
-    const float lineH = ImGui::GetTextLineHeight() + 5.0f;
-    const ImVec2 a{right - width - 2.0f * kPad, top};
-    const ImVec2 b{right, top + 2.0f * kPad + lineH * static_cast<float>(lines.size() + 1)};
-    draw->AddRectFilled(a, b, IM_COL32(0, 0, 0, 115), 5.0f);
-    draw->AddText({a.x + kPad, a.y + kPad}, IM_COL32(255, 200, 110, 240), title.c_str());
-    float y = a.y + kPad + lineH + 2.0f;
-    for (const std::string& l : lines) {
-        const bool done = l.rfind("[x] ", 0) == 0;
-        const bool open = l.rfind("[ ] ", 0) == 0;
-        const float by = y + (ImGui::GetTextLineHeight() - kBox) * 0.5f;
-        const float bx = a.x + kPad;
-        ImU32 col = IM_COL32(200, 200, 200, 170);
-        if (done) {
-            draw->AddRectFilled({bx, by}, {bx + kBox, by + kBox}, IM_COL32(90, 200, 120, 190),
-                                2.0f);
-            col = IM_COL32(120, 200, 140, 165);
-        } else if (open) {
-            draw->AddRect({bx, by}, {bx + kBox, by + kBox}, IM_COL32(255, 255, 255, 210), 2.0f, 0,
-                          1.3f);
-            col = IM_COL32(255, 255, 255, 225);
-        }
-        draw->AddText({bx + kIndent, y}, col, body(l).c_str());
-        y += lineH;
-    }
-}
-
-// One subtitle line, bottom-centre: speaker in amber, then the text.
-void drawSayLine(ImDrawList* draw, ImVec2 display, const std::string& speaker,
-                 const std::string& text, float alpha) {
-    const std::string who = speaker.empty() ? std::string() : speaker + "  ";
-    const ImVec2 ws = ImGui::CalcTextSize(who.c_str());
-    const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
-    const float x0 = (display.x - ws.x - ts.x) * 0.5f;
-    const float y0 = display.y - 92.0f;
-    const auto a = [alpha](float v) { return static_cast<int>(v * alpha); };
-    draw->AddRectFilled({x0 - 12.0f, y0 - 6.0f}, {x0 + ws.x + ts.x + 12.0f, y0 + ts.y + 6.0f},
-                        IM_COL32(0, 0, 0, a(150.0f)), 5.0f);
-    draw->AddText({x0, y0}, IM_COL32(255, 190, 90, a(255.0f)), who.c_str());
-    draw->AddText({x0 + ws.x, y0}, IM_COL32(255, 255, 255, a(240.0f)), text.c_str());
-}
 
 } // namespace
 
@@ -810,6 +729,7 @@ int main() {
         std::unique_ptr<forge::VulkanContext> vulkan;
         std::unique_ptr<forge::Renderer> renderer;
         std::unique_ptr<forge::EditorUi> ui; // declared AFTER renderer: dies first
+        sandbox::GameUi gameUi;              // how the HUD and the menus look
         // This run's quality settings, from the graphics tier it is set to.
         const auto renderSettings = [&]() {
             auto wanted =
@@ -839,6 +759,7 @@ int main() {
             sessionVsync = vsyncEnv == "0" ? false : vsyncEnv == "1" ? true : settings.vsync;
             renderer->setVsync(sessionVsync);
             ui = std::make_unique<forge::EditorUi>(window, *renderer);
+            gameUi.loadFonts("assets/fonts");
         } catch (const std::exception& e) {
             FORGE_WARN("renderer unavailable: {} — running windowed without rendering", e.what());
         }
@@ -2197,7 +2118,7 @@ int main() {
                     if (reticleMode == "command" && reticleValue > 0.01f) {
                         // SPARK-blue flash: an F command was acknowledged.
                         const auto a = static_cast<int>(230.0f * reticleValue);
-                        draw->AddCircle(center, 8.0f, IM_COL32(90, 170, 255, a), 0, 3.0f);
+                        gameUi.crosshair(draw, center, 8.0f, IM_COL32(90, 170, 255, a), 3.0f);
                     }
                     if (player.holding) {
                         draw->AddCircleFilled(center, 5.0f, IM_COL32(255, 220, 120, 230));
@@ -2211,18 +2132,13 @@ int main() {
                                             0, full ? 3.0f : 2.0f);
                         }
                     } else if (aimGrabbable) { // amber ring: the glove will grab
-                        draw->AddCircle(center, 6.0f, IM_COL32(255, 220, 120, 240), 0, 2.5f);
+                        gameUi.crosshair(draw, center, 6.0f, IM_COL32(255, 220, 120, 240), 2.5f);
                     } else {
-                        draw->AddCircle(center, 5.0f, IM_COL32(255, 255, 255, 200), 0, 1.5f);
+                        gameUi.crosshair(draw, center, 4.0f, IM_COL32(255, 255, 255, 215), 1.4f);
                     }
                     // Per-room objective hint (scene.lua sets it), top-centred.
                     if (!hudHint.empty()) {
-                        const ImVec2 sz = ImGui::CalcTextSize(hudHint.c_str());
-                        const ImVec2 at{(io.DisplaySize.x - sz.x) * 0.5f, 34.0f};
-                        draw->AddRectFilled({at.x - 8.0f, at.y - 4.0f},
-                                            {at.x + sz.x + 8.0f, at.y + sz.y + 4.0f},
-                                            IM_COL32(0, 0, 0, 90), 4.0f);
-                        draw->AddText(at, IM_COL32(255, 255, 255, 205), hudHint.c_str());
+                        gameUi.hint(draw, center.x, 30.0f, hudHint);
                     }
                     // ---- ADR-031 HUD: fade (behind every HUD element), interact
                     // prompt under the crosshair, mission panel top-right, one
@@ -2233,42 +2149,44 @@ int main() {
                             IM_COL32(0, 0, 0, static_cast<int>(255.0f * fadeAlpha)));
                     }
                     if (!hudPrompt.empty()) {
-                        drawPrompt(draw, {center.x, center.y + 44.0f}, hudPrompt);
+                        gameUi.prompt(draw, {center.x, center.y + 44.0f}, hudPrompt);
                     }
-                    drawMissionPanel(draw, io.DisplaySize.x - 12.0f, 12.0f, missionTitle,
-                                     missionLines);
+                    gameUi.missionPanel(draw, io.DisplaySize.x - 16.0f, 16.0f, missionTitle,
+                                        missionLines);
                     if (sayLine.left > 0.0f) {
-                        drawSayLine(draw, io.DisplaySize, sayLine.speaker, sayLine.text,
-                                    std::clamp(sayLine.left / 0.4f, 0.0f, 1.0f));
+                        gameUi.subtitle(draw, io.DisplaySize, sayLine.speaker, sayLine.text,
+                                        std::clamp(sayLine.left / 0.4f, 0.0f, 1.0f));
                         sayLine.left -= simRun ? dt : 0.0f;
                     }
                     // Context-sensitive legend: the verbs that apply right now.
-                    draw->AddText({12.0f, io.DisplaySize.y - 26.0f}, IM_COL32(255, 255, 255, 160),
-                                  player.holding
-                                      ? "LMB hold = CHARGE, release = THROW    RMB set down    "
-                                        "F send SPARK to catch"
-                                      : "WASD move  SHIFT sprint  SPACE jump  LMB grab  "
-                                        "Q park drone  F send drone  E use  R respawn  "
-                                        "ESC pause");
+                    const ImVec2 legendAt{16.0f, io.DisplaySize.y - 32.0f};
+                    if (player.holding) {
+                        gameUi.legend(draw, legendAt,
+                                      {{"LMB", "hold to charge, release to throw"},
+                                       {"RMB", "set down"},
+                                       {"F", "send SPARK to catch"}});
+                    } else {
+                        gameUi.legend(draw, legendAt,
+                                      {{"WASD", "move"},
+                                       {"SHIFT", "sprint"},
+                                       {"SPACE", "jump"},
+                                       {"LMB", "grab"},
+                                       {"Q", "park drone"},
+                                       {"F", "send drone"},
+                                       {"E", "use"},
+                                       {"R", "respawn"},
+                                       {"ESC", "pause"}});
+                    }
                     // Stat lines (script-owned: timer, data cores), top-left.
-                    float statY = 12.0f;
+                    float statY = 14.0f;
                     for (const auto& [key, value] : stats) {
-                        const std::string line = key + "  " + value;
-                        draw->AddText({12.0f, statY}, IM_COL32(255, 255, 255, 150), line.c_str());
-                        statY += 18.0f;
+                        statY += gameUi.stat(draw, {16.0f, statY}, key, value);
                     }
                     // Toasts: transient, centred under the hint, fade out.
-                    float toastY = 66.0f;
+                    float toastY = 70.0f;
                     for (auto& toast : toasts) {
                         const float alpha = std::clamp(toast.left / 0.4f, 0.0f, 1.0f);
-                        const ImVec2 sz = ImGui::CalcTextSize(toast.text.c_str());
-                        const ImVec2 at{(io.DisplaySize.x - sz.x) * 0.5f, toastY};
-                        draw->AddRectFilled(
-                            {at.x - 10.0f, at.y - 5.0f}, {at.x + sz.x + 10.0f, at.y + sz.y + 5.0f},
-                            IM_COL32(10, 30, 50, static_cast<int>(150 * alpha)), 4.0f);
-                        draw->AddText(at, IM_COL32(150, 215, 255, static_cast<int>(240 * alpha)),
-                                      toast.text.c_str());
-                        toastY += sz.y + 14.0f;
+                        toastY += gameUi.toast(draw, center.x, toastY, toast.text, alpha);
                         toast.left -= simRun ? dt : 0.0f;
                     }
                     std::erase_if(toasts, [](const Toast& t) { return t.left <= 0.0f; });
@@ -2413,9 +2331,9 @@ int main() {
                         return it;
                     };
                     const auto back = [&]() { openMenu(MenuScreen::Main); };
-                    float width = 320.0f;
+                    float width = 420.0f;
                     if (menuScreen == MenuScreen::Save && gameState == GameState::Paused) {
-                        width = 460.0f;
+                        width = 540.0f;
                         if (confirmSlot >= 0) {
                             const auto slot = static_cast<size_t>(confirmSlot);
                             row("Yes, overwrite", [&, slot]() { saveTo(slot); });
@@ -2429,16 +2347,14 @@ int main() {
                                     } else {
                                         saveTo(i);
                                     }
-                                }).leftAlign = true;
+                                });
                             }
                             row("Back", back);
                         }
                     } else if (menuScreen == MenuScreen::Load) {
-                        width = 460.0f;
+                        width = 540.0f;
                         for (size_t i = 0; i < slotNames.size(); ++i) {
-                            row(
-                                slotLabel(i), [&, i]() { loadSlot(i); }, slotInfo[i].valid)
-                                .leftAlign = true;
+                            row(slotLabel(i), [&, i]() { loadSlot(i); }, slotInfo[i].valid);
                         }
                         row("Back", back);
                     } else if (menuScreen == MenuScreen::Options) {
@@ -2580,6 +2496,7 @@ int main() {
                         }
                     }
 
+                    gameUi.beginMenuStyle(io.DisplaySize);
                     ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f},
                                             ImGuiCond_Always, {0.5f, 0.5f});
                     ImGui::SetNextWindowSize({width, 0.0f}, ImGuiCond_Always);
@@ -2588,8 +2505,7 @@ int main() {
                                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
                     // Header.
                     if (menuScreen == MenuScreen::Save && gameState == GameState::Paused) {
-                        ImGui::TextUnformatted("Save Game");
-                        ImGui::Separator();
+                        gameUi.menuTitle("Save Game");
                         ImGui::TextWrapped("A save keeps your data cores, run time and mission "
                                            "progress. Loading resumes at the last checkpoint "
                                            "reached (the start of the room or area you were in).");
@@ -2598,28 +2514,23 @@ int main() {
                             ImGui::Text("Overwrite Slot %d?", confirmSlot);
                         }
                     } else if (menuScreen == MenuScreen::Load) {
-                        ImGui::TextUnformatted("Load Game");
-                        ImGui::Separator();
+                        gameUi.menuTitle("Load Game");
                         ImGui::TextWrapped("Loading resumes at the last checkpoint reached in that "
                                            "save. Progress since your last save is lost.");
                         ImGui::Spacing();
                     } else if (menuScreen == MenuScreen::Options) {
-                        ImGui::TextUnformatted("Options");
-                        ImGui::Separator();
+                        gameUi.menuTitle("Options");
                     } else if (gameState == GameState::Title) {
-                        ImGui::TextUnformatted("VAULT");
-                        ImGui::Separator();
+                        gameUi.menuTitle("VAULT", true);
                         ImGui::TextWrapped("A physics puzzle in seventeen rooms and the valley "
                                            "above them. Carry crates, charge the glove, ring "
                                            "the bells, ride the belts, bend the light - and "
                                            "trust your drone to catch what you throw.");
                         ImGui::Spacing();
                     } else if (gameState == GameState::Paused) {
-                        ImGui::TextUnformatted("Paused");
-                        ImGui::Separator();
+                        gameUi.menuTitle("Paused");
                     } else { // Won
-                        ImGui::TextUnformatted("SIGNAL SENT");
-                        ImGui::Separator();
+                        gameUi.menuTitle("SIGNAL SENT");
                         ImGui::TextWrapped("UNIT-7 climbed out of the vault and woke the "
                                            "relay. Thanks for playing.");
                         ImGui::Spacing();
@@ -2628,6 +2539,7 @@ int main() {
                         }
                         ImGui::Spacing();
                     }
+                    ImGui::Dummy({0.0f, 6.0f});
                     // Rows: the selected one gets the hover colour and an
                     // amber bar (the HUD's prompt colour) on its left.
                     const bool mouseMoved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
@@ -2650,21 +2562,24 @@ int main() {
                         }
                         ImGui::BeginDisabled(!it.enabled);
                         if (it.value != nullptr) {
-                            ImGui::SetNextItemWidth(-140.0f);
-                            if (ImGui::SliderFloat(it.label.c_str(), it.value, it.minValue,
-                                                   it.maxValue, "%.2f")) {
+                            ImGui::BeginGroup();
+                            const ImVec2 at = ImGui::GetCursorScreenPos();
+                            ImGui::InvisibleButton("##label", {150.0f, ImGui::GetFrameHeight()});
+                            gameUi.menuRowText(it.label, isSel, it.enabled);
+                            ImGui::SetCursorScreenPos({at.x + 190.0f, at.y});
+                            ImGui::SetNextItemWidth(-1.0f);
+                            if (ImGui::SliderFloat("##value", it.value, it.minValue, it.maxValue,
+                                                   "%.2f")) {
                                 settingsChanged = true;
                             }
+                            ImGui::EndGroup();
                         } else {
-                            if (it.leftAlign) {
-                                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, {0.0f, 0.5f});
-                            }
-                            if (ImGui::Button(it.label.c_str(), {-1.0f, 0.0f})) {
+                            // (the label is drawn by hand: name left, value right)
+                            const bool twoLines = it.label.find('\n') != std::string::npos;
+                            if (ImGui::Button("##row", {-1.0f, twoLines ? 56.0f : 0.0f})) {
                                 activateRow = i;
                             }
-                            if (it.leftAlign) {
-                                ImGui::PopStyleVar();
-                            }
+                            gameUi.menuRowText(it.label, isSel, it.enabled);
                         }
                         ImGui::EndDisabled();
                         if (it.enabled && mouseMoved && ImGui::IsItemHovered()) {
@@ -2674,18 +2589,16 @@ int main() {
                         if (isSel) {
                             const ImVec2 a = ImGui::GetItemRectMin();
                             const ImVec2 b = ImGui::GetItemRectMax();
-                            ImGui::GetWindowDrawList()->AddRectFilled({a.x - 6.0f, a.y + 2.0f},
-                                                                      {a.x - 3.0f, b.y - 2.0f},
-                                                                      IM_COL32(255, 190, 90, 255));
+                            ImGui::GetWindowDrawList()->AddRectFilled(
+                                a, {a.x + 3.0f, b.y}, IM_COL32(255, 180, 78, 255), 1.5f);
                         }
                         ImGui::PopID();
                     }
                     // Footer.
-                    ImGui::Spacing();
+                    ImGui::Dummy({0.0f, 10.0f});
                     if (menuScreen == MenuScreen::Main && gameState == GameState::Paused) {
                         if (!missionTitle.empty()) { // ADR-031: the tracked mission
-                            ImGui::TextDisabled("Mission");
-                            ImGui::Separator();
+                            gameUi.menuSection("MISSION");
                             ImGui::TextUnformatted(missionTitle.c_str());
                             for (const std::string& line : missionLines) {
                                 const bool done = line.rfind("[x] ", 0) == 0;
@@ -2699,8 +2612,7 @@ int main() {
                             ImGui::Spacing();
                         }
                         if (!stats.empty()) {
-                            ImGui::TextDisabled("This run");
-                            ImGui::Separator();
+                            gameUi.menuSection("THIS RUN");
                             for (const auto& [key, value] : stats) {
                                 ImGui::Text("%s  %s", key.c_str(), value.c_str());
                             }
@@ -2723,6 +2635,7 @@ int main() {
                         ImGui::TextDisabled("UP/DOWN select   ENTER confirm");
                     }
                     ImGui::End();
+                    gameUi.endMenuStyle();
 
                     if (settingsChanged) {
                         audio.setMasterVolume(settings.masterVolume);
@@ -2741,14 +2654,8 @@ int main() {
                 if (menuToastLeft > 0.0f) {
                     const ImGuiIO& io = ImGui::GetIO();
                     const float alpha = std::clamp(menuToastLeft / 0.4f, 0.0f, 1.0f);
-                    const ImVec2 sz = ImGui::CalcTextSize(menuToast.c_str());
-                    const ImVec2 at{(io.DisplaySize.x - sz.x) * 0.5f, 66.0f};
-                    ImDrawList* draw = ImGui::GetForegroundDrawList();
-                    draw->AddRectFilled({at.x - 10.0f, at.y - 5.0f},
-                                        {at.x + sz.x + 10.0f, at.y + sz.y + 5.0f},
-                                        IM_COL32(10, 30, 50, static_cast<int>(150 * alpha)), 4.0f);
-                    draw->AddText(at, IM_COL32(150, 215, 255, static_cast<int>(240 * alpha)),
-                                  menuToast.c_str());
+                    gameUi.toast(ImGui::GetForegroundDrawList(), io.DisplaySize.x * 0.5f, 70.0f,
+                                 menuToast, alpha);
                 }
 
                 if (!playMode) {

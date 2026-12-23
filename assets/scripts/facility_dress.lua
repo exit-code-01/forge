@@ -75,6 +75,21 @@ function FACILITY_DRESS(rec)
         return top
     end
 
+    -- the room's number, stencilled on the bare panel left of its exit
+    local function signFor(a, dir, f, t, w)
+        if a ~= "x" or dir < 0 then return end
+        for i = 2, #ROOMS do
+            if math.abs(ROOMS[i][3] - f) < 0.3 then
+                for _, d in ipairs(doors) do
+                    local c, h = (d.x0 + d.x1) / 2, d.w / 2.2 * FRAME
+                    if d.along == "x" and math.abs((d.z0 + d.z1) / 2 - f) < 0.6 and math.abs(c - h - w / 2 - t) < 0.3 then
+                        return string.format("kit_sign_%02d", i - 1)
+                    end
+                end
+            end
+        end
+    end
+
     -- one vertical face: runs along axis `a` at coordinate `f` on the other axis, facing `dir`
     local function face(wall, a, f, dir)
         local lo, hi = wall[a .. "0"], wall[a .. "1"]
@@ -114,8 +129,10 @@ function FACILITY_DRESS(rec)
                     if base and wall.y1 - base > 2.6 then
                         -- the pattern follows world position, so facing walls match
                         local k = math.floor((t + 1000) / 2) % #PANELS + 1
-                        put(narrow and "kit_wall_narrow" or PANELS[k], x, base, z, yaw, s,
+                        local sign = not narrow and signFor(a, dir, f, t, L / count)
+                        put(narrow and "kit_wall_narrow" or sign and "kit_wall_a" or PANELS[k], x, base, z, yaw, s,
                             math.min(wall.y1 - base, 3.4) / 3.4, 1)
+                        if sign then put(sign, x, base + 2.15, z + 0.006) end
                     end
                 end
             end
@@ -170,6 +187,33 @@ function FACILITY_DRESS(rec)
                 local z = z0 + (j - 0.5) * d / rows
                 put("kit_ceiling_light", x, h - 0.6, z, 90)
                 FACILITY_LAMPS[#FACILITY_LAMPS + 1] = { p = vec3(x, h - 0.85, z), k = ((h + 1) / 5.6) ^ 1.6 }
+            end
+        end
+    end
+
+    -- ---- equipment in the corners, wherever nothing of the puzzle stands near
+    local function clear(x0, x1, z0, z1)
+        for _, r in ipairs(rec) do
+            local top, bottom = r.p.y + r.s.y / 2, r.p.y - r.s.y / 2
+            local wallish = r.tex == "floor" or (r.tex == "concrete" and r.s.y >= 3.0)
+            if not wallish and top > 0.02 and bottom < 2.4 and r.p.x + r.s.x / 2 > x0 and r.p.x - r.s.x / 2 < x1
+                and r.p.z + r.s.z / 2 > z0 and r.p.z - r.s.z / 2 < z1 then return false end
+        end
+        return true
+    end
+    for i, r in ipairs(ROOMS) do
+        local x0, x1, z0, z1 = r[1], r[2], r[3], r[4]
+        for k, c in ipairs({ { x0, 1, z1, -1 }, { x1, -1, z1, -1 }, { x0, 1, z0, 1 }, { x1, -1, z0, 1 } }) do
+            local model = (i + k) % 2 == 0 and "kit_riser" or "kit_cabinet"
+            local x, z = c[1], c[3] + c[4] * (model == "kit_riser" and 0.62 or 1.0) -- against the side wall
+            local fx, y = x + c[2] * 0.3, nil
+            y = floorAt(fx, z)
+            if y and y == floorAt(fx + c[2] * 1.2, z + c[4]) and (i + k) % 3 ~= 0
+                and clear(math.min(x, x + c[2] * 1.5), math.max(x, x + c[2] * 1.5), z - 1.2, z + 1.2) then
+                put(model, x, y, z, c[2] > 0 and 90 or -90)
+                n = n + 1 -- its collider
+                forge.scene.spawn("Kit " .. n, vec3(x + c[2] * 0.19, y + 1.0, z), vec3(0.001, 0.001, 0.001),
+                                  vec3(0.19, 1.0, 0.45), "metal", false)
             end
         end
     end

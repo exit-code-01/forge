@@ -62,8 +62,11 @@ void main() {
     float halo = frame.skyParams.w * pow(max(c, 0.0), 24.0);
     sky += frame.skySun.rgb * (disc + halo) * smoothstep(-0.03, 0.02, dir.y);
 
-    // The scene's fog, as at the far plane.
-    float transmittance = exp(-frame.fogColor.a * frame.skyParams.z);
+    // The scene's fog. It lies in a layer over the ground, so a ray toward the
+    // horizon crosses as much of it as the far plane is away, and one that
+    // climbs leaves it early: haze below, clear sky (and clouds) above.
+    float path = min(frame.skyParams.z, 0.07 * frame.skyParams.z / max(dir.y, 1e-4));
+    float transmittance = exp(-frame.fogColor.a * path);
     sky = mix(frame.fogColor.rgb, sky, transmittance);
 
     outColor = vec4(sky, 1.0);

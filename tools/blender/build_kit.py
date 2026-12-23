@@ -32,6 +32,8 @@ MATS = {
     "pbr_rubber": ((0.55, 0.55, 0.57), 0.8, 0.0, 0.6, None),
     "pbr_hazard": ((1.0, 1.0, 1.0), 0.6, 0.0, 0.8, None),
     "emit_white": ((1.0, 1.0, 1.0), 0.4, 0.0, 1.0, (1.0, 0.93, 0.82)),
+    "emit_amber": ((1.0, 0.6, 0.2), 0.4, 0.0, 1.0, (1.0, 0.45, 0.08)),
+    "emit_dial": ((0.9, 0.88, 0.8), 0.5, 0.0, 1.0, (0.20, 0.19, 0.16)),
     "emit_cyan": ((0.3, 0.9, 1.0), 0.4, 0.0, 1.0, (0.25, 0.85, 1.0)),
     "emit_red": ((1.0, 0.15, 0.1), 0.4, 0.0, 1.0, (1.0, 0.12, 0.06)),
 }
@@ -52,6 +54,25 @@ def material(name):
         b.inputs["Emission Color"].default_value = (*emit, 1)
         b.inputs["Emission Strength"].default_value = 1.0
     return m
+
+
+def box_uv(me):  # projected from the closest axis, in metres per the material's repeat
+    while me.uv_layers:
+        me.uv_layers.remove(me.uv_layers[0])
+    uv = me.uv_layers.new(name="UVMap").data
+    for p in me.polygons:
+        k = 1.0 / MATS[me.materials[p.material_index].name][3]
+        n = p.normal
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        for li in p.loop_indices:
+            co = me.vertices[me.loops[li].vertex_index].co
+            if ax == 0:
+                u, v = (co.y if n.x > 0 else -co.y), co.z
+            elif ax == 1:
+                u, v = (co.x if n.y < 0 else -co.x), co.z
+            else:
+                u, v = co.x, (co.y if n.z > 0 else -co.y)
+            uv[li].uv = (u * k, v * k)
 
 
 class Piece:
@@ -111,22 +132,7 @@ class Piece:
         ob = bpy.context.active_object
         ob.name = ob.data.name = self.name
         me = ob.data
-        while me.uv_layers:
-            me.uv_layers.remove(me.uv_layers[0])
-        uv = me.uv_layers.new(name="UVMap").data
-        for p in me.polygons:
-            k = 1.0 / MATS[me.materials[p.material_index].name][3]
-            n = p.normal
-            ax = max(range(3), key=lambda i: abs(n[i]))
-            for li in p.loop_indices:
-                co = me.vertices[me.loops[li].vertex_index].co
-                if ax == 0:
-                    u, v = (co.y if n.x > 0 else -co.y), co.z
-                elif ax == 1:
-                    u, v = (co.x if n.y < 0 else -co.x), co.z
-                else:
-                    u, v = co.x, (co.y if n.z > 0 else -co.y)
-                uv[li].uv = (u * k, v * k)
+        box_uv(me)
         if unit:
             me.transform(Matrix.Diagonal((1 / unit[0], 1 / unit[1], 1 / unit[2], 1)))
         return ob
@@ -413,7 +419,55 @@ def pad():  # floor marker, real size 1.2 x 1.2 x 0.06
     return p.build((1.2, 1.2, 0.06))
 
 
-PIECES = dict(platform=platform, pedestal=pedestal, rail=rail, pad=pad, wall_a=wall_a, wall_narrow=wall_narrow, wall_b=wall_b, wall_light=wall_light, ceiling=ceiling, ceiling_light=ceiling_light,
+def cabinet():  # control cabinet, 0.9 x 0.36 x 2.0; its back is the wall face, it stands out toward -Y (engine +Z)
+    p = Piece("kit_cabinet")
+    p.box((0, -0.18, 0.05), (0.86, 0.32, 0.10), "pbr_painted_metal.dark", 0.008)
+    p.box((0, -0.18, 1.04), (0.90, 0.36, 1.88), "pbr_painted_metal", 0.022, 3)
+    p.box((0, -0.18, 1.99), (0.94, 0.40, 0.05), "pbr_painted_metal.dark", 0.012)
+    for s in (-1, 1):
+        p.box((s * 0.215, -0.366, 1.02), (0.415, 0.020, 1.72), "pbr_painted_metal", 0.010, 3)
+        for i in range(6):
+            p.box((s * 0.215, -0.380, 0.30 + i * 0.045), (0.28, 0.012, 0.014), "pbr_painted_metal.dark", 0.0)
+        p.box((s * 0.045, -0.385, 1.05), (0.022, 0.030, 0.17), "pbr_metal", 0.005)
+        for z in (0.35, 1.0, 1.65):
+            p.cyl((s * 0.435, -0.372, z - 0.05), (s * 0.435, -0.372, z + 0.05), 0.012, "pbr_metal.dark", n=10)
+    p.box((-0.215, -0.380, 1.58), (0.27, 0.016, 0.17), "pbr_painted_metal.dark", 0.006)
+    p.box((0.215, -0.380, 1.62), (0.20, 0.012, 0.11), "pbr_hazard", 0.0)
+    for i in range(3):
+        p.cyl((-0.30 + i * 0.085, -0.388, 1.58), (-0.30 + i * 0.085, -0.398, 1.58), 0.020, "pbr_metal", n=14)
+        p.cyl((-0.30 + i * 0.085, -0.396, 1.58), (-0.30 + i * 0.085, -0.404, 1.58), 0.013, "emit_amber", n=12)
+    for x in (-0.28, -0.14, 0.02):  # conduits up the wall
+        p.cyl((x, -0.10, 2.0), (x, -0.10, 3.42), 0.026, "pbr_metal", n=14)
+        p.cyl((x, -0.10, 2.01), (x, -0.10, 2.06), 0.040, "pbr_metal.dark", n=14)
+        p.box((x, -0.06, 2.85), (0.09, 0.10, 0.03), "pbr_metal.dark", 0.004)
+    return p.build()
+
+
+def riser():  # pipes from floor to ceiling, 0.8 wide; back on the wall face, toward -Y (engine +Z)
+    p = Piece("kit_riser")
+    p.box((0, -0.17, 0.06), (0.84, 0.34, 0.12), "pbr_floor_concrete", 0.018, 2)
+    for x, r, mat in ((-0.26, 0.105, "pbr_painted_metal"), (0.04, 0.075, "pbr_metal"), (0.27, 0.060, "pbr_painted_metal.orange")):
+        y = -0.06 - r
+        p.cyl((x, y, 0.10), (x, y, 3.42), r, mat, n=22)
+        for z in (0.16, 1.62, 3.05):
+            p.cyl((x, y, z - 0.03), (x, y, z + 0.03), r + 0.030, "pbr_metal.dark", n=22)
+            for k in range(6):
+                a = math.radians(60 * k + 15)
+                p.cyl((x + math.cos(a) * (r + 0.016), y + math.sin(a) * (r + 0.016), z - 0.042), (x + math.cos(a) * (r + 0.016), y + math.sin(a) * (r + 0.016), z + 0.042), 0.008, "pbr_metal", n=6)
+    for z in (0.95, 2.35):
+        p.box((0, -0.030, z), (0.86, 0.05, 0.06), "pbr_metal.dark", 0.008)
+    p.cyl((0.04, -0.20, 1.18), (0.04, -0.33, 1.18), 0.016, "pbr_metal", n=10)
+    p.ring((0.04, -0.33, 1.18), (0, 1, 0), 0.105, 0.012, "pbr_painted_metal.orange", 28, 8)
+    for k in range(3):
+        a = math.radians(60 * k)
+        p.cyl((0.04 - 0.105 * math.cos(a), -0.33, 1.18 - 0.105 * math.sin(a)), (0.04 + 0.105 * math.cos(a), -0.33, 1.18 + 0.105 * math.sin(a)), 0.008, "pbr_painted_metal.orange", n=8)
+    p.cyl((-0.26, -0.27, 1.38), (-0.26, -0.29, 1.38), 0.060, "pbr_metal.dark", n=24)  # a gauge
+    p.cyl((-0.26, -0.288, 1.38), (-0.26, -0.294, 1.38), 0.050, "emit_dial", n=24)
+    p.box((-0.253, -0.297, 1.392), (0.006, 0.002, 0.045), "pbr_painted_metal.dark", 0.0)
+    return p.build()
+
+
+PIECES = dict(cabinet=cabinet, riser=riser, platform=platform, pedestal=pedestal, rail=rail, pad=pad, wall_a=wall_a, wall_narrow=wall_narrow, wall_b=wall_b, wall_light=wall_light, ceiling=ceiling, ceiling_light=ceiling_light,
               skylight=skylight, door_frame=door_frame, door=door, crate=crate, glove=glove,
               floor_tile=floor_tile, floor_hazard=floor_hazard, floor_grate=floor_grate, plate=plate)
 
