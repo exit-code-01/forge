@@ -851,8 +851,9 @@ def gate():
     for s in (-1, 1):
         P.box((s * 4.75, 0, -1.9), (0.9, 1.1, 3.9), CONC, 0.06)
         for k, (x, y, z, sx, sy, sz) in enumerate(((6.3, 0.2, 0.2, 1.9, 1.5, 3.9), (8.2, -0.3, -0.9, 2.3, 1.9, 4.4), (6.9, -0.9, -2.2, 1.8, 1.6, 2.8), (10.4, 0.4, -2.0, 2.4, 1.7, 3.6))):
-            P.blob((s * x, y * s, z), (sx, sy, sz), STONE, 11 * k + s, 0.42, 3, False)
-            P.blob((s * (x + 0.2), y * s, z + sz * 0.93), (sx * 0.55, sy * 0.55, 0.22), MOSS, k + s, 0.7, 2)
+            rock = P.blob((s * x, y * s, z), (sx, sy, sz), STONE, 11 * k + s, 0.42, 3, False)
+            top = max((v.co for v in rock.data.vertices), key=lambda v: v.z).copy()
+            P.blob(top - V(0, 0, 0.14), (sx * 0.26, sy * 0.26, 0.24), MOSS, k + s, 0.5, 2)
     P.box((0, 0, 0.012), (8.7, 0.05, 0.02), STEEL, 0.004)
     for i in range(30):
         s = r.choice((-1, 1))
@@ -1304,15 +1305,32 @@ def glasshouse_panes():
 
 
 def sack(P, c, s, seed, mat=SACK, open_top=False):
+    """A filled sack: square in the belly, slumped, pinched flat at a sewn top or rolled open."""
+    rnd = random.Random(seed)
     c = V(*c)
-    P.blob(c + V(0, 0, s[2] * 0.9), (s[0], s[1], s[2]), mat, seed, 0.18, 2)
-    top = c + V(0, 0, s[2] * 1.82)
-    if open_top:
-        P.ring(top - V(0, 0, 0.05), (0, 0, 1), s[0] * 0.55, 0.028, mat, 14, 5)
-        P.blob(top - V(0, 0, 0.07), (s[0] * 0.55, s[1] * 0.55, 0.07), SOIL, seed + 1, 0.35, 2)
+    w, d, h = s[0], s[1], s[2] * 2.0
+    n = 20
+    turn = rz(rnd.uniform(-25, 25))
+    lean = V(rnd.uniform(-0.04, 0.04), rnd.uniform(-0.04, 0.04), 0)
+    shape = [(0.0, 0.82, 0.82), (0.06, 1.02, 1.04), (0.28, 1.08, 1.12), (0.55, 0.98, 0.98), (0.78, 0.9, 0.82)]
+    shape += [(0.88, 0.84, 0.74)] if open_top else [(0.9, 0.9, 0.45), (1.0, 0.98, 0.07)]
+    verts = []
+    for z, kx, ky in shape:
+        for i in range(n):
+            t = 2 * math.pi * i / n
+            x, y = (math.copysign(abs(f) ** 0.6, f) for f in (math.cos(t), math.sin(t)))
+            k = 1.0 + 0.07 * noise.noise(V(math.cos(t) * 2, math.sin(t) * 2, z * 3 + seed))
+            verts.append(c + turn @ V(x * w * kx * k, y * d * ky * k, z * h * (1 + 0.03 * math.sin(3 * t + seed))) + lean * z)
+    m = len(shape)
+    P.raw(verts, [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(m - 1) for i in range(n)] + [tuple(range(n))[::-1]], mat, True)
+    last = verts[-n:]
+    if open_top:  # the mouth rolled down, dark soil in it
+        P.tube(last, 0.028, mat, 6, True)
+        top = c + V(0, 0, 0.84 * h) + lean
+        P.raw([top + (v - top) * 0.97 - V(0, 0, 0.02) for v in last] + [top + V(0.02, -0.01, 0.06)], [(i, (i + 1) % n, n) for i in range(n)], SOIL)
     else:
-        P.cyl(top - V(0, 0, 0.05), top + V(0, 0, 0.07), s[0] * 0.16, mat, r2=s[0] * 0.34, n=8)
-        P.ring(top - V(0, 0, 0.02), (0, 0, 1), s[0] * 0.19, 0.01, TIMBER, 10, 4)
+        P.raw(last, [tuple(range(n))], mat)
+        P.tube([last[i] + V(0, 0, 0.006) for i in (5, 0, 15)], 0.007, TIMBER, 4)
 
 
 def potting():
@@ -1514,7 +1532,7 @@ def lookout():
     for sx in (-1, 1):
         for sy in (-1, 1):
             P.cyl((sx * 1.25, sy * 1.25, -0.45), (sx * 0.85, sy * 0.85, 3.4), 0.1, LOG, n=9)
-            P.cyl((sx * 0.85, sy * 0.85, 3.4), (sx * 0.85, sy * 0.85, 4.8), 0.07, LOG, n=8)
+            P.cyl((sx * 0.85, sy * 0.85, 3.4), (sx * 0.85, sy * 0.85, 4.6), 0.07, LOG, n=8)
     for i, (a, b) in enumerate((((-1, -1), (1, -1)), ((1, -1), (1, 1)), ((1, 1), (-1, 1)), ((-1, 1), (-1, -1)))):
         def at(q, z):
             k = 1.25 - 0.4 * (z + 0.45) / 3.85
@@ -1528,18 +1546,18 @@ def lookout():
     for s in (-1, 1):
         x = s * 0.95
         for i in range(10):
-            P.box((x, -0.86 + i * 0.19, 3.9 + r.uniform(-0.02, 0.02)), (0.035, 0.18, 0.98), BOARD, 0)
+            P.box((x, -0.86 + i * 0.19, 3.83 + r.uniform(-0.02, 0.02)), (0.035, 0.18, 0.84), BOARD, 0)
     for i in range(10):
-        P.box((-0.86 + i * 0.19, 0.95, 3.9 + r.uniform(-0.02, 0.02)), (0.18, 0.035, 0.98), BOARD, 0)
+        P.box((-0.86 + i * 0.19, 0.95, 3.83 + r.uniform(-0.02, 0.02)), (0.18, 0.035, 0.84), BOARD, 0)
     for i in range(3):
-        P.box((-0.66 + i * 0.2 if i < 2 else 0.66, -0.95, 3.9), (0.18, 0.035, 0.98), BOARD, 0)
+        P.box((-0.66 + i * 0.2 if i < 2 else 0.66, -0.95, 3.83), (0.18, 0.035, 0.84), BOARD, 0)
     P.box((0, 0.5, 3.82), (1.6, 0.34, 0.05), PALE, 0.008)
     for x in (-0.7, 0.7):
         P.box((x, 0.5, 3.6), (0.07, 0.3, 0.4), TIMBER, 0.006)
     d = V(0, 1, -0.2).normalized()
-    st.corrugated(P, V(-1.2, -1.2, 5.02), (1, 0, 0), d, 2.4, 2.45, SHEET, 0.22, 0.022)
+    st.corrugated(P, V(-1.2, -1.2, 4.78), (1, 0, 0), d, 2.4, 2.45, SHEET, 0.22, 0.022)
     for y in (-0.85, 0.85):
-        P.box((0, y, 4.78 - (y + 0.85) * 0.2), (2.1, 0.08, 0.08), TIMBER, 0.008)
+        P.box((0, y, 4.55 - (y + 0.85) * 0.2), (2.1, 0.08, 0.08), TIMBER, 0.008)
     # the ladder: its lower rungs gone
     for s in (-0.28, 0.28):
         P.cyl((s, -1.75, -0.2), (s, -1.02, 3.5), 0.042, PALE, n=7)
@@ -1643,7 +1661,7 @@ PIECES = dict(hall=hall, hall_glass=hall_glass, stove=stove, chair=chair, chest=
 def main(out, names):
     os.makedirs(out, exist_ok=True)
     if not names or "mill" in names:
-        brick_texture(os.path.join(out, "..", "textures", "pbr", "pbr_wp_brick.jpg"))
+        brick_texture(os.path.abspath(os.path.join(out, "..", "textures", "pbr", "pbr_wp_brick.jpg")))
     for n in names or PIECES:
         ob = PIECES[n]()
         ob.data.calc_loop_triangles()
