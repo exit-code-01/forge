@@ -2691,7 +2691,7 @@ function onUpdate(dt)
     if PACK then
         pp = forge.player.position()
         PACK.update(dt, pp)
-        BOOK.update(dt, pp)
+        if BOOK then BOOK.update(dt, pp) end
         CAPSULE.update(dt, pp)
     end
 

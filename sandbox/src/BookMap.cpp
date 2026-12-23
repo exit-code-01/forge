@@ -176,8 +176,8 @@ void glyph(ImDrawList* d, const std::string& kind, ImVec2 p, ImU32 ink, ImU32 da
 
 const char* markName(const std::string& kind) {
     return kind == "tube"        ? "tube"
-           : kind == "tube_free" ? "empty tube"
-           : kind == "body"      ? "a body"
+           : kind == "tube_free" ? "capsule, open"
+           : kind == "body"      ? "your things"
            : kind == "person"    ? "someone"
            : kind == "pin"       ? "your pin"
                                  : "where to";
@@ -504,7 +504,7 @@ void Book::drawSheet(ImDrawList* d, const Rect& r, Sheet& s) {
         if (shown <= 0.0f) {
             continue;
         }
-        const float tall = std::clamp(n.size * grow, 8.0f, 34.0f);
+        const float tall = std::clamp((7.0f + 2.5f * n.size) * grow, 8.0f, 34.0f); // size 1 to 3
         const ImVec2 at = screen(s.flat(n.x, n.z));
         const float w = width(m_ui.semibold(), tall, n.words, tall * 0.18f);
         ImVec2 p{at.x - w * 0.5f, at.y - tall * 0.5f};
@@ -660,6 +660,28 @@ void Book::mapPage(ImDrawList* d, const Rect& r) {
             }
         }
         if (m_shownSheet != m_view.sheet) {
+            // It opens on what one has seen, not on a sheet full of mist.
+            ImVec2 lo = size;
+            ImVec2 hi{0.0f, 0.0f};
+            for (size_t i = 0; i < s->fog.size(); ++i) {
+                if (s->fog[i] != '1') {
+                    continue;
+                }
+                const auto col = static_cast<float>(i % static_cast<size_t>(s->cols));
+                const auto row = static_cast<float>(i / static_cast<size_t>(s->cols));
+                const ImVec2 at =
+                    s->flat(s->x0 + (col + 0.5f) * s->cell, s->z0 + (row + 0.5f) * s->cell);
+                lo = {std::min(lo.x, at.x), std::min(lo.y, at.y)};
+                hi = {std::max(hi.x, at.x), std::max(hi.y, at.y)};
+            }
+            if (hi.x > lo.x && hi.y > lo.y) {
+                const float fit = std::min(r.w / size.x, r.h / size.y) * 0.94f;
+                const float pad = 2.0f * s->cell;
+                s->zoom = std::clamp(std::min(r.w / (fit * (hi.x - lo.x + pad)),
+                                              r.h / (fit * (hi.y - lo.y + pad))),
+                                     1.0f, 3.0f);
+                s->centre = {(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f};
+            }
             m_shownSheet = m_view.sheet;
             m_drawT = 0.0f;
         } else {

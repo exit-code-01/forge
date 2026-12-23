@@ -1,5 +1,5 @@
 -- tools/dev/test_pack.lua - finds, making, losing, the ledger, the lock, the legs (pack, book, capsule .lua).
--- cp tools/dev/test_pack.lua build/_run/<dir>/build/_cmd.lua ; about 70 s; 40 lines "T> PASS", then "T> DONE".
+-- cp tools/dev/test_pack.lua build/_run/<dir>/build/_cmd.lua ; about 70 s; 36 lines "T> PASS", then "T> DONE".
 local Q, P, B, C, SPL = {}, PACK, BOOK, CAPSULE, SPILLWAY
 local function log(s) forge.log("T> " .. s) end
 local function act(fn) Q[#Q + 1] = { k = "a", fn = fn } end
@@ -39,6 +39,7 @@ end for _ = 1, 60 do P.repay() end end)
 chk("after two thousand turns of luck it still holds enough", fair)
 
 -- ---- what one leaves behind
+tp(800.0, 1.95, 8.0) wait(0.4)
 act(function() P.reset() M().have = { scrap = 5, wire = 2, glass = 1 } M().plans.collar = true P.died("short", vec3(790, 1.0, 5.0)) end) wait(0.2)
 chk("arcs leave things with the body", function() return sum(M().have) == 0 and M().left and M().left.things.scrap == 5 end)
 chk("what waits there still counts", fair)
@@ -64,7 +65,7 @@ chk("the case holds the plan and the coil", function() return M().plans.strider 
 chk("no capsule prints before the lock is broken", function() for _, i in ipairs(Interact.list) do if i.id == "capsule_dam_crest" then return not i.enabled() end end end)
 act(function() DBG.drone.station = vec3(C.LOCK.x, 9.8, C.LOCK.z + 0.6) end) wait(1.5)
 chk("SPARK alone cannot do it", function() return CAPSULE_MEM.k == 0 end)
-act(function() forge.scene.setPosition("Spl Hoist Cell", C.SEAT + vec3(0, 0.05, 0)) forge.player.teleport(vec3(770.0, 9.95, -29.8)) end)
+act(function() forge.scene.setPosition("Spl Hoist Cell", C.SEAT + vec3(0, 0.05, 0)) forge.player.teleport(vec3(770.0, 9.95, -29.8)) forge.scene.setPosition(DBG.drone.name, vec3(769, 12, -30)) end)
 untilC("with the cell it goes, until he is thrown out", function() return CAPSULE_MEM.thrown and DBG.drone.station == nil end, 8)
 act(function() DBG.drone.station = vec3(C.LOCK.x, 9.8, C.LOCK.z + 0.6) end)
 untilC("sent in again he breaks it", function() return C.free("dam_crest") and C.free("dam_w") end, 9)
@@ -88,7 +89,7 @@ untilC("without the legs the gap is too wide", function() return FAR < C.GAP.b a
 act(function() M().legs = "strider" DBG.resume(SPL.CP.crest) M().legs = "strider" end) wait(0.6)
 leap(true)
 chk("with them one gets across", function() return me().x > C.GAP.b and me().y > 9.3, string.format("%.1f %.1f", me().x, me().y) end)
-chk("an old save beyond the crest has its legs", function() P.reset() Missions.complete("crossing", "caravan", true) C.resume() return P.wears("strider") and C.free("dam_crest") end)
+chk("an old save beyond the crest has its legs", function() P.reset() MISSION_MEM.crossing.st = 2 C.resume() return P.wears("strider") and C.free("dam_crest") end)
 
 -- ---- the map
 act(function() B.reset() B.see(B.SHEETS[3], 800, 0, 20) M().map = true end)

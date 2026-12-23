@@ -167,6 +167,9 @@ constexpr Control kControls[] = {
     {"park", "drone: come back", "Q", "Y"},
     {"send", "drone: go there  (hold to look first)", "F", "RB"},
     {"use", "use", "E", "X"},
+    {"dash", "burst", "C", "B"},
+    {"map", "the map", "M", "VIEW"},
+    {"book", "body and things", "TAB", "VIEW"},
     {"respawn", "start this room again", "R", "VIEW"},
     {"pause", "pause", "ESC", "MENU"},
 };

@@ -294,9 +294,9 @@ local function buildGround()
     blk("Spl Cliff E2", 853, 872, -4, 10, -20, 50, "concrete", ROCK)
     -- the dam is spl_dam (tools/blender/build_dam.py), an arch in front of and over this core
     -- (between x 822 and 830.5 the crest has given way, down into the lake)
-    blk("Spl Dam", 760, 821.8, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
-    blk("Spl Dam E", 830.7, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
-    blk("Spl Dam Low", 821.8, 830.7, -4, 7.2, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Dam", 760, 821, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Dam E", 832, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Dam Low", 821, 832, -4, 7.2, -34.3, -31.2, "concrete", CONC2)
     waterSlab("Spl Breach Water", 821.9, 830.6, -33.6, -28.75, 8.6)
     blk("Spl Terrace", 840.5, 864, -4, 8.6, -36, -26, "concrete", ROCK) -- under the rock
     waterSlab("Spl Reservoir", 754, 868, -180, -33.6, 8.6)

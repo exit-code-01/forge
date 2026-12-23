@@ -10,7 +10,7 @@ local C = CAPSULE
 local none, ONE = vec3(0, 0, 0), vec3(1, 1, 1)
 local TUBE = "dam_crest"
 C.LOCK = vec3(768.15, 9.0, -32.75)
-C.SEAT = vec3(767.35, 9.36, -32.70)
+C.SEAT = C.LOCK + vec3(0.32, 0.42, 0.0) -- the cradle beside it
 C.CELL = vec3(786.4, 9.40, -32.55)
 C.CASE = vec3(817.2, 9.0, -32.75)
 C.GAP = { a = 822.0, b = 830.5 }
@@ -31,12 +31,12 @@ function C.build()
     local function put(name, model, at, opts) forge.scene.spawn(name, at, ONE, none, "", false, model, opts or {}) end
     put("Tube Lock", "tube_lock", C.LOCK)
     put("Tube Lock Eye", "tube_lock_eye", C.LOCK, { shadow = false })
-    forge.scene.spawn("Tube Lock Col", vec3(C.LOCK.x, C.LOCK.y + 0.4, C.LOCK.z), vec3(0.001, 0.001, 0.001), vec3(0.28, 0.4, 0.18), "metal", false)
-    forge.scene.spawn("Tube Lock Seat", vec3(C.SEAT.x, 9.012, C.SEAT.z), vec3(0.56, 0.02, 0.56), none, "metal_orange", false)
+    forge.scene.spawn("Tube Lock Col", vec3(C.LOCK.x - 0.30, C.LOCK.y + 0.45, C.LOCK.z), vec3(0.001, 0.001, 0.001), vec3(0.24, 0.45, 0.24), "metal", false)
+    forge.scene.spawn("Tube Lock Seat", vec3(C.SEAT.x, C.LOCK.y + 0.070, C.SEAT.z), vec3(0.44, 0.012, 0.44), none, "metal_orange", false)
     forge.scene.spawn(CELL, C.CELL, vec3(0.5, 0.7, 0.5), vec3(0.25, 0.35, 0.25), "metal_yellow", true, "battery", { lockRotation = true })
     forge.scene.setEmissive(CELL, vec3(0.3, 0.9, 1.6))
     put("Plan Case", "itm_case", C.CASE)
-    put("Plan Case Lid", "itm_case_lid", C.CASE)
+    put("Plan Case Lid", "itm_case_lid", C.CASE + vec3(0, 0.38, -0.30)) -- (its hinge)
     put("Plan Tube", "itm_plan", C.CASE, { shadow = false })
     put("Plan Coil", "itm_heart_legs", C.CASE, { shadow = false })
     put("Plan Coil Glow", "itm_heart_legs_glow", C.CASE, { shadow = false })
@@ -56,10 +56,12 @@ function C.build()
 end
 
 local function dress() -- what is in the case, and the lid
-    local open, there = PACK.mem().plans.strider, C.CASE
+    local open = PACK.mem().plans.strider
     M().lid = open and 1.0 or 0.0
-    forge.scene.setRotation("Plan Case Lid", vec3(open and -112 or 0, 0, 0))
-    for _, n in ipairs({ "Plan Tube", "Plan Coil", "Plan Coil Glow" }) do forge.scene.setPosition(n, open and vec3(0, -80, 0) or there) end
+    forge.scene.setRotation("Plan Case Lid", vec3(open and -105 or 0, 0, 0))
+    for n, off in pairs({ ["Plan Tube"] = vec3(-0.155, 0.20, -0.02), ["Plan Coil"] = vec3(0.33, 0.19, 0.0), ["Plan Coil Glow"] = vec3(0.33, 0.19, 0.0) }) do
+        forge.scene.setPosition(n, open and vec3(0, -80, 0) or C.CASE + off) -- in their places in the foam
+    end
 end
 function C.show()
     if not C.built then return end
@@ -80,6 +82,7 @@ local function sparkIn() -- SPARK sits at the cut
     local d = VAULT.drone
     if not d.station then return false end
     local s = d.station
+    if (forge.scene.getPosition(d.name) - s):length() > 0.6 then return false end -- (still on his way)
     return (s.x - C.LOCK.x) ^ 2 + (s.z - C.LOCK.z) ^ 2 < 3.2 and math.abs(s.y - C.LOCK.y - 0.8) < 1.9
 end
 function C.setFree() -- the lock on one line of the dam: its three tubes hang on it
@@ -136,10 +139,11 @@ function C.stepIn(key, part)
     local e, look = vec3(pp.x, pp.y + 0.65, pp.z), forge.player.look()
     if forge.player.holding() then forge.player.drop() end
     forge.player.teleport(to)
-    forge.player.set_yaw(math.deg(math.atan(fx, -fz)), 0)
+    local ahead = key == "dam_crest" and vec3(1, 0, 0) or vec3(fx, 0, fz) -- (along the crest: that is where they are needed)
+    forge.player.set_yaw(math.deg(math.atan(ahead.x, -ahead.z)), 0)
     local shut, made, out = 1.3, 5.2, 7.0
-    local side = vec3(T.x + fx * 2.7 - fz * 0.9, T.y + 1.35, T.z + fz * 2.7 + fx * 0.9)
-    local wake = REBORN.waking(t, to, vec3(fx, 0, fz), vec3(2.0, 5.5, 14.0))
+    local side = vec3(T.x + fx * 3.0 - fz * 1.0, T.y + 1.15, T.z + fz * 3.0 + fx * 1.0)
+    local wake = REBORN.waking(t, to, ahead, vec3(2.0, 5.5, 14.0))
     forge.scene.setRotation(new, vec3(0, t.yaw + 180, 0))
     local scene = { bars = 0.55, shots = { { t = out, from = e, to = e, a = T } },
         cues = {
@@ -167,7 +171,7 @@ function C.stepIn(key, part)
                 forge.render.light("capsule", vec3(T.x + fx * 0.75, T.y + 0.3 + 1.9 * up, T.z + fz * 0.75), vec3(5, 11, 24) * (0.5 + 0.5 * math.sin(s * 31) ^ 2) * (1 - 0.6 * k), 5.5)
                 if math.random() < 0.6 and up < 1 then forge.fx.burst(vec3(T.x + (math.random() - 0.5) * 0.7, T.y + 0.25, T.z + (math.random() - 0.5) * 0.7), 2, vec3(1.0, 2.6, 6.5)) end
                 local a = 0.5 * k
-                forge.camera.shot(vec3(side.x + a * fz, side.y - 0.55 + 0.75 * up, side.z - a * fx), vec3(T.x, T.y + 0.55 + 0.75 * up, T.z), 46)
+                forge.camera.shot(vec3(side.x + a * fz, side.y - 0.55 + 0.35 * up, side.z - a * fx), vec3(T.x, T.y + 0.45 + 0.42 * up, T.z), 48)
             else
                 forge.scene.setPosition(new, vec3(0, -80, 0))
                 forge.render.clear_light("capsule")
@@ -236,7 +240,7 @@ function C.update(dt, pp)
     if m.opening then -- the lid, then one takes what is in it
         m.opening = m.opening + dt
         local k = math.min(m.opening / 0.9, 1)
-        forge.scene.setRotation("Plan Case Lid", vec3(-112 * k * k * (3 - 2 * k), 0, 0))
+        forge.scene.setRotation("Plan Case Lid", vec3(-105 * k * k * (3 - 2 * k), 0, 0))
         if m.opening > 1.7 then
             m.opening = nil
             dress()
@@ -267,6 +271,7 @@ end
 -- An old save that is past the crest already: whoever has met Bram has crossed somehow.
 function C.resume()
     local m = PACK.mem()
+    if Missions.status("signal") > 0 then m.map = true end
     if Missions.status("crossing") == 2 and not m.made.strider then
         m.plans.strider, m.hearts.coil, m.made.strider, m.legs = true, true, true, "strider"
         C.setFree()

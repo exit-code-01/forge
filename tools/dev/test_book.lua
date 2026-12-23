@@ -11,7 +11,8 @@ local function state() return forge.hud.book_state() end
 local function is(s) return function() return state() == s, state() end end
 
 local F = { may = true, broken = false, close = false, pages = { "map", "body", "things", "store" }, asked = {}, acts = {} }
-BOOK = {
+local REAL = BOOK -- (the game goes on calling the rest of it)
+BOOK = setmetatable({
     may = function() return F.may end,
     view = function(page)
         if F.broken then error("broken on purpose") end
@@ -29,7 +30,7 @@ BOOK = {
         F.acts[#F.acts + 1] = a .. " " .. id
         if F.close then return "close" end
     end,
-}
+}, { __index = REAL })
 local function last() return F.acts[#F.acts] end
 
 wait(1.5)

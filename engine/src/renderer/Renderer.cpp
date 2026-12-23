@@ -106,7 +106,7 @@ constexpr uint32_t kMaxTextures = Renderer::kMaxTextures;
 // draws into DrawRefs, one run per (pipeline, material, mesh), and each run is
 // one instanced draw.
 constexpr uint32_t kMaxInstances = 8192;
-constexpr uint32_t kMaxMaterials = 2 * kMaxTextures; // one per texture, and as many named
+constexpr uint32_t kMaxMaterials = 4 * kMaxTextures; // one per texture, and three times as many named
 // Each cascade, the prepass, the scene (see-through items twice), the motion pass and
 // each tile of the lamps' shadows may draw every instance once.
 constexpr uint32_t kMaxDrawRefs =

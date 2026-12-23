@@ -76,15 +76,20 @@ function SPILLWAY_DRESS(K)
     put("spl_hall", 800, 0, 0, 0, 1, "mesh")
     forge.scene.spawn("Dress Hall Panes", vec3(800, 0, 0), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_hall_panes") -- they glow once the runner turns
     put("spl_stains", 800, 0, 0, 0, 1)
-    for i = 0, 9 do -- over the low parapet there are rails: nobody falls off the crest
-        local function z(x) return -28.0 - 2.4 * math.max(0, 1 - ((x - 800) / 37) ^ 2) + 0.13 end
-        local x0, x1 = 764.2 + i * 7.58, 764.2 + (i + 1) * 7.58
+    -- over the low parapet there are rails: nobody falls off the crest. Where it has given way (x 822 to
+    -- 830.5) a wall over the ridge that is left: one does not edge past on it.
+    local function edge(x0, x1, off, y, half, thick)
+        local function z(x) return -28.0 - 2.4 * math.max(0, 1 - ((x - 800) / 37) ^ 2) + off end
         local dz = z(x1) - z(x0)
         n = n + 1
-        forge.scene.spawn("Dress Col spl " .. n, vec3((x0 + x1) / 2, 10.4, (z(x0) + z(x1)) / 2), vec3(0.001, 0.001, 0.001),
-                          vec3(math.sqrt((x1 - x0) ^ 2 + dz * dz) / 2, 1.4, 0.08), "metal", false, nil,
+        forge.scene.spawn("Dress Col spl " .. n, vec3((x0 + x1) / 2, y, (z(x0) + z(x1)) / 2), vec3(0.001, 0.001, 0.001),
+                          vec3(math.sqrt((x1 - x0) ^ 2 + dz * dz) / 2, half, thick), "metal", false, nil,
                           { yaw = -math.deg(math.atan(dz, x1 - x0)) })
     end
+    for i = 0, 6 do edge(764.2 + i * 8.115, 764.2 + (i + 1) * 8.115, 0.13, 10.4, 1.4, 0.08) end
+    edge(831.0, 840.0, 0.13, 10.4, 1.4, 0.08)
+    edge(821.6, 826.2, 0.0, 10.3, 1.6, 0.45)
+    edge(826.2, 830.9, 0.0, 10.3, 1.6, 0.45)
     for _, p in ipairs({ { 816.0, -23.8 }, { 836.0, -23.8 }, { 816.0, -9.0 }, { 836.0, -9.0 } }) do
         put("spl_pier", p[1], GY, p[2], 0, 1.0, { 0.46, 3.0, 0.46, 3.0 })
     end
