@@ -16,6 +16,7 @@ import sys
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -114,6 +115,151 @@ JOINTS = [768.0, 780.5, 794.4, 805.6, 817.0, 826.5, 834.0]
 LIFTS = [-2.4, -0.6, 1.2, 2.8, 4.4, 5.9, 8.4]
 
 
+# ---- the breach: between x 822 and 830.5 the crest has gone into the lake ---------------------------------
+BREACH = (822.0, 830.5)  # nothing above the water comes in further than this
+BITE = ([0.25, 0.0, 0.6, 0.35, 0.95, 0.2, 0.55, 0.05, 0.4], [0.1, 0.7, 0.3, 0.0, 0.45, 0.9, 0.15, 0.5, 0.2])
+RAGS = [k / 24 for k in range(25)]  # across the crest, valley side to lake side
+CUT_L, CUT_R = 820.02, 832.0  # the last whole columns of the deck
+
+
+def bite(side, t):
+    """The broken edge of the deck at t across it; side 0 the west end, 1 the east."""
+    x = float(np.interp(t, np.linspace(0, 1, len(BITE[side])), BITE[side])) + (0.07 * abs(math.sin(31.0 * t + side)))
+    return BREACH[0] - x if side == 0 else BREACH[1] + x
+
+
+def crown(t):  # the deck's height across, as the whole deck has it (five facets)
+    return float(np.interp(t, [j / 5 for j in range(6)], [9.0 + 0.035 * math.sin(math.pi * j / 5) - 0.035 for j in range(6)]))
+
+
+def toward(p, q, want, mat):
+    """Faces q (indices into p, engine coordinates) wound so that they look along `want`."""
+    a, b, c = (Vector(p[i]) for i in q[:3])
+    return q if (b - a).cross(c - a).dot(Vector(want)) > 0 else q[::-1]
+
+
+def patch(p, rows, want, mat, sharp=30):
+    """A surface through rows of engine points."""
+    m = len(rows[0])
+    pts = [v for row in rows for v in row]
+    faces = [toward(pts, (i * m + j, (i + 1) * m + j, (i + 1) * m + j + 1, i * m + j + 1), want, mat)
+             for i in range(len(rows) - 1) for j in range(m - 1)]
+    return p.raw(pts, faces, mat, sharp)
+
+
+def breach(p, surf):
+    """What is left round the gap (spl_dam, so all of it is solid); surf(x, y) is the valley face."""
+    r = random.Random(77)
+    for side, inward in ((0, -1.0), (1, 1.0)):  # inward: from the gap into the whole dam
+        x_cut = CUT_L if side == 0 else CUT_R
+        edge = [bite(side, t) for t in RAGS]
+        zz = lambda x, t: face(x, 9.0) + 0.30 + (back(x) - face(x, 9.0) - 0.30) * t
+        # the deck, out to its torn edge
+        patch(p, [[(x, crown(t), zz(x, t)) for x, t in zip(edge, RAGS)], [(x_cut, crown(t), zz(x_cut, t)) for t in RAGS]], (0, 1, 0), DAM)
+        # the broken end: the deck slab's lip, a hollow under it, the older lifts below, rubble at the water's bed
+        bands = [(6.3, -0.30), (6.95, -0.55), (7.35, 0.05), (7.75, 0.45), (7.95, -0.05), (8.30, 0.02), (8.45, 0.10), (8.52, 0.42), (8.64, 0.38), (8.68, 0.02), (None, 0.0)]
+        rows = []
+        for y, off in bands:
+            row = []
+            for k, t in enumerate(RAGS):
+                top = y is None
+                yy = crown(t) if top else y + (r.uniform(-0.07, 0.07) if y < 8.4 else 0.0)
+                d = 0.0 if top else off + r.uniform(-0.14, 0.14)
+                if not top and yy > 8.45:
+                    d = max(d, 0.0)  # above the water nothing reaches into the gap
+                x = edge[k] + inward * d
+                z0 = face(x, 9.0) + 0.30 if yy > 8.66 else face(x, yy) - 0.06
+                row.append((x, yy, z0 + (back(x) + 0.04 - z0) * t))
+            rows.append(row)
+        patch(p, rows[:7], (-inward, 0, 0), WET, 25)
+        patch(p, rows[6:], (-inward, 0, 0), DAM, 25)
+        for y, t, reach, w in ((8.20, 0.22, 0.55, 1.3), (7.85, 0.66, 0.85, 1.8), (8.28, 0.83, 0.35, 0.8)):  # slab ends that stick out, under 8.45
+            x = bite(side, t) - inward * (reach - 0.45)
+            z = face(x, 9.0) + (back(x) - face(x, 9.0)) * t
+            tilt = Matrix.Rotation(inward * math.radians(r.uniform(-9, -3)), 3, "Y") @ Matrix.Rotation(math.radians(r.uniform(-12, 12)), 3, "Z")
+            p.box(E(x, y - 0.06, z), (0.9, w, 0.16), DAM, 0.025, 1, tilt)
+        # the lake's face, out to the break
+        a = x_cut if side == 0 else bite(side, 1.0)
+        b = bite(side, 1.0) if side == 0 else x_cut
+        xs = [a + (b - a) * i / 4 for i in range(5)]
+        patch(p, [[(x, y, back(x)) for y in (6.6, 7.6, 8.3, 8.62)] + [(x, crown(1.0), back(x))] for x in xs], (0, 0, -1), DAM)
+    # the valley face stands to 8.75, broken to a thin ridge: the water leans on it
+    x0, x1 = bite(0, 0.0) - 0.5, bite(1, 0.0) + 0.5
+    n = 44
+    rows = [[] for _ in range(6)]
+    for i in range(n + 1):
+        x = x0 + (x1 - x0) * i / n
+        top = 8.75 - 0.09 * abs(math.sin(x * 4.7) * math.sin(x * 1.9 + 1.0))
+        z = surf(x, 8.62)
+        for row, (y, dz) in zip(rows, ((8.62, 0.0), (top, -0.015), (top - 0.012, -0.045), (8.40, -0.16), (7.40, -0.36), (6.60, -0.42))):
+            row.append((x, y, z + dz))
+    patch(p, rows[0:2], (0, 0, 1), DAM)
+    patch(p, rows[1:3], (0, 1, 0), DAM)
+    patch(p, rows[2:], (0, 0, -1), WET, 40)
+    # the bed of the gap: broken concrete well under the water, the lake's low sill behind it
+    nx, nz = 26, 14
+    bed = []
+    for i in range(nx + 1):
+        x = BREACH[0] - 1.3 + (BREACH[1] - BREACH[0] + 2.6) * i / nx
+        a, b = face(x, 7.0) - 0.30, back(x)
+        col = []
+        for j in range(nz + 1):
+            y = 6.85 + r.uniform(-0.25, 0.25) + 0.15 * math.sin(x * 1.3 + j * 0.9)
+            col.append((x, y if 0 < j < nz else 6.6, a + (b - a) * j / nz))
+        bed.append(col)
+    patch(p, bed, (0, 1, 0), WET, 25)
+    for k in range(34):  # lumps of it, none above 7.4
+        x, t = r.uniform(BREACH[0] - 0.3, BREACH[1] + 0.3), r.uniform(0.1, 0.95)
+        size = r.uniform(0.25, 0.8)
+        rot = Matrix.Rotation(r.uniform(0, 3.14), 3, "Z") @ Matrix.Rotation(r.uniform(-0.4, 0.4), 3, "X")
+        p.box(E(x, 7.30 - size * 0.55, face(x, 7.0) + (back(x) - face(x, 7.0)) * t), (size, size * r.uniform(0.6, 1.1), size * r.uniform(0.3, 0.55)),
+              DAM if k % 3 else WET, 0.05, 1, rot)
+    # a whole piece of the deck lies on the bed, kerb and all
+    tilt = Matrix.Rotation(math.radians(-5), 3, "Y") @ Matrix.Rotation(math.radians(14), 3, "Z")
+    mid = E(826.4, 6.98, face(826.4, 9.0) - 3.7)
+    p.box(mid, (3.3, 3.9, 0.30), DAM, 0.05, 1, tilt)
+    p.box(mid + tilt @ Vector((0, 1.78, 0.19)), (3.2, 0.34, 0.12), DAM, 0.03, 1, tilt)
+    # a length of the lake parapet hangs from the west end, its foot in the water
+    hang = Matrix.Rotation(math.radians(56), 3, "Y") @ Matrix.Rotation(math.radians(4), 3, "Z")
+    x = BREACH[0] + 0.35
+    p.box(E(x, 7.45, back(x) + 0.22), (1.75, 0.34, 0.90), DAM, 0.04, 1, hang)
+    p.box(E(x, 7.45, back(x) + 0.22) + hang @ Vector((-0.05, 0, 0.50)), (1.55, 0.46, 0.13), DAM, 0.03, 1, hang)
+    # the crack the face is weeping from
+    crack = [(826.55, 8.73), (826.38, 8.45), (826.52, 8.20), (826.30, 7.95), (826.42, 7.66), (826.28, 7.42)]
+    for (ax, ay), (bx, by) in zip(crack, crack[1:]):
+        w = 0.012 + 0.018 * (ay - 7.4) / 1.3
+        patch(p, [[(ax - w, ay, surf(ax - w, ay) + 0.022), (ax + w, ay, surf(ax + w, ay) + 0.022)],
+                  [(bx - w, by, surf(bx - w, by) + 0.022), (bx + w, by, surf(bx + w, by) + 0.022)]], (0, 0, 1), "spl_dark")
+    stain = [(8.20, 0.05, 0.04), (7.70, 0.16, 0.20), (7.00, 0.24, 0.42), (6.10, 0.30, 0.40), (5.20, 0.16, 0.22), (4.30, 0.05, 0.06)]
+    patch(p, [[(826.4 - a + (a + b) * k / 4, y, surf(826.4 - a + (a + b) * k / 4, y) + 0.015) for k in range(5)] for y, a, b in stain], (0, 0, 1), WET)
+
+
+def rebar(p):
+    """Bent steel out of both broken ends, and the rail twisted out over the water (spl_dam_works: only to look at)."""
+    r = random.Random(5)
+    for side, inward in ((0, -1.0), (1, 1.0)):
+        for k in range(19):
+            t = (k + 0.5 + r.uniform(-0.25, 0.25)) / 19
+            y = (8.76, 8.14, 7.72)[k % 3]
+            x = bite(side, t) + inward * 0.25
+            z = face(x, 9.0) + (back(x) - face(x, 9.0)) * t
+            out = -inward * r.uniform(0.35, 0.60 if y > 8.45 else 1.0)
+            a = E(x, y, z)
+            b = E(x + out * 0.8, y + r.uniform(-0.04, 0.06), z + r.uniform(-0.08, 0.08))
+            c = E(x + out, y - r.uniform(0.05, 0.45), z + r.uniform(-0.25, 0.25))
+            p.cyl(a, b, 0.014, RUST, n=6)
+            p.cyl(b, c, 0.014, RUST, n=6)
+    f = lambda x: face(x, 9.0) + 0.13
+    x = 821.0
+    for h, r_, tail in ((0.62, 0.026, [(822.2, 9.86, -0.16), (823.0, 9.35, -0.62), (823.5, 8.70, -0.95), (823.3, 8.05, -1.35)]),
+                        (0.335, 0.018, [(821.9, 9.66, -0.05), (822.4, 9.20, -0.20), (822.5, 8.60, -0.22)])):
+        pts = [(x, 9.5 + h, f(x))] + [(q, y, f(q) + dz) for q, y, dz in tail]
+        for a, b in zip(pts, pts[1:]):
+            p.cyl(E(*a), E(*b), r_, OXIDE, n=8)
+    p.cyl(E(821.75, 9.40, f(821.75)), E(822.25, 9.88, f(821.75) - 0.22), 0.024, OXIDE, n=8)  # a post, bent over
+    p.cyl(E(831.3, 10.12, f(831.3)), E(830.75, 9.80, f(831.3) - 0.35), 0.026, OXIDE, n=8)  # the other end, snapped short
+
+
 def dam():
     p = Dam("spl_dam")
     r = random.Random(4)
@@ -132,6 +278,14 @@ def dam():
     ys = sorted(set(lines(LIFTS, -4.0, 8.62, 1.2, 0.03)) | {SILL, HEAD})
     hole = lambda x, y: any(abs(x - g) < HALF for g in GATES) and SILL < y < HEAD
     grid(p, xs, ys, front, DAM, hole)
+
+    def surf(x, y):  # the face as meshed: between its grid lines
+        i = min(max(int(np.searchsorted(xs, x)), 1), len(xs) - 1)
+        j = min(max(int(np.searchsorted(ys, y)), 1), len(ys) - 1)
+        u, v = (x - xs[i - 1]) / (xs[i] - xs[i - 1]), (y - ys[j - 1]) / (ys[j] - ys[j - 1])
+        return ((front(xs[i - 1], ys[j - 1]) * (1 - u) + front(xs[i], ys[j - 1]) * u) * (1 - v)
+                + (front(xs[i - 1], ys[j]) * (1 - u) + front(xs[i], ys[j]) * u) * v)
+    breach(p, surf)
     for g in GATES:  # the openings: sill, head, cheeks
         a, b, deep = g - HALF, g + HALF, -31.0
         for q, m in (([(a, SILL, front(a, SILL) + 0.0), (b, SILL, front(b, SILL)), (b, SILL + 0.04, deep), (a, SILL + 0.04, deep)], WET if g in JAMMED else DAM),
@@ -145,28 +299,44 @@ def dam():
         z = face(g, SILL)
         p.ebox(a - 0.02, b + 0.02, SILL - 0.34, SILL - 0.03, z - 0.5, z + 0.42, WET if g in JAMMED else DAM, 0.05, 1)  # the lip
     # cornice, deck, lake side
-    p.along(lambda x: face(x, 9.0), 760.0, 840.0, 4.0, 8.56, 8.97, -0.9, 0.36, DAM, 0.04)
-    p.along(lambda x: face(x, 9.0), 760.0, 840.0, 4.0, 8.34, 8.56, -0.9, 0.18, DAM, 0.03)
+    lip = lambda x: face(x, 9.0)
+    for y0, y1, d1, bevel, ends in ((8.56, 8.97, 0.36, 0.04, (821.55, 830.75)), (8.34, 8.56, 0.18, 0.03, (821.15, 831.35))):  # the cornice, gone in the gap
+        p.along(lip, 760.0, 820.0, 4.0, y0, y1, -0.9, d1, DAM, bevel)
+        p.along(lip, 832.0, 840.0, 4.0, y0, y1, -0.9, d1, DAM, bevel)
+        p.along(lip, 820.0, ends[0], 4.0, y0, y1, -0.9, d1, DAM, bevel)
+        p.along(lip, ends[1], 832.0, 4.0, y0, y1, -0.9, d1, DAM, bevel)
     dx = lines([764 + 8 * k for k in range(1, 9)], 760.0, 840.0, 4.0, 0.02)
     n = 5
     verts, faces = [], []
+    dx = [x for x in dx if x <= CUT_L + 1e-3 or x >= CUT_R - 1e-3]
     for x in dx:
         joint = min(abs(x - (764 + 8 * k)) for k in range(1, 9)) < 1e-3
         for j in range(n + 1):
             z0, z1 = face(x, 9.0) + 0.30, back(x)
             verts.append((x, 9.0 - (0.03 if joint else 0.0) + 0.035 * math.sin(math.pi * j / n) - 0.035, z0 + (z1 - z0) * j / n))
     for i in range(len(dx) - 1):
+        if dx[i] <= CUT_L + 1e-3 and dx[i + 1] >= CUT_R - 1e-3:
+            continue
         for j in range(n):
             faces.append((i * (n + 1) + j, (i + 1) * (n + 1) + j, (i + 1) * (n + 1) + j + 1, i * (n + 1) + j + 1))
     p.raw(verts, faces, DAM)
-    grid(p, xs[::2] + [840.0], [6.6, 7.6, 8.3, 8.62, 8.98], lambda x, y: back(x), DAM, flip=True)
+    bx = [x for x in xs[::2] + [840.0] if x <= CUT_L + 1e-3 or x >= CUT_R - 1e-3]
+    bx = sorted(set(bx) | {CUT_L, CUT_R})
+    grid(p, bx, [6.6, 7.6, 8.3, 8.62, 8.98], lambda x, y: back(x), DAM, lambda x, y: CUT_L < x < CUT_R, flip=True)
     # parapets: low on the valley side (steel rails over it are in spl_dam_works), chest-high toward the lake
-    p.along(lambda x: face(x, 9.0), 764.2, 840.0, 4.0, 8.98, 9.42, -0.02, 0.28, DAM, 0.03, 0.04)
-    p.along(lambda x: face(x, 9.0), 764.2, 840.0, 4.0, 9.40, 9.50, -0.07, 0.33, DAM, 0.025, 0.02)
+    w = (840.0 - 764.2) / 19  # the parapet's lengths
+    for y0, y1, d0, d1, bevel, gap, ends in ((8.98, 9.42, -0.02, 0.28, 0.03, 0.04, (821.35, 830.95)), (9.40, 9.50, -0.07, 0.33, 0.025, 0.02, (820.75, 831.45))):
+        p.along(lip, 764.2, 764.2 + 14 * w, w, y0, y1, d0, d1, DAM, bevel, gap)
+        p.along(lip, 764.2 + 17 * w, 840.0, w, y0, y1, d0, d1, DAM, bevel, gap)
+        p.along(lip, 764.2 + 14 * w, ends[0], 4.0, y0, y1, d0, d1, DAM, bevel, gap)
+        p.along(lip, ends[1], 764.2 + 17 * w, 4.0, y0, y1, d0, d1, DAM, bevel, gap)
     hut0, hut1 = 803.9, 807.8
-    for a, b in ((760.0, hut0), (hut1, 840.0)):
+    q = (840.0 - hut1) / 8
+    for a, b, c in ((760.0, hut0, hut0), (hut1, hut1 + 3 * q, 821.45), (831.15, hut1 + 6 * q, hut1 + 6 * q), (hut1 + 6 * q, 840.0, 840.0)):
         p.along(back, a, b, 4.0, 8.9, 9.86, 0.0, 0.34, DAM, 0.03, 0.05)
         p.along(back, a, b, 4.0, 9.84, 10.0, -0.07, 0.41, DAM, 0.03, 0.03)
+    p.along(back, hut1 + 3 * q, 821.45, 4.0, 8.9, 9.86, 0.0, 0.34, DAM, 0.03, 0.02)  # the torn stubs
+    p.along(back, hut1 + 3 * q, 820.85, 4.0, 9.84, 10.0, -0.07, 0.41, DAM, 0.03, 0.02)
     for x, z in ((764.35, face(764.35, 9) + 0.12), (839.8, face(839.8, 9) + 0.12), (839.8, back(839.8) + 0.17), (760.3, back(760.3) + 0.17)):  # end posts
         p.ebox(x - 0.32, x + 0.32, 8.7, 10.25, z - 0.32, z + 0.32, DAM, 0.05, 2)
         p.ebox(x - 0.40, x + 0.40, 10.2, 10.38, z - 0.40, z + 0.40, DAM, 0.05, 2)
@@ -300,7 +470,10 @@ def works():
     # rails over the valley-side parapet
     f = lambda x: face(x, 9.0) + 0.13
     xs = [764.9 + 2.075 * k for k in range(37)]
-    rail(p, [(x, 9.5, f(x)) for x in xs[::3]], [(x, 9.45, f(x)) for x in xs], 0.62)
+    for part, stop in (([x for x in xs if x < 821.2], 821.0), ([x for x in xs if x > 831.0], 831.3)):
+        ends = sorted({x for x in xs[::3] if x in part} | {stop})  # the old rail's own joints
+        rail(p, [(x, 9.5, f(x)) for x in ends], [(x, 9.45, f(x)) for x in part], 0.62)
+    rebar(p)
     # catwalks across the back of the chamber and the gorge
     for x0, x1 in ((766.1, 781.9), (794.6, 797.4), (802.6, 805.4)):  # (the middle one has been torn away by the water)
         y = 5.35 if x0 > 780 else 5.45
