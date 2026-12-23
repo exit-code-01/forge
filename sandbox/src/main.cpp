@@ -2142,8 +2142,10 @@ int main() {
                         gameUi.crosshair(draw, center, 4.0f, IM_COL32(255, 255, 255, 215), 1.4f);
                     }
                     // Per-room objective hint (scene.lua sets it), top-centred.
+                    float hintEnd = 48.0f;
                     if (!hudHint.empty()) {
-                        gameUi.hint(draw, center.x, 30.0f, hudHint);
+                        hintEnd =
+                            gameUi.hint(draw, center.x, 30.0f, io.DisplaySize.x * 0.5f, hudHint);
                     }
                     // ---- ADR-031 HUD: fade (behind every HUD element), interact
                     // prompt under the crosshair, mission panel top-right, one
@@ -2188,7 +2190,7 @@ int main() {
                         statY += gameUi.stat(draw, {16.0f, statY}, key, value);
                     }
                     // Toasts: transient, centred under the hint, fade out.
-                    float toastY = 70.0f;
+                    float toastY = hintEnd + 22.0f;
                     for (auto& toast : toasts) {
                         const float alpha = std::clamp(toast.left / 0.4f, 0.0f, 1.0f);
                         toastY += gameUi.toast(draw, center.x, toastY, toast.text, alpha);

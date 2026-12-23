@@ -108,10 +108,35 @@ void GameUi::crosshair(ImDrawList* draw, ImVec2 centre, float radius, ImU32 colo
     draw->AddCircle(centre, radius, colour, 0, thickness);
 }
 
-void GameUi::hint(ImDrawList* draw, float centreX, float y, const std::string& text) const {
-    const ImVec2 s = measure(m_regular, kHintSize, text);
-    band(draw, centreX, y - 6.0f, {s.x + 8.0f, s.y + 12.0f}, 1.0f);
-    write(draw, m_regular, kHintSize, {centreX - s.x * 0.5f, y}, white(0.94f), text);
+float GameUi::hint(ImDrawList* draw, float centreX, float y, float maxWidth,
+                   const std::string& text) const {
+    // Long hints break at the space nearest their middle (the mission panel is beside them).
+    std::vector<std::string> lines{text};
+    if (measure(m_regular, kHintSize, text).x > maxWidth) {
+        const size_t middle = text.size() / 2;
+        const size_t before = text.rfind(' ', middle);
+        const size_t after = text.find(' ', middle);
+        const size_t cut = before == std::string::npos ? after
+                           : after == std::string::npos || middle - before <= after - middle
+                               ? before
+                               : after;
+        if (cut != std::string::npos) {
+            lines = {text.substr(0, cut), text.substr(cut + 1)};
+        }
+    }
+    float width = 0.0f;
+    for (const std::string& l : lines) {
+        width = std::max(width, measure(m_regular, kHintSize, l).x);
+    }
+    const float lineH = measure(m_regular, kHintSize, "X").y + 3.0f;
+    const float height = lineH * static_cast<float>(lines.size()) - 3.0f;
+    band(draw, centreX, y - 6.0f, {width + 8.0f, height + 12.0f}, 1.0f);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const float w = measure(m_regular, kHintSize, lines[i]).x;
+        write(draw, m_regular, kHintSize, {centreX - w * 0.5f, y + lineH * static_cast<float>(i)},
+              white(0.94f), lines[i]);
+    }
+    return y + height;
 }
 
 float GameUi::stat(ImDrawList* draw, ImVec2 at, const std::string& label,

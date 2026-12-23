@@ -165,10 +165,11 @@ function FACILITY_DRESS(rec)
         local x0, x1, z0, z1, h = r[1], r[2], r[3], r[4], r[5]
         local cx, cz, w, d = (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0
         local uy, uh = (WALL_TOP + h) / 2, h - WALL_TOP
-        solid(x0 - 0.2, uy, cz, 0.4, uh, d + 0.8, "upper_wall")
-        solid(x1 + 0.2, uy, cz, 0.4, uh, d + 0.8, "upper_wall")
-        solid(cx, uy, z0 - 0.2, w, uh, 0.4, "upper_wall")
-        solid(cx, uy, z1 + 0.2, w, uh, 0.4, "upper_wall")
+        -- (2 cm proud of the grey box: the lift shaft and the glass gates' lintels stand in the same plane)
+        solid(x0 - 0.18, uy, cz, 0.4, uh, d + 0.8, "upper_wall")
+        solid(x1 + 0.18, uy, cz, 0.4, uh, d + 0.8, "upper_wall")
+        solid(cx, uy, z0 - 0.18, w, uh, 0.4, "upper_wall")
+        solid(cx, uy, z1 + 0.18, w, uh, 0.4, "upper_wall")
         -- the lid: a collider only, so sunlight still comes through the skylights
         n = n + 1
         forge.scene.spawn("Kit " .. n, vec3(cx, h + 0.3, cz), vec3(0.001, 0.001, 0.001),

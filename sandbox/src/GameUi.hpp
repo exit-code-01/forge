@@ -23,8 +23,10 @@ public:
     // ---- HUD
     void crosshair(ImDrawList* draw, ImVec2 centre, float radius, ImU32 colour,
                    float thickness) const;
-    // Top centre: the room's objective in one line.
-    void hint(ImDrawList* draw, float centreX, float y, const std::string& text) const;
+    // Top centre: the room's objective, in two lines if it is wider than maxWidth;
+    // returns where it ends.
+    float hint(ImDrawList* draw, float centreX, float y, float maxWidth,
+               const std::string& text) const;
     // Top left: one "LABEL value" pair; returns the height used.
     float stat(ImDrawList* draw, ImVec2 at, const std::string& label,
                const std::string& value) const;
