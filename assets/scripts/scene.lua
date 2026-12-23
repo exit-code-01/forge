@@ -458,8 +458,8 @@ local function buildErrand()
     box("R12 Wall W", vec3(-5, 1.6, -166.4), vec3(0.4, 3.6, 14), "concrete", true)
     box("R12 Wall E", vec3(5, 1.6, -166.4), vec3(0.4, 3.6, 14), "concrete", true)
     -- red rims: hazard language on both chasm lips
-    box("R12 Rim S", vec3(0, 0.03, -164.55), vec3(9.2, 0.06, 0.3), "metal_red", true)
-    box("R12 Rim N", vec3(0, 0.03, -169.25), vec3(9.2, 0.06, 0.3), "metal_red", true)
+    box("R12 Rim S", vec3(0, 0.03, -164.55), vec3(9.2, 0.06, 0.3), "hazard", true)
+    box("R12 Rim N", vec3(0, 0.03, -169.25), vec3(9.2, 0.06, 0.3), "hazard", true)
     -- the bridge starts stowed under the north deck and slides out
     box("Bridge 12", vec3(0, -0.65, -171.7), vec3(3.0, 0.4, 5.4), "metal_blue", true, false, "kit_platform")
     framedWall("R12 FarWall", -173.4, 10)
@@ -479,7 +479,7 @@ local function buildAlleyOop()
     box("R13 Ledge", vec3(0, 0.5, -188.9), vec3(12, 1.4, 5.0), "concrete", true)
     box("R13 Wall W", vec3(-6, 1.6, -183.4), vec3(0.4, 3.6, 16), "concrete", true)
     box("R13 Wall E", vec3(6, 1.6, -183.4), vec3(0.4, 3.6, 16), "concrete", true)
-    box("R13 Rim", vec3(0, 0.03, -179.55), vec3(11.2, 0.06, 0.3), "metal_red", true)
+    box("R13 Rim", vec3(0, 0.03, -179.55), vec3(11.2, 0.06, 0.3), "hazard", true)
     -- catwalk steps over the pit's east edge (proven step-offset heights)
     box("R13 Step 1", vec3(5.0, 0.15, -180.4), vec3(1.6, 0.3, 2.0), "concrete", true)
     box("R13 Step 2", vec3(5.0, 0.3, -182.4), vec3(1.6, 0.6, 2.0), "concrete", true)
@@ -625,10 +625,9 @@ local function buildCarousel()
     xDoor("Door 16", -249.4)
     box("R16 Floor S", vec3(X, -1.0, -233.7), vec3(12, 2.0, 4.6), "floor", true)
     box("R16 Floor N", vec3(X, -1.0, -247.7), vec3(12, 2.0, 3.4), "floor", true)
-    box("R16 Pit Floor", vec3(X, -1.8, -241.0), vec3(12, 0.4, 10.0), "hazard", true)
-    forge.scene.setEmissive("R16 Pit Floor", vec3(0.55, 0.07, 0.04))
-    box("R16 Rim S", vec3(X, 0.03, -235.85), vec3(11.2, 0.06, 0.3), "metal_red", true)
-    box("R16 Rim N", vec3(X, 0.03, -246.15), vec3(11.2, 0.06, 0.3), "metal_red", true)
+    box("R16 Pit Floor", vec3(X, -1.8, -241.0), vec3(12, 0.4, 10.0), "crust", true)
+    box("R16 Rim S", vec3(X, 0.03, -235.85), vec3(11.2, 0.06, 0.3), "hazard", true)
+    box("R16 Rim N", vec3(X, 0.03, -246.15), vec3(11.2, 0.06, 0.3), "hazard", true)
     -- four decorative tesla coils on the pit floor (tops above floor level)
     for i, c in ipairs({ { -8.0, -237.0 }, { 2.0, -237.0 }, { -8.0, -245.0 }, { 2.0, -245.0 } }) do
         box("Tesla 16 " .. i, vec3(c[1], -0.4, c[2]), vec3(0.7, 2.4, 0.7), "metal_white", false,
@@ -1927,6 +1926,18 @@ local function updatePit(dt, pp)
         end
     end
     -- decorative coils (ambient only): charge whine, then an arc + flash
+    if pp.z < -214.0 and pp.z > -262.0 and math.abs(pp.x) < ELSEWHERE_X then
+        -- the heat in the floor's cracks, breathing on the walls and under the lift
+        pit.glow = (pit.glow or 0) + dt
+        for i, z in ipairs({ -238.4, -243.6 }) do
+            local g = 1.0 + 0.16 * math.sin(pit.glow * 2.3 + i * 2.1) + 0.10 * math.sin(pit.glow * 7.1 + i)
+            forge.render.light("pit16_" .. i, vec3(-3.0, -1.0, z), vec3(5.2 * g, 1.7 * g, 0.35 * g), 8.5)
+        end
+        pit.lit = true
+    elseif pit.lit then
+        pit.lit = false
+        for i = 1, 2 do forge.render.clear_light("pit16_" .. i) end
+    end
     if pp.z < -214.0 and pp.z > -262.0 then
         for i, ts in ipairs(tesla) do
             local prev = ts.t

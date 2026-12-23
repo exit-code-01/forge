@@ -378,11 +378,12 @@ local function buildBelt()
             i % 2 == 0 and DIRT or ROCK2)
     end
     -- the arc yard: electrified floor (red), fenced north and south
-    blk("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33, "hazard", vec3(1.0, 0.32, 0.28))
-    blk("Srf Arc Fence N", 424, 433, 0, 2.2, 5.85, 6.15, "hazard")
-    blk("Srf Arc Fence S", 424, 433, 0, 2.2, 32.85, 33.15, "hazard")
-    blk("Srf Arc Fence W1", 423.85, 424.15, 0, 2.2, 6.15, 8.0, "hazard")
-    blk("Srf Arc Fence W2", 423.85, 424.15, 0, 2.2, 28.0, 32.85, "hazard")
+    blk("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33, "crust")
+    for i, f in ipairs({ { "N", 424, 433, 5.85, 6.15 }, { "S", 424, 433, 32.85, 33.15 },
+                         { "W1", 423.85, 424.15, 6.15, 8.0 }, { "W2", 423.85, 424.15, 28.0, 32.85 } }) do
+        blk("Srf Arc Fence " .. f[1], f[2], f[3], 0, 2.2, f[4], f[5], "sheet_fence")
+        blk("Srf Arc Band " .. i, f[2] - 0.02, f[3] + 0.02, 1.72, 2.0, f[4] - 0.02, f[5] + 0.02, "hazard", nil, false)
+    end
     blk("Srf Ore Shelf", 433, 444, -0.5, 6.0 + TOPS(), 6, 33, "concrete", ROCK2)
     -- the belt on its gantry: a hopper tower at the south end, legs east
     blk("Srf Hopper", 424.8, 427.2, 0, 8.44, 29.4, 32.6, "metal_dark")

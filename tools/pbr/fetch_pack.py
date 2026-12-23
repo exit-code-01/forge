@@ -109,6 +109,31 @@ def water(n=1024):  # tileable ripples: random waves with whole frequencies (pro
     nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
     Image.fromarray(((nrm * .5 + .5) * 255 + .5).astype(np.uint8)).save(f"{out}/pbr_water_normal.jpg", quality=94, subsampling=0)
     return "pbr_water generated"
+def crust(n=1024):  # tileable: dark cracked slabs, heat in the cracks (project-authored pattern)
+    r = np.random.default_rng(12); v, u = np.mgrid[0:n, 0:n].astype(np.float32) / n
+    def waves(lo, hi, k, fall):
+        f = np.zeros((n, n), np.float32)
+        for _ in range(k):
+            q = r.uniform(lo, hi); a = r.uniform(0, 2 * np.pi); kx, ky = int(round(q * np.cos(a))), int(round(q * np.sin(a)))
+            f += np.cos(2 * np.pi * (kx * u + ky * v) + r.uniform(0, 6.28)) / max(np.hypot(kx, ky), 1) ** fall
+        return f / f.std()
+    wu, wv = u + .016 * waves(3, 9, 24, .8) + .004 * waves(14, 40, 40, .6), v + .016 * waves(3, 9, 24, .8) + .004 * waves(14, 40, 40, .6)
+    pts, size = r.random((26, 2)).astype(np.float32), r.uniform(.8, 1.15, 26).astype(np.float32)
+    d = np.stack([np.hypot((wu - x + .5) % 1 - .5, (wv - y + .5) % 1 - .5) * k for (x, y), k in zip(pts, size)])
+    near = np.argsort(d, 0)[:2]; d1, d2 = np.take_along_axis(d, near[:1], 0)[0], np.take_along_axis(d, near[1:2], 0)[0]
+    gap = d2 - d1; fine = waves(20, 90, 90, .5); open_ = np.clip(.55 + .45 * waves(2, 6, 20, .8), .08, 1.4)  # some cracks wide and hot, some shut
+    hot = np.exp(-(gap / (.0075 * open_ + .002)) ** 2); halo = np.exp(-gap / (.030 * open_ + .004)) * open_
+    veins = np.exp(-(np.abs(waves(6, 22, 60, .7)) / .035) ** 2) * np.clip(waves(2, 5, 16, .7) - .7, 0, 1) * .35
+    h = np.clip(gap / .05, 0, 1) ** .55 * .9 + .10 * fine * np.clip(gap / .02, 0, 1) + .25 * r.random(26).astype(np.float32)[near[0]]
+    gx, gy = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 9, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 9
+    nrm = np.stack([-gx, gy, np.ones_like(h)], -1); nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
+    tone = np.clip(.115 + .018 * fine + .05 * (r.random(26).astype(np.float32)[near[0]] - .5), .03, .3) * (.35 + .65 * np.clip(gap / .03, 0, 1))
+    albedo = np.stack([tone * 1.05, tone, tone * .97], -1); e = np.clip(hot + .42 * halo + veins, 0, 1)
+    glow = np.stack([np.clip(e * 1.25, 0, 1), np.clip(e ** 1.9 * .78, 0, 1), np.clip(e ** 5 * .42, 0, 1)], -1)
+    orm = np.stack([.35 + .65 * np.clip(gap / .04, 0, 1), np.clip(.80 + .05 * fine, .5, 1), np.zeros_like(h)], -1)
+    for k, img, q in (("albedo", albedo ** (1 / 2.2), 90), ("normal", nrm * .5 + .5, 94), ("orm", orm, 90), ("glow", glow, 92)):
+        Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).save(f"{out}/pbr_crust_{k}.jpg", quality=q, subsampling=0)
+    return "pbr_crust generated"
 def foam(n=512):  # torn streaks running down the image, holes in alpha (project-authored pattern)
     r = np.random.default_rng(5); v, u = np.mgrid[0:n, 0:n] / n; f = np.zeros((n, n))
     for kx, ky, a in ((3, 1, .9), (6, 1, .8), (9, 2, .7), (14, 3, .6), (21, 5, .5), (33, 9, .45), (47, 17, .35)):
@@ -129,6 +154,8 @@ if __name__ == "__main__":
         print(hazard())
     if not only or "pbr_water" in only:
         print(water())
+    if not only or "pbr_crust" in only:
+        print(crust())
     if not only or "pbr_foam" in only:
         print(foam())
     with cf.ThreadPoolExecutor(4) as ex:
