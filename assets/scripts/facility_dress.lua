@@ -25,7 +25,8 @@ FACILITY_ROOMS = ROOMS -- (scene.lua: what lies outside all of them has left the
 
 -- Bottomless in the grey box: inner x0, x1, z0, z1. They get a lined shaft and a lit bottom, out of reach.
 local PITS = { { -4.8, 4.8, -169.4, -164.4 }, { -5.8, 5.8, -186.4, -179.4 } }
-local PIT_BOTTOM = -7
+local PIT_BOTTOM = -30
+FACILITY_PITS = PITS -- (story.lua: the lamp that goes round down there)
 
 -- Where the ceiling lamps hang, for the real lights: { p = vec3, k = brightness } (scene.lua
 -- colours them by room). A higher ceiling gets a brighter lamp, so floors match.
@@ -237,6 +238,38 @@ function FACILITY_DRESS(rec)
         plain(cx, cy, r[3] - 0.2, w, h, 0.4, "concrete")
         plain(cx, cy, r[4] + 0.2, w, h, 0.4, "concrete")
         plain(cx, PIT_BOTTOM, cz, w, 0.2, d, "metal_dark")
+        -- Eleven rows of sleepers behind glass, down into the mist. Nobody explains them (yet).
+        if forge.scene.has_model("kit_shaft_cell") then
+            local nx, nz = math.floor(w / 2.4 + 0.5), math.floor(d / 2.4 + 0.5)
+            local fx, fz = w / (2.4 * nx), d / (2.4 * nz)
+            local function cell(x, y, z, yaw, f)
+                n = n + 1
+                forge.scene.spawn("Kit " .. n, vec3(x, y, z), vec3(f, 1, 1), vec3(0, 0, 0), "", false, "kit_shaft_cell",
+                                  { yaw = yaw, draw_distance = 48, shadow = false })
+            end
+            for row = 1, 11 do
+                local y = -0.55 - 2.6 * row
+                for i = 1, nx do
+                    local x = r[1] + (i - 0.5) * 2.4 * fx
+                    cell(x, y, r[3] + 0.42, 180, fx) -- faces +Z
+                    cell(x, y, r[4] - 0.42, 0, fx)
+                end
+                for i = 1, nz do
+                    local z = r[3] + (i - 0.5) * 2.4 * fz
+                    cell(r[1] + 0.42, y, z, -90, fz)
+                    cell(r[2] - 0.42, y, z, 90, fz)
+                end
+            end
+            for i, y in ipairs({ -6.2, -14.0, -21.8 }) do -- catwalks, now this way, now that
+                for k = 0, math.floor(w / 5) do put("kit_shaft_walk", r[1] + 2.5 + 5 * k, y, cz + (i - 2) * 1.1, 0, 1, 1, 1) end
+            end
+            for i = 1, 9 do -- mist, thicker further down
+                n = n + 1
+                forge.scene.spawn("Kit " .. n, vec3(cx + ((i * 3.7) % w - w / 2) * 0.6, -8.5 - 2.3 * i, cz + ((i * 2.3) % d - d / 2) * 0.5),
+                                  vec3(w * 1.15, w * 1.15, 1), vec3(0, 0, 0), "", false, "fog_puff", { shadow = false, draw_distance = 48 })
+                forge.scene.setRotation("Kit " .. n, vec3(-90, i * 47, 0))
+            end
+        end
         for _, x in ipairs({ r[1] + 0.05, r[2] - 0.05 }) do -- warning strips part way down
             plain(x, -2.2, cz, 0.06, 0.08, d - 0.6, "metal_red", vec3(3.0, 0.25, 0.12))
         end

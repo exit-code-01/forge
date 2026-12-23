@@ -12,8 +12,8 @@ local LESSONS = {
     { id = "grab",  show = { "grab" }, room = 0, when = function(c) return c.crateNear end, done = function(c) return c.holding end },
     { id = "jump",  show = { "jump" }, room = 1, done = function(c) return c.vy > 2.5 end, most = 14 },
     { id = "sprint", show = { "sprint" }, room = 4, done = function(c) return c.speed > 5.6 end, most = 14 },
-    { id = "park",  show = { "park" }, room = 5, done = function(c) return c.parked end },
-    { id = "send",  show = { "send" }, room = 12, done = function(c) return c.stationed end },
+    { id = "send",  show = { "send" }, room = 5, done = function(c) return c.parked or c.stationed end },
+    { id = "park",  show = { "park" }, room = 5, when = function(c) return c.parked or c.stationed end, done = function(c) return not c.parked and not c.stationed end, most = 9 },
 }
 function T.reset() known, shown, shownT, moved, lastP, calm = {}, nil, 0.0, 0.0, nil, 0.0 forge.hud.teach({}) end
 
@@ -56,8 +56,7 @@ end
 function T.knownList()
     local r = VAULT.cp and VAULT.cp() or 1
     local list = { "look", "move", "sprint", "jump", "grab", "throw", "drop", "respawn", "pause" }
-    if r >= 6 then list[#list + 1] = "park" end   -- Room 5
-    if r >= 13 then list[#list + 1] = "send" end  -- Room 12
+    if r >= 6 then list[#list + 1] = "send" list[#list + 1] = "park" end -- Room 5
     if r > (VAULT.facilityCps or 18) then list[#list + 1] = "use" end
     return table.concat(list, " ")
 end

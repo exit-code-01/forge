@@ -77,6 +77,19 @@ VulkanContext::VulkanContext(std::vector<const char*> extensions) {
     }
 #endif
 
+    // More kinds of surface than sRGB, for HDR screens (ADR-040), where the loader has it.
+    uint32_t offered = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &offered, nullptr);
+    std::vector<VkExtensionProperties> known(offered);
+    vkEnumerateInstanceExtensionProperties(nullptr, &offered, known.data());
+    for (const VkExtensionProperties& e : known) {
+        if (!extensions.empty() &&
+            std::strcmp(e.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0) {
+            extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+            break;
+        }
+    }
+
     VkInstanceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     createInfo.pApplicationInfo = &appInfo;

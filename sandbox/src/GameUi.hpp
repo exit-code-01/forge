@@ -58,7 +58,6 @@ public:
     // 0..1: only the letters KEEP are left, in amber.
     void name(ImDrawList* draw, ImVec2 at, float tall, float drawn, float keep, float alpha) const;
     [[nodiscard]] static float nameWidth(float tall);
-    void titleCard(ImDrawList* draw, ImVec2 display, float seconds) const; // about 6 s
     void menuName(float tall) const;
     // What UNIT-7 reads inside its own eye: short lines, lower left.
     void console(ImDrawList* draw, ImVec2 display, const std::vector<std::string>& lines) const;
@@ -66,9 +65,9 @@ public:
     void nameCard(ImDrawList* draw, ImVec2 display, float at) const;
     // Three marks on black, as dark as the game shows them at this brightness (a power).
     void brightnessMarks(float power) const;
-    // Every control the player has learnt (their actions, separated by spaces); a sealed
-    // row for each one still to come.
-    void controlList(const std::string& known, bool pad) const;
+    // Every control the player has learnt (their actions, separated by spaces) with its key
+    // and its Xbox button; a sealed row for each one still to come.
+    void controlList(const std::string& known) const;
     void endMenuStyle() const;
     void menuTitle(const char* text, bool large = false) const;
     void menuSection(const char* text) const;

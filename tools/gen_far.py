@@ -155,8 +155,13 @@ TRUNK = [(1.75, 0.09, 34.2), (1.95, 0.08, 29.0), (1.62, 0.07, 22.5), (1.90, 0.08
          (1.62, 0.10, 1.4), (1.92, 0.35, -0.62), (1.92, 11.9, -0.62), (1.92, 23.6, -0.62), (1.95, 24.75, -1.6), (1.75, 24.72, -3.4)]
 
 
-def trunk():
-    pts = np.array(TRUNK, float)
+# From under the word KEEP over the wet ground into the back of a tube (assets/scripts/title.lua has the same points).
+TITLE = [(0.20, 0.10, -0.16), (0.20, -0.30, -0.18), (-0.30, -0.37, 0.20), (-1.80, -0.37, 1.30), (-5.00, -0.37, 2.20), (-8.80, -0.37, 0.90),
+         (-12.20, -0.37, 1.40), (-13.30, -0.36, 1.40), (-13.38, 0.60, 1.40), (-13.38, 2.30, 1.40), (-13.62, 2.52, 1.40)]
+
+
+def trunk(name="srf_trunk", points=TRUNK, clamp=1.9):
+    pts = np.array(points, float)
     fine = [pts[0]]
     for a, b in zip(pts, pts[1:]):
         m = max(int(np.linalg.norm(b - a) / 0.35), 1)
@@ -186,14 +191,15 @@ def trunk():
     for c, t in zip(f, d):
         walked += np.linalg.norm(c - last)
         last = c
-        if walked > 1.9:
+        if walked > clamp:
             walked = 0.0
             clamps.append(box(c, (0.20, 0.05, 0.20) if abs(t[1]) > 0.7 else (0.24, 0.17, 0.07)))
     p, n, i = join(clamps)
-    write("srf_trunk", [("pbr_rubber", P, N, I), ("pbr_metal", p, n, i)])
+    write(name, [("pbr_rubber", P, N, I), ("pbr_metal", p, n, i)])
 
 
 ring("srf_far_near", 3, 150, 235, 46, 0.30, 90)
 ring("srf_far_mid", 5, 215, 330, 92, 0.22, 120)
 dam()
 trunk()
+trunk("title_cable", TITLE, 2.6)

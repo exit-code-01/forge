@@ -93,6 +93,7 @@ private:
         float macro = 0.0f;
         float macroTile = 17.0f;
         bool noRepeat = false;
+    float sheet = 0.0f; // a film of sheet x sheet pictures
         float rim = 0.0f;
         glm::vec3 tint{1.0f};
         std::optional<glm::vec3> emissive;

@@ -857,8 +857,8 @@ local function roomHint(z)
     elseif z <= -105.4 then return "R9: the beam holds the gate - pull the crate through behind you"
     elseif z <= -93.4 then return "R8: two plates AND the beam - everything you know"
     elseif z <= -81.4 then return "R7: the plate is behind glass; crates break glass"
-    elseif z <= -69.4 then return "R6: plate + beam - the drone (Q) can hold one"
-    elseif z <= -57.4 then return "R5: no crates here; Q parks the drone on the plate"
+    elseif z <= -69.4 then return "R6: plate + beam - SPARK (F) can take one of them"
+    elseif z <= -57.4 then return "R5: no crates here - look at the plate and press F, SPARK holds it"
     elseif z <= -45.4 then return "R4: one crate, two plates - hold one yourself and RUN"
     elseif z <= -33.4 then return "R3: the plate is across the room; throw the crate"
     elseif z <= -21.4 then return "R2: something must sit in the beam"
@@ -1453,6 +1453,97 @@ local atan2 = math.atan2 or math.atan -- two-arg atan across Lua versions
 local function yawToward(dx, dz) return math.deg(atan2(-dx, -dz)) end
 local function shortArc(a) return (a + 180) % 360 - 180 end
 
+-- What F would do now: { ok, station, park (a parks id: he blocks that beam), back, word }.
+local droneF = nil -- seconds F has been down
+function droneBack()
+    drone.station, drone.parkedAt, drone.via = nil, nil, nil
+    if not drone.carrying then drone.deposit = nil end
+end
+function dronePlan(p)
+    local eye, dir = forge.player.look()
+    local hit = aimRay(eye, dir, 34.0)
+    local reach = hit and math.sqrt((hit.x - eye.x) ^ 2 + (hit.y - eye.y) ^ 2 + (hit.z - eye.z) ^ 2) or 34.0
+    -- a beam he can stand in: looking at the beam near its spot is enough
+    for id, park in pairs(drone.parks) do
+        if id:sub(1, 1) == "b" and p.z > park.zMin and p.z < park.zMax then
+            local bx, by, bz = park.pos.x - eye.x, park.pos.y - eye.y, park.pos.z - eye.z
+            local along = bx * dir.x + by * dir.y + bz * dir.z
+            local off = math.sqrt(math.max(bx * bx + by * by + bz * bz - along * along, 0))
+            if along > 0 and along < reach + 2.0 and off < 0.45 + 0.09 * along then
+                return { ok = true, station = park.pos, park = id, word = "block the beam" }
+            end
+        end
+    end
+    if not hit then return { ok = false, word = "too far away" } end
+    if hit.y < p.y - 2.2 and p.x < 200 then return { ok = false, word = "nothing to stand on down there" } end
+    if (hit.x - p.x) ^ 2 + (hit.z - p.z) ^ 2 < 2.6 then return { ok = true, back = true, station = hit, word = "come back" } end
+    -- aim assist (fSnaps: { at, r, station, when }): a far or hidden spot takes the command
+    -- from anywhere near it
+    local station, word = nil, "wait here"
+    for _, sn in ipairs(fSnaps) do
+        local sx, sz = hit.x - sn.at.x, hit.z - sn.at.z
+        if sx * sx + sz * sz < sn.r * sn.r and (not sn.when or sn.when(p)) then station = sn.station break end
+    end
+    for _, pl in ipairs(plates2) do -- a plate: right on it
+        local dx, dz = math.abs(hit.x - pl.center.x), math.abs(hit.z - pl.center.z)
+        if dx < pl.half.x + 0.55 and dz < pl.half.z + 0.55 and math.abs(hit.y - pl.center.y) < 1.1 then
+            station, word = station or vec3(pl.center.x, pl.center.y + 0.42, pl.center.z), "hold the plate"
+            break
+        end
+    end
+    station = station or vec3(math.floor(hit.x * 2 + 0.5) / 2, hit.y + 0.9, math.floor(hit.z * 2 + 0.5) / 2)
+    for _, z in ipairs(noFly) do
+        if inBox(station, z.center, z.half, 0) then return { ok = false, station = station, word = "not safe there" } end
+    end
+    local at = forge.scene.getPosition(drone.name)
+    if not flightClear(eye, station) and not flightClear(at, station) then return { ok = false, station = station, word = "no way through" } end
+    return { ok = true, station = station, word = word }
+end
+-- Carries a plan of dronePlan out.
+function droneGo(plan, p, at)
+    if plan.ok then
+        if plan.back then
+            droneBack()
+            droneMood, droneMoodT = "happy", 0.6
+            forge.log("drone: returning")
+        else
+            drone.deposit = nil
+            drone.parkedAt = plan.park
+            drone.station = not plan.park and plan.station or nil
+            -- not in a straight line from where he floats: over the player's head first
+            drone.via = not flightClear(at, plan.station) and vec3(p.x, p.y + 1.5, p.z) or nil
+            droneMood, droneMoodT = "ack", 0.45 -- eye snaps wide, nose dips
+            reticleCmdT = 0.35                  -- the reticle answers in blue
+            forge.fx.burst(plan.station, 6)
+            forge.log(string.format("drone: go there (%.1f, %.1f, %.1f) - %s", plan.station.x, plan.station.y, plan.station.z, plan.word))
+        end
+        forge.audio.play("assets/sounds/beep_ok.wav")
+    else
+        forge.audio.play("assets/sounds/beep_no.wav", 0.7)
+        droneMood, droneMoodT = "no", 0.8
+        PROMPT = { text = "F  SPARK: " .. plan.word, left = 1.8 }
+        forge.log("drone: can't go there - " .. plan.word)
+    end
+end
+-- The mark: a ring where he would go, blue or red, and the word under the crosshair.
+function droneMark(plan)
+    if not drone.markBuilt and plan then
+        drone.markBuilt = true
+        forge.scene.spawn("Spark Mark", vec3(0, -50, 0), vec3(1, 1, 1), vec3(0, 0, 0), "metal_blue", false, "spark_mark", { shadow = false })
+    end
+    if not drone.markBuilt then return end
+    if plan and plan.station then
+        local low = plan.park and 0.0 or -0.80
+        if plan.word == "hold the plate" then low = -0.30 end
+        forge.scene.setPosition("Spark Mark", vec3(plan.station.x, plan.station.y + low, plan.station.z))
+        forge.scene.setRotation("Spark Mark", vec3(0, droneTime * 60, 0))
+        forge.scene.setEmissive("Spark Mark", plan.ok and vec3(0.5, 1.9, 6.0) or vec3(5.0, 0.4, 0.2))
+    else
+        forge.scene.setPosition("Spark Mark", vec3(0, -50, 0))
+    end
+    PROMPT = plan and { text = "F  " .. (plan.ok and "SPARK: " or "SPARK cannot: ") .. plan.word, left = 0.1 } or nil
+end
+
 local function updateDrone(dt)
     droneTime = droneTime + dt
     local p = forge.player.position()
@@ -1462,91 +1553,38 @@ local function updateDrone(dt)
         drone.carrying = nil
         drone.deposit = nil
     end
+    -- Q: come back. Always, from anywhere; he answers with a turn in the air.
     if forge.input.pressed("q") then
-        -- The drone ANSWERS (week 9, SPARK spirit): happy double-beep for a
-        -- command it takes, a low buzz for "nothing to hold here". Q is the
-        -- UNCHANGED park verb; it supersedes any F station.
-        drone.station = nil
-        if drone.parkedAt then
-            drone.parkedAt = nil
-            forge.audio.play("assets/sounds/beep_ok.wav")
-            droneMood, droneMoodT = "happy", 0.8
-            forge.log("drone: recalled")
+        local away = drone.station ~= nil or drone.parkedAt ~= nil
+        droneBack()
+        forge.audio.play("assets/sounds/beep_ok.wav", away and 1.0 or 0.5)
+        droneMood, droneMoodT = "happy", away and 0.8 or 0.5
+        forge.log(away and "drone: recalled" or "drone: here already")
+    end
+    -- F: go where I look. Held for a moment it shows a mark and what he would do there; he
+    -- flies when the key comes up. What can be seen can be reached (ADR-040).
+    if forge.input.pressed("f") then droneF = 0.0 end
+    if droneF then
+        droneF = droneF + dt
+        local plan = dronePlan(p)
+        if forge.input.down("f") then
+            if droneF > 0.16 then droneMark(plan) end
         else
-            for id, park in pairs(drone.parks) do
-                if p.z > park.zMin and p.z < park.zMax then
-                    drone.parkedAt = id
-                    forge.audio.play("assets/sounds/beep_ok.wav")
-                    droneMood, droneMoodT = "happy", 0.8
-                    forge.log("drone: parking at " .. id)
-                    break
-                end
-            end
-            if not drone.parkedAt then
-                forge.audio.play("assets/sounds/beep_no.wav")
-                droneMood, droneMoodT = "no", 0.8
-                forge.log("drone: nothing to hold here")
-            end
+            droneF = nil
+            droneMark(nil)
+            droneGo(plan, p, at)
         end
     end
-
-    -- F (week 12): point + command. Go THERE. The aim ray passes the listed
-    -- see-through panes; refusals (no hit, no-fly, blocked flight) get the
-    -- shipped head-shake — one clip, three teaching jobs.
-    if forge.input.pressed("f") then
-        local eye, dir = forge.player.look()
-        local hit = aimRay(eye, dir, 30.0)
-        local accepted = false
-        if hit then
-            local dxp, dzp = hit.x - p.x, hit.z - p.z
-            if dxp * dxp + dzp * dzp < 4.0 then
-                -- F at your own feet (or your held crate): come back
-                drone.station = nil
-                drone.parkedAt = nil
-                drone.deposit = nil
-                forge.audio.play("assets/sounds/beep_ok.wav")
-                droneMood, droneMoodT = "happy", 0.6
-                forge.log("drone: returning")
-                accepted = true
-            else
-                local station = vec3(math.floor(hit.x * 2 + 0.5) / 2, hit.y + 0.9,
-                                     math.floor(hit.z * 2 + 0.5) / 2)
-                -- aim assist (fSnaps: { at, r, station, when }): a far or hidden
-                -- SPARK spot takes the command from anywhere near it (a 0.1 m
-                -- plate seen at ~6 degrees would need a 0.3 degree aim)
-                for _, sn in ipairs(fSnaps) do
-                    local sx, sz = hit.x - sn.at.x, hit.z - sn.at.z
-                    if sx * sx + sz * sz < sn.r * sn.r and (not sn.when or sn.when(p)) then
-                        station = sn.station
-                        break
-                    end
-                end
-                local ok = true
-                for _, z in ipairs(noFly) do
-                    if inBox(station, z.center, z.half, 0) then
-                        ok = false
-                        break
-                    end
-                end
-                if ok and not flightClear(at, station) then ok = false end
-                if ok then
-                    drone.station = station
-                    drone.parkedAt = nil
-                    drone.deposit = nil
-                    forge.audio.play("assets/sounds/beep_ok.wav")
-                    droneMood, droneMoodT = "ack", 0.45 -- eye snaps wide, nose dips
-                    reticleCmdT = 0.35                  -- the reticle answers in blue
-                    forge.fx.burst(station, 6)
-                    forge.log(string.format("drone: go there (%.1f, %.1f, %.1f)",
-                                            station.x, station.y, station.z))
-                    accepted = true
-                end
-            end
-        end
-        if not accepted then
-            forge.audio.play("assets/sounds/beep_no.wav")
-            droneMood, droneMoodT = "no", 0.8
-            forge.log("drone: can't go there")
+    -- Left behind: once the player is well past the room he was put in, he comes by himself.
+    if drone.station or drone.parkedAt then
+        local spot = drone.station or drone.parks[drone.parkedAt].pos
+        local gone
+        if spot.x < 200 and p.x < 200 then gone = roomOf(p.z) > roomOf(spot.z) and p.z < spot.z - 13.0 and not drone.carrying
+        else gone = (p.x - spot.x) ^ 2 + (p.z - spot.z) ^ 2 > 70 * 70 end
+        if gone then
+            droneBack()
+            forge.audio.play("assets/sounds/beep_ok.wav", 0.5)
+            forge.log("drone: follows by itself")
         end
     end
 
@@ -1610,6 +1648,9 @@ local function updateDrone(dt)
         if drone.deposit.y > 2.0 and at.y < drone.deposit.y + 0.55 then
             target = vec3(at.x, drone.deposit.y + 1.15, at.z)
         end
+    elseif drone.via then
+        target = drone.via
+        if (at.x - target.x) ^ 2 + (at.y - target.y) ^ 2 + (at.z - target.z) ^ 2 < 0.25 then drone.via = nil end
     elseif drone.station then
         target = drone.station
     elseif drone.parkedAt then
@@ -1639,7 +1680,10 @@ local function updateDrone(dt)
             forge.log("drone: hint chirp (battery behind glass)")
         end
     end
-    local speed = (drone.station or drone.celebrateT > 0) and 9.0 or drone.speed
+    local speed = (drone.station or drone.parkedAt or drone.celebrateT > 0) and 9.0 or drone.speed
+    -- the further behind, the faster: he keeps up with a sprint and is never missing for long
+    local behind = math.sqrt((target.x - at.x) ^ 2 + (target.z - at.z) ^ 2)
+    if behind > 5.0 and not drone.carrying then speed = math.min(speed + (behind - 5.0) * 1.6, 40.0) end
     local nextPos = moveTowards(at, target, speed * dt)
     nextPos.y = nextPos.y + math.sin(droneTime * 3.0) * 0.02 -- idle bob
     if drone.sagT > 0 then
@@ -1783,11 +1827,18 @@ local function droneAt(parkId)
 end
 
 -- ---- Checkpoints + void recovery (week 6) --------------------------------
-local function respawnPlayer()
-    forge.player.teleport(checkpoints[curCp].pos)
-    forge.audio.play("assets/sounds/land.wav")
+function respawnPlayer(how) -- "zap", "fall", "water"; "reset" (R) shows nothing
+    local from = forge.player.position()
+    local to = checkpoints[curCp].pos
+    -- the valley has one tube, in the lift house (R only takes one back to the area's start)
+    if how ~= "reset" and REBORN and REBORN.tubes.valley and SURFACE and checkpoints[curCp].area and from.x < 560 and from.x > 200 then
+        to = checkpoints[VAULT.facilityCps + 1].pos
+    end
+    forge.player.teleport(to)
     forge.log("respawn at checkpoint " .. curCp)
-    if VOICE and curCp <= VAULT.facilityCps then VOICE.fall(VOICE.clock or 0.0) end
+    if how == "reset" or not REBORN or not REBORN.die(how or "fall", from, to, curCp) then
+        forge.audio.play("assets/sounds/land.wav")
+    end
 end
 
 -- Send a throwable home: release it from the glove and from SPARK first.
@@ -1964,7 +2015,7 @@ local function updatePit(dt, pp)
         forge.camera.shake(0.7)
         forge.fx.burst(pp, 36, ZAP_COL)
         forge.log("pit: ZAP player")
-        respawnPlayer()
+        respawnPlayer("zap")
     end
     for _, c in ipairs(roomCrates) do
         local tr = crateTrack[c.name] -- this frame's position (ADR-036)
@@ -2332,7 +2383,7 @@ VAULT = {
     checkpoints = checkpoints, drone = drone, crateTrack = crateTrack, belts = belts,
     run = run, cores = cores, ext = ext, glow = GLOW_TABLE, facilityCps = FACILITY_CPS,
     box = box, moveTowards = moveTowards, approach = approach, sendHome = sendHome,
-    respawn = function() respawnPlayer() end, playerNear = playerNear, inBox = inBox,
+    respawn = function(how) respawnPlayer(how or "zap") end, playerNear = playerNear, inBox = inBox,
     plateOn = plateOn, bellRung = bellRung, socketFilled = socketFilled, win = winRun,
     keyLight = function() return curLight * SUN_POWER end,
     fillLight = function() return curLight * FILL_UP, curLight * FILL_DOWN end,
@@ -2369,6 +2420,8 @@ forge.include("assets/scripts/voice.lua")  -- VOICE: spoken lines and the hint d
 forge.include("assets/scripts/cinema.lua") -- CINEMA: scenes that take the camera
 forge.include("assets/scripts/teach.lua")  -- TEACH: each control shown once, when it is needed
 forge.include("assets/scripts/story.lua")  -- STORY: waking up, KEEPER's escape
+forge.include("assets/scripts/title.lua")  -- TITLE: the name, in light
+forge.include("assets/scripts/reborn.lua") -- REBORN: dying, and the spare bodies
 forge.include("assets/scripts/missions.lua")
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
@@ -2426,7 +2479,7 @@ function onStart()
     if Missions then Missions.onStart() end -- ADR-031: mission layer
     if SURFACE then SURFACE.onStart() end   -- builds once; re-applies the location mood
     if SPILLWAY then SPILLWAY.onStart() end -- ADR-034: the third location
-    forge.log("Q: park/recall drone (rooms 5, 6, 8)  F: send drone where you aim (week 12)")
+    forge.log("F: send the drone where you look  Q: call it back")
 end
 
 -- Continue (week 10): the host calls this with the persisted checkpoint when
@@ -2481,11 +2534,11 @@ local function updateRespawn(p)
     if curCp ~= cpBefore then autosave() end -- ADR-035: once per crossing
     -- Player fell into a void: respawn the player only.
     if p.y < voidY then
-        respawnPlayer()
+        respawnPlayer("fall")
     end
     -- R: respawn AND reset the current room's props.
     if forge.input.pressed("r") then
-        respawnPlayer()
+        respawnPlayer("reset")
         resetRoomProps()
     end
     -- Crates that fell out come home (closes the corridor-void loss bug).
@@ -2503,6 +2556,8 @@ end
 -- player, crates, puzzle latches, drone, and re-spawns any shattered glass.
 function resetGame()
     if VOICE then VOICE.reset() TEACH.reset() end
+    droneBack()
+    droneMark(nil)
     forge.player.teleport(startPos)
     curCp = 1
     won = false
@@ -2584,6 +2639,19 @@ function resetGame()
     forge.log("*** game reset ***")
 end
 
+PROMPT = nil -- { text, left }: a word under the crosshair, over whatever E would do
+local promptShown = nil
+local function updatePrompt(dt)
+    if PROMPT then
+        if PROMPT.text ~= promptShown then promptShown = PROMPT.text forge.hud.set_prompt(PROMPT.text) end
+        PROMPT.left = PROMPT.left - dt
+        if PROMPT.left <= 0 then PROMPT = nil end
+    elseif promptShown then
+        promptShown = nil
+        forge.hud.set_prompt(Interact and Interact.shown or "")
+    end
+end
+
 function onUpdate(dt)
     local pp = forge.player.position()
     VOICE.clock = (VOICE.clock or 0.0) + dt
@@ -2598,7 +2666,7 @@ function onUpdate(dt)
     -- crossing a doorway fades colour over ~0.4 s instead of snapping. A
     -- location module that owns the mood (the Surface) takes over instead.
     local outdoors = SURFACE ~= nil and SURFACE.ownsMood()
-    if not outdoors then
+    if not outdoors and not (TITLE and TITLE.running) then
         local tgt = roomLight(pp.z)
         local k = math.min(dt * 2.5, 1.0)
         curLight = vec3(curLight.x + (tgt.x - curLight.x) * k,
@@ -2629,6 +2697,7 @@ function onUpdate(dt)
         end
     end
 
+    updatePrompt(dt)
     -- ---- Controls, each shown when it is first needed ----
     do
         local near = false

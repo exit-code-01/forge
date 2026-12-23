@@ -207,11 +207,14 @@ struct RenderSettings {
 };
 
 // Fixed for the renderer's lifetime.
+enum class HdrUse { Off, Auto, Force }; // Auto: when the system runs the screen in HDR
+
 struct RendererConfig {
     std::string preferGpu;         // case-insensitive substring of the device name; "" = best score
     std::string pipelineCachePath; // "" = no disk cache
     std::string textureCachePath;  // folder for encoded textures; "" = no disk cache
     bool compressTextures = true;  // false: RGBA8 even where the GPU does BC7/BC5
+    HdrUse hdr = HdrUse::Auto;     // fixed for the renderer's life
 };
 
 // The timed GPU passes (FrameStats::zoneMs).
@@ -313,6 +316,7 @@ public:
     // Depth fog: exponential, density per meter (0 disables). color is linear.
     void setFog(glm::vec3 color, float density);
     // Scene exposure multiplier applied before the ACES tone map (default 1).
+    [[nodiscard]] bool hdr() const; // the window shows an HDR picture
     // The player's screen: 1 = as made, above lifts the dark parts, below sinks them.
     void setBrightness(float brightness);
     void setExposure(float exposure);
@@ -443,6 +447,9 @@ struct MaterialDesc {
     // places and blend, so big surfaces show no grid. For irregular textures
     // (rock, soil, grass, plaster), not for ones with a pattern.
     bool noRepeat = false;
+    // The base map is a film of sheet x sheet pictures (0: it is one picture). An item then
+    // says with emissive.r which one it shows, with emissive.g how strongly.
+    uint32_t sheet = 0;
     // Below 1: see-through. The matte part of the surface covers this share of what
     // is behind it (times the base colour map's alpha); highlights and mirrored light
     // stay whole, more of them toward grazing angles, as on glass. Drawn after

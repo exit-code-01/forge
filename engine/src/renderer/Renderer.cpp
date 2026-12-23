@@ -20,6 +20,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include "forge/platform/DisplayHdr.hpp"
 #include "forge_gen/MeshShaders.hpp" // generated from checked-in .spv (ADR-011)
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -183,6 +184,7 @@ constexpr uint32_t kMatTriplanar = 16;
 constexpr uint32_t kMatFlipBack = 32;
 constexpr uint32_t kMatMacro = 64;
 constexpr uint32_t kMatNoRepeat = 128;
+constexpr uint32_t kMatSheet = 256;
 // GpuInstance::ids.w, as in common/draw.glsl.
 constexpr uint32_t kInstNoAo = 1;
 constexpr uint32_t kInstFleeting = 2;
@@ -202,8 +204,10 @@ struct ShadowPush {
 // meaning is documented per shader. The bloom shaders declare only the first.
 struct PostPush {
     glm::vec4 params{0.0f};
-    glm::vec4 source{0.0f}; // xy: texel size of the image read, z: sharpening
+    glm::vec4 source{0.0f};                    // xy: texel size of the image read, z: sharpening
+    glm::vec4 display{1.0f, 0.0f, 0.0f, 0.0f}; // x: headroom over paper white (HDR)
 };
+enum class PostBlend { None, Add, Scale }; // Scale: what is there, times what is drawn
 
 // What FXAA reads: the finished picture, with 8 bits spaced as the eye sees them.
 constexpr VkFormat kLdrFormat = VK_FORMAT_R8G8B8A8_SRGB;
@@ -499,6 +503,9 @@ struct Renderer::Impl {
     VkPipeline compositePipeline = VK_NULL_HANDLE;    // -> swapchain format
     VkPipeline compositeLdrPipeline = VK_NULL_HANDLE; // -> ldr
     VkPipeline fxaaPipeline = VK_NULL_HANDLE;         // ldr -> swapchain format
+    VkPipeline hdrScalePipeline = VK_NULL_HANDLE;     // on an HDR surface only
+    DisplayHdr screen;                                // at start
+    bool wantHdr = false;
 
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     // One pass's mesh pipelines, by variant(): skinned (ADR-030: + SkinVertex
@@ -648,7 +655,7 @@ struct Renderer::Impl {
         return taaOn() ? swapchain->extent() : sceneExtent();
     }
     [[nodiscard]] VkPipeline makePostPipeline(const uint32_t* fragWords, size_t fragBytes,
-                                              VkFormat colorFormat, bool additive) const;
+                                              VkFormat colorFormat, PostBlend mix) const;
     void createFrameObjects();
     void createImageSemaphores();
     [[nodiscard]] bool recreateSwapchain();
@@ -1380,7 +1387,7 @@ VkPipeline Renderer::Impl::makeSkyPipeline() const {
 // input, no depth, one color attachment. `additive` = ONE/ONE blending (the
 // bloom upsample accumulates onto the mip it renders into).
 VkPipeline Renderer::Impl::makePostPipeline(const uint32_t* fragWords, size_t fragBytes,
-                                            VkFormat colorFormat, bool additive) const {
+                                            VkFormat colorFormat, PostBlend mix) const {
     const VkDevice dev = device->device();
     const VkShaderModule vert =
         makeShaderModule(dev, shaders::kFullscreenVert, sizeof(shaders::kFullscreenVert));
@@ -1428,7 +1435,16 @@ VkPipeline Renderer::Impl::makePostPipeline(const uint32_t* fragWords, size_t fr
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    if (additive) {
+    if (mix == PostBlend::Scale) {
+        blendAttachment.blendEnable = VK_TRUE;
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
+    if (mix == PostBlend::Add) {
         blendAttachment.blendEnable = VK_TRUE;
         blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -1535,23 +1551,27 @@ void Renderer::Impl::createPostResources() {
     }
 
     bloomDownPipeline = makePostPipeline(shaders::kBloomDownFrag, sizeof(shaders::kBloomDownFrag),
-                                         kHdrFormat, false);
-    bloomUpPipeline =
-        makePostPipeline(shaders::kBloomUpFrag, sizeof(shaders::kBloomUpFrag), kHdrFormat, true);
+                                         kHdrFormat, PostBlend::None);
+    bloomUpPipeline = makePostPipeline(shaders::kBloomUpFrag, sizeof(shaders::kBloomUpFrag),
+                                       kHdrFormat, PostBlend::Add);
     // The swapchain format does not change across recreation in practice
     // (same assumption the UI pipeline makes); if it ever does, rebuild this.
     compositePipeline = makePostPipeline(shaders::kCompositeFrag, sizeof(shaders::kCompositeFrag),
-                                         swapchain->format(), false);
-    compositeLdrPipeline = makePostPipeline(shaders::kCompositeFrag,
-                                            sizeof(shaders::kCompositeFrag), kLdrFormat, false);
+                                         swapchain->format(), PostBlend::None);
+    compositeLdrPipeline = makePostPipeline(
+        shaders::kCompositeFrag, sizeof(shaders::kCompositeFrag), kLdrFormat, PostBlend::None);
     fxaaPipeline = makePostPipeline(shaders::kFxaaFrag, sizeof(shaders::kFxaaFrag),
-                                    swapchain->format(), false);
+                                    swapchain->format(), PostBlend::None);
+    if (swapchain->hdr()) {
+        hdrScalePipeline = makePostPipeline(shaders::kHdrScaleFrag, sizeof(shaders::kHdrScaleFrag),
+                                            swapchain->format(), PostBlend::Scale);
+    }
 }
 
 void Renderer::Impl::destroyPostResources() {
     const VkDevice dev = device->device();
     for (const VkPipeline pipeline : {bloomDownPipeline, bloomUpPipeline, compositePipeline,
-                                      compositeLdrPipeline, fxaaPipeline}) {
+                                      compositeLdrPipeline, fxaaPipeline, hdrScalePipeline}) {
         vkDestroyPipeline(dev, pipeline, nullptr);
     }
     vkDestroyPipelineLayout(dev, postLayout, nullptr);
@@ -1779,8 +1799,8 @@ bool Renderer::Impl::recreateSwapchain() {
     swapchain.reset(); // old swapchain must die before the surface is reused
 
     try {
-        swapchain =
-            std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height, vsync);
+        swapchain = std::make_unique<VulkanSwapchain>(*device, surface, extent.width, extent.height,
+                                                      vsync, wantHdr);
     } catch (const SwapchainRetry& e) {
         // Pending rebuild: no swapchain, no targets; drawFrame skips frames
         // (this returns false) until a later attempt succeeds.
@@ -2691,7 +2711,11 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     };
     const PostPush compositePush{
         .params = glm::vec4(glm::vec2(texelOf(bloomExtents[0], 0.0f)), bloomStrength, exposure),
-        .source = texelOf(litExtent(), taaOn() && !settings.showAo ? kTaaSharpening : 0.0f)};
+        .source = texelOf(litExtent(), taaOn() && !settings.showAo ? kTaaSharpening : 0.0f),
+        // (FXAA reads 8 bits: nothing above white gets that far)
+        .display = glm::vec4(
+            swapchain->hdr() && !fxaaOn() ? std::max(screen.peak / screen.white, 1.0f) : 1.0f,
+            glm::vec3(0.0f))};
     const VkExtent2D windowSize = swapchain->extent();
     constexpr VkPipelineStageFlags2 kAttachment = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     if (fxaaOn()) {
@@ -2707,6 +2731,33 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     } else {
         fill(swapchain->image(imageIndex), swapchain->view(imageIndex), windowSize, kAttachment,
              compositePipeline, compositeSets[picture], compositePush, true);
+    }
+    if (swapchain->hdr()) { // paper white to where the system has it, interface included
+        transitionImage(
+            cmd, swapchain->image(imageIndex), VK_IMAGE_ASPECT_COLOR_BIT,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            kAttachment, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, kAttachment,
+            VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        VkRenderingAttachmentInfo attachment{};
+        attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachment.imageView = swapchain->view(imageIndex);
+        attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        info.renderArea = {{0, 0}, windowSize};
+        info.layerCount = 1;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &attachment;
+        vkCmdBeginRendering(cmd, &info);
+        setArea(windowSize);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hdrScalePipeline);
+        const PostPush push{.params = glm::vec4(screen.white / 80.0f, 0.0f, 0.0f, 0.0f)};
+        vkCmdPushConstants(cmd, postLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PostPush),
+                           &push);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdEndRendering(cmd);
     }
     compositeZone.end();
 
@@ -2942,8 +2993,14 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     FORGE_INFO("textures: {}", m_impl->blockCompression ? "BC7/BC5" : "RGBA8");
 
     const VkExtent2D extent = framebufferExtent(window);
-    m_impl->swapchain = std::make_unique<VulkanSwapchain>(*m_impl->device, m_impl->surface,
-                                                          extent.width, extent.height);
+    m_impl->screen = queryDisplayHdr(window.nativeHandle());
+    m_impl->wantHdr =
+        config.hdr == HdrUse::Force || (config.hdr == HdrUse::Auto && m_impl->screen.on);
+    m_impl->swapchain = std::make_unique<VulkanSwapchain>(
+        *m_impl->device, m_impl->surface, extent.width, extent.height, true, m_impl->wantHdr);
+    FORGE_INFO("screen: HDR {} in the system, white {:.0f} nits, peak {:.0f} nits; picture in {}",
+               m_impl->screen.on ? "on" : "off", m_impl->screen.white, m_impl->screen.peak,
+               m_impl->swapchain->hdr() ? "HDR" : "SDR");
     m_impl->swapchainFor = extent;
     m_impl->createDepthResources();
     m_impl->createFrameObjects(); // command pool first: texture upload needs it
@@ -3360,7 +3417,9 @@ GpuMaterial packMaterial(const MaterialDesc& desc, size_t textureCount) {
                   (normalMap ? kMatNormalMap : 0u) | (out.tex.z != kWhite ? kMatOrmMap : 0u) |
                   (out.tex.w != kWhite ? kMatEmissiveMap : 0u) |
                   (desc.doubleSided && flip ? kMatFlipBack : 0u) |
-                  (desc.macro > 0.0f ? kMatMacro : 0u) | (desc.noRepeat ? kMatNoRepeat : 0u);
+                  (desc.macro > 0.0f ? kMatMacro : 0u) | (desc.noRepeat ? kMatNoRepeat : 0u) |
+                  (desc.sheet > 1 ? kMatSheet : 0u);
+    out.flags.w = desc.sheet;
     // Light, dark and back is two cells of the noise: cells are half of macroTile.
     out.flags.y = glm::packHalf2x16(
         glm::vec2(std::clamp(desc.macro, 0.0f, 1.0f), 2.0f / std::max(desc.macroTile, 0.1f)));
@@ -3775,6 +3834,8 @@ void Renderer::setFog(glm::vec3 color, float density) {
     m_impl->fogColor = glm::max(color, glm::vec3(0.0f));
     m_impl->fogDensity = std::max(density, 0.0f);
 }
+
+bool Renderer::hdr() const { return m_impl->swapchain != nullptr && m_impl->swapchain->hdr(); }
 
 void Renderer::setBrightness(float brightness) {
     m_impl->displayPower = 1.0f / std::clamp(brightness, 0.4f, 2.5f);

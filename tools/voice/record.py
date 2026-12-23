@@ -88,29 +88,44 @@ def level(x, rms=0.11, peak=0.92):
 
 
 def keeper(k, text, mood):
-    deep = ramp(mood, 0.62, 1.0)
-    style = (1 - 0.62 * deep) * k.get_voice_style("bf_emma") + 0.62 * deep * k.get_voice_style("bm_george")
-    speed = 0.89 + 0.17 * ramp(mood, 0.0, 0.65) - 0.23 * deep
+    """Below 0.6 the kind woman, more and more eager. Above it something else takes over her
+    words: another speaker, six semitones down, an octave below that, metal in the throat, a
+    far larger room. By 1.0 nothing of her is left but an echo that comes too early."""
+    deep = ramp(mood, 0.60, 1.0)
+    voice = 0.92 * ramp(mood, 0.60, 0.92)
+    style = (1 - voice) * k.get_voice_style("bf_emma") + voice * k.get_voice_style("bm_george")
+    speed = 0.89 + 0.17 * ramp(mood, 0.0, 0.60) - 0.27 * deep
     x = trim(np.asarray(k.create(text, voice=style, speed=speed, lang="en-gb")[0], np.float64))
+    her = None
+    if deep > 0.6:  # the echo of the first voice, faint, ahead of the new one
+        her = trim(np.asarray(k.create(text, voice="bf_emma", speed=speed * 1.02, lang="en-gb")[0], np.float64))
     if deep > 0.02:
-        x = shift(x, -3.2 * deep)
-    under = 0.30 * ramp(mood, 0.10, 0.62) + 0.22 * deep  # the second voice, a fifth below
-    y = 0.85 * x + 0.24 * chorus(x, 11, 1.2, 0.35)
+        x = shift(x, -5.0 * deep)
+    under = 0.30 * ramp(mood, 0.10, 0.60) * (1 - deep)  # her second voice, a fifth below
+    y = 0.85 * x + 0.24 * (1 - deep) * chorus(x, 11, 1.2, 0.35)
     if under > 0.01:
         y = y + under * low(shift(x, -7), 2600)
     if deep > 0.02:
-        y = y + deep * (0.42 * chorus(shift(x, -12), 16, 2.0, 0.23) + 0.10 * chorus(shift(x, 5), 23, 2.5, 0.31))
-        y = np.tanh(1.3 * y)
+        sub = shift(x, -12)
+        metal = band(x * np.sign(np.sin(2 * np.pi * 33 * np.arange(len(x)) / SR)), 250, 3800)
+        y = y + deep * (0.75 * low(chorus(sub, 18, 2.4, 0.19), 1800) + 0.30 * metal + 0.16 * chorus(shift(x, 7), 31, 3.0, 0.27))
+        y = np.tanh((1 + 1.1 * deep) * y)
     buzz = x * np.sin(2 * np.pi * 62 * np.arange(len(x)) / SR)
-    y = y + (0.14 + 0.08 * deep) * band(buzz, 500, 5000)
-    return hall(y, 0.8 + 1.1 * deep, 0.13 + 0.10 * deep, 3600 - 900 * deep)
+    y = y + 0.14 * (1 - deep) * band(buzz, 500, 5000)
+    if her is not None:
+        lead = int(0.16 * SR)
+        z = np.zeros(max(len(y) + lead, len(her)))
+        z[lead:lead + len(y)] += y
+        z[:len(her)] += 0.10 * band(her, 700, 5200)
+        y = z
+    return hall(y, 0.8 + 2.0 * deep, 0.13 + 0.17 * deep, 3600 - 1500 * deep)
 
 
-def wren(k, text, _):  # a small machine with a warm voice and a cheap loudspeaker
-    x = trim(np.asarray(k.create(text, voice="af_heart", speed=1.04, lang="en-us")[0], np.float64))
-    y = 0.65 * x + 0.75 * band(x, 380, 4200)
-    y = y + 0.20 * band(x * np.sign(np.sin(2 * np.pi * 41 * np.arange(len(x)) / SR)), 700, 4000)
-    return hall(np.tanh(1.6 * y), 0.25, 0.08, 4000)
+def wren(k, text, _):  # a cheerful tinkerer; his loudspeaker is good, he built it himself
+    x = trim(np.asarray(k.create(text.replace(" - ", ", "), voice="am_puck", speed=1.06, lang="en-us")[0], np.float64))
+    y = 0.86 * x + 0.34 * band(x, 420, 4800)
+    y = y + 0.06 * band(x * np.sign(np.sin(2 * np.pi * 47 * np.arange(len(x)) / SR)), 900, 4200)
+    return hall(np.tanh(1.25 * y), 0.22, 0.06, 4500)
 
 
 VOICES = {"KEEPER": keeper, "WREN": wren}
@@ -154,9 +169,9 @@ def main():
                 sf.write(wav, y.astype(np.float32), SR)
                 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-map_metadata", "-1", "-b:a", "72k", path], check=True)
             known[name] = round(len(y) / SR, 2)
-        rows.append(f'  ["{name}"] = {{ s = "{who}", d = {known[name]}, t = {json.dumps(text, ensure_ascii=False)} }},')
+        rows.append(f'  ["{name}"] = {{ s = "{who}", d = {known[name]}, t = {json.dumps(text, ensure_ascii=False)}{", free = true" if who == "KEEPER" and mood >= 0.85 else ""} }},')
     with open(note, "w", encoding="utf-8", newline="\n") as f:
-        f.write("-- Written by tools/voice/record.py from tools/voice/lines.txt. s: speaker, d: seconds, t: text.\n")
+        f.write("-- Written by tools/voice/record.py from tools/voice/lines.txt. s: speaker, d: seconds, t: text, free: KEEPER after the relay.\n")
         f.write("VOICE_LINES = {\n" + "\n".join(rows) + "\n}\n")
     for old in os.listdir(OUT):
         if old.endswith(".mp3") and old[:-4] not in {l[0] for l in lines}:

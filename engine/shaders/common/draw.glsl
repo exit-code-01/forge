@@ -31,6 +31,8 @@ const uint kMatTriplanar = 16u;  // ...or up to three planes, blended
 const uint kMatFlipBack = 32u;   // seen from behind, the normal turns to the viewer
 const uint kMatMacro = 64u;      // large soft patches of light and dark over the base colour
 const uint kMatNoRepeat = 128u;  // projected maps: shuffled patches instead of a visible grid
+const uint kMatSheet = 256u;     // the base map holds flags.w x flags.w pictures of a film: the
+                                 // instance says which (emissive.r) and how strongly (emissive.g)
 
 layout(std430, set = 0, binding = 3) readonly buffer Instances { GpuInstance instances[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Materials { GpuMaterial materials[]; };

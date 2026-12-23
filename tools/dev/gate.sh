@@ -48,7 +48,7 @@ start() {
         "$(cygpath -w "$ROOT/assets")" >/dev/null || { echo "gate: cannot link assets"; exit 2; }
     printf 'volume=0\nfullscreen=0\n' >"$d/settings.ini" # silent; defaults otherwise
     cp "tools/dev/test_$s.lua" "$d/build/_cmd.lua"
-    (cd "$d" && FORGE_DEV=1 FORGE_AUTOPLAY=1 FORGE_TITLE="Forge gate $s" exec "$EXE" >run.log 2>&1) &
+    (cd "$d" && FORGE_DEV=1 FORGE_AUTOPLAY=1 FORGE_RELOAD=0 FORGE_TITLE="Forge gate $s" exec "$EXE" >run.log 2>&1) &
     PID[$s]=$!
     START[$s]=$SECONDS
 }

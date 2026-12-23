@@ -33,7 +33,7 @@ doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nod
        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0}]}],
        "materials": [{"name": "fog_puff", "doubleSided": True, "alphaMode": "BLEND"}], "accessors": accs, "bufferViews": views,
        "buffers": [{"byteLength": len(blob)}]}
-for name in ("fog_puff", "fog_bank"):  # the same card: thin near by, dense far off (materials.ini)
+for name in ("fog_puff", "fog_bank", "smoke_puff"):  # one card; what is on it: materials.ini
     doc["materials"][0]["name"] = name
     j = json.dumps(doc, separators=(",", ":")).encode()
     j += b" " * (-len(j) % 4)

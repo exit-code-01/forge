@@ -13,6 +13,7 @@ layout(push_constant) uniform Push {
     vec4 params; // xy: bloom texel size, z: bloom strength (0 = off, < 0 = show uScene as it is), w: exposure
     vec4 source; // xy: uScene's texel size, z: sharpening, 0..1 (after temporal anti-aliasing),
                  // w: the player's brightness as a power, 1 = as made
+    vec4 display;  // x: how much brighter than paper white the screen can go, 1 = not (SDR)
 }
 push;
 
@@ -100,7 +101,12 @@ void main() {
         hdr += bloom * (push.params.z / 16.0);
     }
 
-    vec3 color = acesFilmic(max(hdr, vec3(0.0)) * (push.params.w * kAcesPreScale));
+    vec3 light = max(hdr, vec3(0.0)) * (push.params.w * kAcesPreScale);
+    vec3 color = acesFilmic(light);
+    if (push.display.x > 1.0) { // HDR: the same picture up to white; what glows goes on above it
+        float hottest = max(light.r, max(light.g, light.b));
+        color *= 1.0 + (push.display.x - 1.0) * smoothstep(0.8, 9.0, hottest);
+    }
 
     // The player's own setting for their screen: lifts or sinks the dark end most.
     color = pow(max(color, vec3(0.0)), vec3(push.source.w));

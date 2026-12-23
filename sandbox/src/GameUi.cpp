@@ -164,8 +164,8 @@ constexpr Control kControls[] = {
     {"grab", "take hold", "LMB", "RT"},
     {"throw", "throw  (hold to charge)", "LMB", "RT"},
     {"drop", "set down", "RMB", "LT"},
-    {"park", "drone: stay / come", "Q", "Y"},
-    {"send", "drone: go there", "F", "RB"},
+    {"park", "drone: come back", "Q", "Y"},
+    {"send", "drone: go there  (hold to look first)", "F", "RB"},
     {"use", "use", "E", "X"},
     {"respawn", "start this room again", "R", "VIEW"},
     {"pause", "pause", "ESC", "MENU"},
@@ -275,8 +275,12 @@ void GameUi::missionPanel(ImDrawList* draw, float right, float top, const std::s
     }
 }
 
-void GameUi::subtitle(ImDrawList* draw, ImVec2 display, const std::string& speaker,
+void GameUi::subtitle(ImDrawList* draw, ImVec2 display, const std::string& who,
                       const std::string& text, float alpha, float size, float lift) const {
+    // "KEEPER*": what speaks since the relay. Red, wide apart, and never quite still.
+    const bool free = !who.empty() && who.back() == '*';
+    const std::string speaker = free ? who.substr(0, who.size() - 1) : who;
+    const float gap = free ? 6.5f : 3.4f;
     // Broken into rows at words, none wider than 56 % of the screen, all about as long.
     const float most = display.x * 0.56f;
     const float whole = measure(m_regular, size, text).x;
@@ -302,17 +306,27 @@ void GameUi::subtitle(ImDrawList* draw, ImVec2 display, const std::string& speak
     float y = display.y - 70.0f - lift - tall;
     band(draw, display.x * 0.5f, y - 8.0f, {widest + 40.0f, tall + 14.0f}, 0.62f * alpha);
     if (!speaker.empty()) {
-        const ImU32 color = speaker == "WREN"    ? rgba(150, 226, 168, alpha)
+        const ImU32 color = free                 ? rgba(255, 66, 40, alpha)
+                            : speaker == "WREN"  ? rgba(150, 226, 168, alpha)
                             : speaker == "SPARK" ? blue(alpha)
                                                  : amber(alpha);
         const float small = size * 0.62f;
-        const float w = measure(m_semibold, small, speaker, 3.4f).x;
-        write(draw, m_semibold, small, {(display.x - w) * 0.5f, y}, color, speaker, 3.4f);
+        const float w = measure(m_semibold, small, speaker, gap).x;
+        write(draw, m_semibold, small, {(display.x - w) * 0.5f, y}, color, speaker, gap);
         y += head;
     }
     for (const std::string& r : rows) {
         const float w = measure(m_regular, size, r).x;
-        write(draw, m_regular, size, {(display.x - w) * 0.5f, y}, white(0.98f * alpha), r);
+        const float x = (display.x - w) * 0.5f;
+        if (free) { // a second, red picture of the words that slips away now and then
+            const float t = static_cast<float>(ImGui::GetTime());
+            const float slip =
+                1.2f +
+                5.0f * std::pow(std::max(std::sin(t * 2.3f) * std::sin(t * 7.1f), 0.0f), 6.0f);
+            write(draw, m_regular, size, {x + slip, y}, rgba(255, 50, 30, 0.55f * alpha), r, 0.0f,
+                  false);
+        }
+        write(draw, m_regular, size, {x, y}, white(0.98f * alpha), r);
         y += pitch;
     }
 }
@@ -343,57 +357,71 @@ struct Glyph {
     float width;
     std::vector<std::vector<ImVec2>> strokes;
 };
-const std::vector<Glyph>& nameGlyphs() {
-    static const Glyph kS{0.56f,
-                          {{{0.56f, 0.0f},
-                            {0.08f, 0.0f},
-                            {0.0f, 0.08f},
-                            {0.0f, 0.42f},
-                            {0.08f, 0.5f},
-                            {0.48f, 0.5f},
-                            {0.56f, 0.58f},
-                            {0.56f, 0.92f},
-                            {0.48f, 1.0f},
-                            {0.0f, 1.0f}}}};
-    static const Glyph kA{
-        0.60f,
-        {{{0.0f, 1.0f}, {0.0f, 0.13f}, {0.13f, 0.0f}, {0.47f, 0.0f}, {0.60f, 0.13f}, {0.60f, 1.0f}},
-         {{0.17f, 0.62f}, {0.43f, 0.62f}}}};
-    static const Glyph kF{0.52f,
-                          {{{0.52f, 0.0f}, {0.10f, 0.0f}, {0.0f, 0.10f}, {0.0f, 1.0f}},
-                           {{0.17f, 0.5f}, {0.42f, 0.5f}}}};
-    static const Glyph kE{
-        0.52f,
-        {{{0.52f, 0.0f}, {0.08f, 0.0f}, {0.0f, 0.08f}, {0.0f, 0.92f}, {0.08f, 1.0f}, {0.52f, 1.0f}},
-         {{0.17f, 0.5f}, {0.42f, 0.5f}}}};
-    static const Glyph kK{
-        0.54f, {{{0.0f, 0.0f}, {0.0f, 1.0f}}, {{0.54f, 0.0f}, {0.16f, 0.5f}, {0.54f, 1.0f}}}};
-    static const Glyph kP{0.56f,
-                          {{{0.0f, 1.0f},
-                            {0.0f, 0.08f},
-                            {0.08f, 0.0f},
-                            {0.48f, 0.0f},
-                            {0.56f, 0.08f},
-                            {0.56f, 0.48f},
-                            {0.48f, 0.56f},
-                            {0.17f, 0.56f}}}};
-    static const Glyph kI{0.0f, {{{0.0f, 0.0f}, {0.0f, 1.0f}}}};
-    static const Glyph kN{0.58f,
-                          {{{0.0f, 1.0f}, {0.0f, 0.0f}},
-                           {{0.14f, 0.12f}, {0.44f, 0.88f}},
-                           {{0.58f, 0.0f}, {0.58f, 1.0f}}}};
-    static const Glyph kG{0.58f,
-                          {{{0.58f, 0.0f},
-                            {0.08f, 0.0f},
-                            {0.0f, 0.08f},
-                            {0.0f, 0.92f},
-                            {0.08f, 1.0f},
-                            {0.50f, 1.0f},
-                            {0.58f, 0.92f},
-                            {0.58f, 0.54f},
-                            {0.30f, 0.54f}}}};
-    static const std::vector<Glyph> kName{kS, kA, kF, kE, kK, kE, kE, kP, kI, kN, kG};
-    return kName; // SAFEKEEPING
+// A stroke with its corners rounded.
+std::vector<ImVec2> rounded(const std::vector<ImVec2>& p) {
+    constexpr float kRadius = 0.17f;
+    constexpr int kSteps = 9;
+    std::vector<ImVec2> out{p.front()};
+    for (size_t k = 1; k + 1 < p.size(); ++k) {
+        const auto toward = [&](ImVec2 to, float& len) {
+            const ImVec2 d{to.x - p[k].x, to.y - p[k].y};
+            len = std::hypot(d.x, d.y);
+            return ImVec2{d.x / len, d.y / len};
+        };
+        float before = 0.0f;
+        float after = 0.0f;
+        const ImVec2 a = toward(p[k - 1], before);
+        const ImVec2 b = toward(p[k + 1], after);
+        const float r = std::min({kRadius, before * 0.5f, after * 0.5f});
+        for (int i = 0; i <= kSteps; ++i) { // (a curve from the one side to the other)
+            const float t = static_cast<float>(i) / static_cast<float>(kSteps);
+            const float u = (1.0f - t) * (1.0f - t) * r;
+            const float v = t * t * r;
+            out.push_back({p[k].x + a.x * u + b.x * v, p[k].y + a.y * u + b.y * v});
+        }
+    }
+    out.push_back(p.back());
+    return out;
+}
+const std::vector<Glyph>& nameGlyphs() { // (the same shapes in 3D: tools/blender/build_title.py)
+    static const std::vector<Glyph> kName = [] {
+        const Glyph S{0.56f,
+                      {{{0.56f, 0.0f},
+                        {0.0f, 0.0f},
+                        {0.0f, 0.5f},
+                        {0.56f, 0.5f},
+                        {0.56f, 1.0f},
+                        {0.0f, 1.0f}}}};
+        const Glyph A{0.60f,
+                      {{{0.0f, 1.0f}, {0.0f, 0.0f}, {0.60f, 0.0f}, {0.60f, 1.0f}},
+                       {{0.17f, 0.60f}, {0.43f, 0.60f}}}};
+        const Glyph F{
+            0.52f, {{{0.52f, 0.0f}, {0.0f, 0.0f}, {0.0f, 1.0f}}, {{0.17f, 0.5f}, {0.44f, 0.5f}}}};
+        const Glyph E{0.52f,
+                      {{{0.52f, 0.0f}, {0.0f, 0.0f}, {0.0f, 1.0f}, {0.52f, 1.0f}},
+                       {{0.17f, 0.5f}, {0.44f, 0.5f}}}};
+        const Glyph K{
+            0.54f, {{{0.0f, 0.0f}, {0.0f, 1.0f}}, {{0.54f, 0.0f}, {0.15f, 0.5f}, {0.54f, 1.0f}}}};
+        const Glyph P{
+            0.56f, {{{0.0f, 1.0f}, {0.0f, 0.0f}, {0.56f, 0.0f}, {0.56f, 0.56f}, {0.17f, 0.56f}}}};
+        const Glyph I{0.0f, {{{0.0f, 0.0f}, {0.0f, 1.0f}}}};
+        const Glyph N{0.58f, {{{0.0f, 1.0f}, {0.0f, 0.0f}, {0.58f, 0.0f}, {0.58f, 1.0f}}}};
+        const Glyph G{0.58f,
+                      {{{0.58f, 0.0f},
+                        {0.0f, 0.0f},
+                        {0.0f, 1.0f},
+                        {0.58f, 1.0f},
+                        {0.58f, 0.52f},
+                        {0.30f, 0.52f}}}};
+        std::vector<Glyph> name{S, A, F, E, K, E, E, P, I, N, G}; // SAFEKEEPING
+        for (Glyph& g : name) {
+            for (auto& stroke : g.strokes) {
+                stroke = rounded(stroke);
+            }
+        }
+        return name;
+    }();
+    return kName;
 }
 constexpr float kLetterGap = 0.40f;
 } // namespace
@@ -455,20 +483,6 @@ void GameUi::name(ImDrawList* draw, ImVec2 at, float tall, float drawn, float ke
     }
 }
 
-void GameUi::titleCard(ImDrawList* draw, ImVec2 display, float seconds) const {
-    const auto ramp = [&](float a, float b) {
-        const float t = std::clamp((seconds - a) / (b - a), 0.0f, 1.0f);
-        return t * t * (3.0f - 2.0f * t);
-    };
-    const float tall = display.y * 0.105f * (1.0f + 0.012f * seconds); // it comes closer
-    const float w = nameWidth(tall);
-    // Drawn, then KEEP alone in amber, then all of it once more, and gone.
-    const float keep = ramp(2.3f, 2.7f) * (1.0f - ramp(4.0f, 4.6f));
-    const float alpha = 1.0f - ramp(5.2f, 6.0f);
-    name(draw, {(display.x - w) * 0.5f, (display.y - tall) * 0.5f}, tall, ramp(0.2f, 2.2f), keep,
-         alpha);
-}
-
 void GameUi::menuName(float tall) const {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     name(ImGui::GetWindowDrawList(), at, tall, 1.0f, 0.0f, 0.96f);
@@ -521,27 +535,47 @@ void GameUi::brightnessMarks(float power) const {
     ImGui::Dummy({w, kTall + 6.0f});
 }
 
-void GameUi::controlList(const std::string& known, bool pad) const {
+void GameUi::controlList(const std::string& known) const {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float w = ImGui::GetContentRegionAvail().x;
     const std::string list = " " + known + " ";
+    const float keyX = w * 0.68f; // the middles of the two columns
+    const float padX = w * 0.90f;
+    const auto centred = [&](float x, float y, float size, const char* text, ImU32 ink, float gap) {
+        const float tw = measure(m_semibold, size, text, gap).x;
+        write(draw, m_semibold, size, {x - tw * 0.5f, y}, ink, text, gap, false);
+    };
+    {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        centred(at.x + keyX, at.y, 10.0f, "KEYBOARD", white(0.42f), 1.6f);
+        centred(at.x + padX, at.y, 10.0f, "XBOX", white(0.42f), 1.6f);
+        ImGui::Dummy({w, 14.0f});
+    }
     constexpr float kRow = 25.0f;
     for (const Control& c : kControls) {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool has = list.find(" " + std::string(c.action) + " ") != std::string::npos;
         if (has) {
-            const char* cap = pad ? c.button : c.key;
             write(draw, m_regular, 15.0f, {at.x + 14.0f, at.y + 2.0f}, white(0.85f), c.label);
-            const float cw = std::max(measure(m_semibold, 13.0f, cap).x + 10.0f, 19.0f);
-            keyCap(draw, {at.x + w - cw - 14.0f, at.y + 1.0f}, 13.0f, cap, 1.0f);
-        } else { // there is more; not what
+            const auto cap = [&](float x, const char* text, float alpha) {
+                const float cw = std::max(measure(m_semibold, 13.0f, text).x + 10.0f, 19.0f);
+                keyCap(draw, {at.x + x - cw * 0.5f, at.y + 1.0f}, 13.0f, text, alpha);
+            };
+            cap(keyX, c.key, 1.0f);
+            cap(padX, c.button, 0.55f); // (paler until controllers are read)
+        } else {                        // there is more; not what
             write(draw, m_regular, 15.0f, {at.x + 14.0f, at.y + 2.0f}, white(0.30f), "- - -");
-            const std::string text = "not recovered yet";
+            const char* text = "not recovered yet";
             const float tw = measure(m_regular, 13.0f, text).x;
-            write(draw, m_regular, 13.0f, {at.x + w - tw - 14.0f, at.y + 3.0f}, white(0.26f), text);
+            write(draw, m_regular, 13.0f, {at.x + (keyX + padX - tw) * 0.5f, at.y + 3.0f},
+                  white(0.26f), text);
         }
         ImGui::Dummy({w, kRow - 5.0f});
     }
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    write(draw, m_regular, 12.0f, {at.x + 14.0f, at.y + 2.0f}, white(0.34f),
+          "Controllers are not supported yet; these are the planned buttons.");
+    ImGui::Dummy({w, 18.0f});
 }
 
 void GameUi::beginMenuStyle(ImVec2 display, bool bare) const {

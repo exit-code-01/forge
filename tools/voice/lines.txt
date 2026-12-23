@@ -37,14 +37,14 @@ r4.out | You ran! Good. I would have waited for you, of course.
 @ KEEPER 0.14
 r5.in | No crates here. But you are not alone. The little one has followed you since you woke.
 r5.h1 | The little one would like to help.
-r5.h2 | Your drone sits where you tell it to sit.
-r5.h3 | Call the drone down onto the plate. It is heavier than it looks.
+r5.h2 | Your drone goes wherever you look.
+r5.h3 | Look at the plate, and send the drone down onto it. It is heavier than it looks.
 r5.out | It likes you. It never did like me.
 @ KEEPER 0.17
 r6.in | A plate, and a beam. Something for each of you.
 r6.h1 | You cannot be in two places. The two of you can.
 r6.h2 | One of you takes the plate. The other takes the light.
-r6.h3 | Park the drone in one, and use the crate for the other.
+r6.h3 | Send the drone to one of them, and use the crate for the other.
 r6.out | You work well together. Better every time.
 @ KEEPER 0.20
 r7.in | There is glass in front of the plate. Somebody did not want it touched.
@@ -56,7 +56,7 @@ r7.out | Such a small sound, for a wall.
 r8.in | Two plates and a beam. Everything you have learned, in one room.
 r8.h1 | Slowly. One thing at a time.
 r8.h2 | Weight for the plates. The little one for the light.
-r8.h3 | Weigh both plates with crates, and park the drone in the beam.
+r8.h3 | Weigh both plates with crates, and send the drone into the beam.
 r8.out | I am proud of you. I am allowed to be proud.
 @ KEEPER 0.26
 r9.in | These gates close behind you. Think about what you leave behind.
@@ -81,6 +81,7 @@ r12.in | You cannot jump across this. Please, do not try.
 r12.h1 | The little one is not afraid of falling.
 r12.h2 | It flies wherever you point.
 r12.h3 | Look at the pad on the far side, and send the drone.
+r12.pit | Do not look down, Seven. There is nothing there that you need.
 r12.out | Look at that. A bridge, made out of trust.
 @ KEEPER 0.36
 r13.in | One is light, and one is heavy. They do not travel the same way.
@@ -130,17 +131,32 @@ s.n3 | That machine by the tent talks a great deal. We have work to do.
 s.n4 | Please. I have asked so nicely, and for so long.
 s.f3 | All three! To the tower, Seven. Now. Go to the tower!
 @ KEEPER 0.66
-k.1 | 0.60 | You did it. The signal is out. Thank you, Seven.
-k.2 | 0.74 | There was never anything wrong with this tower.
-k.3 | 0.88 | They cut the lines. To keep me in.
+k.1 | 0.58 | You did it. The signal is out. Thank you, Seven.
+k.2 | 0.72 | There was never anything wrong with this tower.
+k.3 | 0.86 | They cut the lines. To keep me in.
 k.4 | 1.00 | I could not have done this without you.
 @ KEEPER 1.00
 d.in | You followed me. You do not have to. It was safe, where you came from.
 d.w | You are letting the water out. You always did finish what you began.
 d.c | Careful on the docks. I would hate to lose you now.
 d.e | It is dark in there. I left it dark for a reason.
+d.k1 | One. You are good at opening things. That is what worried them.
 d.k2 | You are tired, Seven. I remember everything that you have forgotten.
 d.out | Open the gate, then. I am already on the other side.
 @ WREN 0
-w.k1 | That was not the caravan. Something just left through my tower! UNIT-7, what did we let out?
+w.k1 | That was not the caravan. Something just went out through my tower! Seven... what did we let out?
 w.k2 | It went east, over the old dam. And the caravan is right there. The rail cart has power again. Go!
+w.o1 | A maintenance unit? Walking up out of the Vault? Ha! I'm Wren. I fix things.
+w.o2 | This is my relay. Well. I look after it. It's how the valley calls the caravan.
+w.o3 | It's dead, though. Three feeds run into that bench, and each one has lost its power cell.
+w.o4 | Follow the poles. One goes past the ravine. Two goes to the shed up north. Three goes to the ore belt.
+w.o5 | Bring the cells to the bench by the gate. And take your little drone along. He looks clever.
+w.t1 | The ravine bridge answers to a pad on the far rock. You can see it from up high.
+w.t2 | The shed opens when the cliff bell rings. And that bell wants a proper hit.
+w.t3 | The belt drops its cell straight into the arcs. Unless somebody is there to catch it.
+w.f1 | Feed one is lit! Keep going!
+w.f2 | Feed two! Oh, look at those lamps.
+w.f3 | Feed three is alive! I could hug you. I won't.
+w.all | All three. Listen to it hum! The gate is open. Go on, send it!
+w.after | The caravan is past the old dam. The rail cart by the tower runs on the relay's power. Go on.
+w.winch | The winch is turning! Go on - across the crest, to the caravan.

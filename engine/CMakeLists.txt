@@ -28,6 +28,7 @@ set(FORGE_SHADERS
     kMotionFrag motion.frag
     kTaaComp taa.comp
     kFxaaFrag fxaa.frag
+    kHdrScaleFrag hdr_scale.frag
 )
 set(FORGE_SHADER_SOURCES ${FORGE_SHADERS})
 list(FILTER FORGE_SHADER_SOURCES INCLUDE REGEX "\\.")
@@ -42,6 +43,7 @@ find_package(Threads REQUIRED)
 add_library(forge_engine STATIC
     src/core/Log.cpp
     src/platform/Window.cpp
+    src/platform/DisplayHdr.cpp
     src/platform/Input.cpp
     src/physics/PhysicsWorld.cpp
     src/assets/MeshLoader.cpp
@@ -102,6 +104,9 @@ target_link_libraries(forge_engine
     PUBLIC
         glm::glm        # math types will appear in the public API
 )
+if(WIN32)
+    target_link_libraries(forge_engine PRIVATE dxgi) # is the screen in HDR? (ADR-040)
+endif()
 
 # Dev convenience, NOT in ALL: recompiles GLSL -> .spv in the SOURCE tree
 # (the .spv is the committed artifact). Only exists when the SDK is around.

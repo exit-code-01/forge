@@ -163,7 +163,8 @@ local function oreBelt(tag)
     act(function() DBG.drone.station = nil end)
     -- the player walks down: hazard check on the way
     tp(428.0, 1.0, 12.0); wait(0.4)
-    chk(tag .. "arc yard zaps the player back", function() return P().x < 424.5 and P().y > 2.0, fmt(P()) end)
+    chk(tag .. "arc yard zaps the player back", function() -- (into the tube of the lift house, ADR-040)
+        return near(P(), DBG.checkpoints[SU.CP.arrival].pos) < 1.0, fmt(P()) end)
 end
 
 local function seat(tag, cell, i, objective)

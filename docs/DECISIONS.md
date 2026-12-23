@@ -1953,3 +1953,37 @@ opens on the dam: each level is meant to end by opening the view toward the next
 
 **Not done.** Controller input (prompts already know the Xbox buttons), HDR output, a live
 scene in use, a title scene that follows the player's progress.
+
+## ADR-040: After the second play-through: HDR, simulated smoke, rebirth, a simpler drone
+
+**HDR.** `DisplayHdr` asks Windows whether the window's screen can do HDR and is in it. A
+normal start switches it on and gives it back on exit (`hdr=0` or `FORGE_HDR=0`: never). The
+window is then a 16-bit float scRGB surface. `composite.frag` gives the same picture up to
+paper white; what glows goes on above it, up to the peak the screen reports. The interface is
+drawn on top as before, and one last full-screen pass multiplies everything by paper white
+/ 80 nits. The NVIDIA driver offers such surfaces only while Windows is in HDR. FXAA works on
+8 bits, so with it nothing gets brighter than white. **Not seen on an HDR screen by the
+author**: checked with validation on the AMD GPU with a forced surface.
+
+**Smoke.** Playing volume files is far too dear. `tools/blender/sim_smoke.py` runs a gas
+simulation in Blender and renders 64 pictures; `tools/pack_smoke.py` packs them into one
+sheet. A material with `sheet = 8` plays it: an item's emissive says which picture (r, may be
+between two) and how dense (g). A see-through material needs opacity below 1, or it is drawn
+as a solid one. Cards fade out close to the eye.
+
+**Dying** (`reborn.lua`). In each room of the Vault and once in the valley stands a glass tube
+with a spare body. The checkpoints did not change: the player is put on them at once, and a
+4 s scene shows the mind leaving the old body for the tube. The last four bodies stay lying.
+R only resets the room, without the scene.
+
+**SPARK.** F used to ask whether the drone had a straight line to the spot from wherever it
+floated, so it refused things in plain sight. Now what the player can see it can reach (over
+the player's head if need be). Holding F shows a ring and a word for what it would do there;
+a refusal names its reason. Q always calls it back. It speeds up when far behind and follows
+by itself when left in an earlier room. `tools/dev/test_drone.lua`.
+
+**Crates.** Dynamic bodies are swept (`LinearCast`). Room 9's inner walls reach the ceiling,
+since a crate thrown over them onto the last beam opened the exit. Whatever still gets
+outside comes home. `tools/dev/test_walls.lua` throws 864 crates.
+
+**Tests** run with `FORGE_RELOAD=0`: an edited script no longer restarts a run in progress.

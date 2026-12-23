@@ -33,6 +33,7 @@ local lit = 0.0      -- 0..1, the light in our tube
 local lingered = 0.0 -- seconds spent near the others
 function S.build()
     S.buildAround()
+    REBORN.build()
     if S.podsBuilt or not forge.scene.has_model("kit_pod") then return end
     S.podsBuilt = true
     local none = vec3(0, 0, 0)
@@ -46,7 +47,7 @@ function S.build()
         local glass = how == "broken" and "kit_pod_glass_broken" or "kit_pod_glass"
         forge.scene.spawn("Pod Glass " .. k, vec3(x, (how == "ours" or how == "empty") and -2.42 or 0, POD_Z), vec3(1, 1, 1), none, "", false, glass)
         if how == "held" then
-            forge.scene.spawn("Pod Body " .. k, vec3(x, 0.16, POD_Z + 0.05), vec3(1, 1, 1), none, "", false, "wren_bot")
+            forge.scene.spawn("Pod Body " .. k, vec3(x, 0.16, POD_Z + 0.05), vec3(1, 1, 1), none, "", false, "kit_unit")
             forge.scene.setRotation("Pod Body " .. k, vec3(0, 180, 0))
             forge.scene.spawn("Pod Mist " .. k, at, vec3(1, 1, 1), none, "", false, "kit_pod_mist")
         end
@@ -57,36 +58,45 @@ function S.build()
             forge.scene.spawn("Pod Back " .. k, vec3(x, 1.4, POD_Z), vec3(0.001, 0.001, 0.001), vec3(0.52, 1.4, 0.52), "metal", false)
         end
     end
-    for i = 1, FOG do forge.scene.spawn("Fog " .. i, vec3(0, -20, 0), vec3(1, 1, 1), none, "", false, "fog_puff") end
+    for i = 1, FOG do forge.scene.spawn("Fog " .. i, vec3(0, -20, 0), vec3(1, 1, 1), none, "", false, "smoke_puff", { shadow = false }) end
 end
 
 -- Fog pours out of our tube, runs along the floor and sinks into it.
 local function pour()
     fog.t = 0.0
     for i = 1, FOG do
-        local a = (i / FOG - 0.5) * 2.5
-        fog.puffs[i] = { late = 0.05 * i, dir = a, speed = 0.55 + 0.55 * ((i * 7) % 10) / 10, low = 0.22 + 0.10 * (i % 4),
-                         high = 1.9 - 0.13 * (i % 7), size = 1.1 + 0.16 * (i % 6), spin = ((i * 5) % 7 - 3) * 9 }
+        local a = ((i * 0.618) % 1 - 0.5) * 2.7
+        fog.puffs[i] = { late = 0.055 * i, dir = a, speed = 0.75 + 0.75 * ((i * 7) % 10) / 10, high = 1.5 - 0.16 * (i % 8),
+                         size = 1.5 + 0.22 * (i % 6), turn = (i % 2 == 0) and 1 or -1, pace = 8.0 + 0.5 * (i % 5) }
     end
 end
 
 function S.update(dt, pp)
     S.updateAround(dt, pp)
+    S.updateDam(dt, pp)
+    REBORN.update(dt, pp)
+    S.updateShafts(dt, pp)
     if not S.podsBuilt then return end
     if fog.t then
         fog.t = fog.t + dt
-        local eye = CINEMA.active and vec3(0, 1.55, 5.6) or pp
+        -- Each lump is a film of simulated smoke (it swells, tears and thins out by itself) that
+        -- falls to the floor and runs away from the tube. Close to the eye it fades: no card shows.
+        local eye = CINEMA.active and vec3(0, 1.55, CINEMA.eyeZ or 5.6) or vec3(pp.x, pp.y + 0.65, pp.z)
         for i, f in ipairs(fog.puffs) do
             local t = fog.t - f.late
-            local at = vec3(0, -20, 0)
-            if t > 0 and t < 9.0 then
-                local out = f.speed * 2.3 * (1 - math.exp(-t * 0.8))
-                local y = f.low + (f.high - f.low) * math.exp(-t * 1.5)
-                if t > 5.5 then y = y - (t - 5.5) * 0.32 end -- into the floor
-                at = vec3(math.sin(f.dir) * out * 1.3, y, POD_Z - 0.55 - math.cos(f.dir) * out)
-                local w = f.size * (0.55 + 0.75 * math.min(t / 2.5, 1.0))
-                forge.scene.setScale("Fog " .. i, vec3(w * 1.25, w * 0.72, w))
-                forge.scene.setRotation("Fog " .. i, vec3(0, math.deg(math.atan(eye.x - at.x, eye.z - at.z)), f.spin * 0.2 * math.sin(t * 0.5)))
+            local frame = 9 + t * f.pace -- (its first moments are only a ball)
+            local at, thick = vec3(0, -20, 0), 0.0
+            if t > 0 and frame < 63 then
+                local out = f.speed * 2.6 * (1 - math.exp(-t * 0.7))
+                local w = f.size * (0.8 + 0.5 * math.min(t / 3.0, 1.0))
+                local y = 0.30 * w + (f.high - 0.30 * w) * math.exp(-t * 2.2)
+                at = vec3(math.sin(f.dir) * out * 1.25, y, POD_Z - 0.75 - math.cos(f.dir) * out)
+                local dx, dy, dz = at.x - eye.x, at.y - eye.y, at.z - eye.z
+                local near = math.sqrt(dx * dx + dy * dy + dz * dz)
+                thick = 0.62 * math.min(1, t / 0.7) * math.max(0, math.min(1, (near - 0.75) / 1.0))
+                forge.scene.setScale("Fog " .. i, vec3(w * f.turn, w, 1))
+                forge.scene.setRotation("Fog " .. i, vec3(0, math.deg(math.atan(-dx, -dz)), 0))
+                forge.scene.setEmissive("Fog " .. i, vec3(frame, thick, 0))
             end
             forge.scene.setPosition("Fog " .. i, at)
         end
@@ -96,7 +106,7 @@ function S.update(dt, pp)
     local k = lit * breath
     forge.scene.setEmissive("Pod Ring 7", vec3(4.6 * k, 1.9 * k, 0.28 * k))
     if k > 0.01 and pp.z > -9.0 then
-        forge.render.light("pod7", vec3(0, 2.1, POD_Z - 0.15), vec3(15 * k, 6.4 * k, 1.0 * k), 4.6)
+        forge.render.light("pod7", vec3(0, 2.1, POD_Z - 0.15), vec3(6.5 * k, 3.2 * k, 0.8 * k), 4.0)
         forge.render.light("pod4", vec3(3.10, 2.2, POD_Z - 0.55), vec3(0.5, 1.7, 2.3), 2.6)
         forge.render.light("pod5", vec3(-1.55, 2.2, POD_Z - 0.55), vec3(0.5, 1.7, 2.3), 2.6)
     else
@@ -106,6 +116,18 @@ function S.update(dt, pp)
         lingered = lingered + dt
         if lingered > 2.2 then VOICE.say("r0.pods", { p = 2, once = true, after = 0.3 }) end
     end
+end
+
+-- New Game: the name, and by its cable into our tube, without a seam.
+function S.begin()
+    S.build()
+    if not TITLE or not forge.scene.has_model("title_K") then S.wake() return end
+    VOICE.reset()
+    TITLE.running = true
+    local far = vec3(0, -300, 9)
+    CINEMA.play({ bars = 0.0, shots = { { t = TITLE.seconds, from = far, to = far, a = vec3(0, -300, 0) } },
+        frame = function(t) TITLE.film(t) end,
+        done = function() TITLE.over() S.wake() end })
 end
 
 -- ---- Waking up: dark, a hum, what the eye reads while it starts; then misted glass that
@@ -409,4 +431,61 @@ function S.escape()
             VOICE.say("w.k1", { p = 3, after = 0.9 })
             VOICE.say("w.k2", { p = 3, after = 1.0 + L("w.k1") + 0.5 })
         end })
+end
+
+-- ---- At the dam KEEPER is free, and has time. It comments, and asks one to turn round. ----
+local dam = { hallT = 0.0, idle = 0.0 }
+function S.updateDam(dt, pp)
+    if pp.x < 700 or not SPILLWAY then dam.hallT = 0.0 return end
+    local m = SPILLWAY.mem()
+    if m.ride and m.ride.phase and m.ride.phase ~= "idle" and m.ride.phase ~= "done" then return end
+    local say = function(id, after) return VOICE.say(id, { p = 2, once = true, after = after or 0.6, ttl = 25.0 }) end
+    if pp.x > 780 then say("d.in", 2.5) end
+    if m.sl and m.sl.latched then say("d.w", 1.0) end
+    if SPILLWAY.lodgedCount() >= 1 then say("d.c", 1.4) end
+    dam.hallT = (m.hallK or 0) > 0.8 and dam.hallT + dt or 0.0
+    if dam.hallT > 1.5 then say("d.e", 0.2) end
+    local keys = 0
+    for _, id in ipairs({ "sluice", "current", "turbine" }) do if Missions.isDone("crossing", id) then keys = keys + 1 end end
+    if keys >= 1 then say("d.k1", 3.0) end
+    if keys >= 2 then say("d.k2", 3.0) end
+    if m.crownOpen then say("d.out", 4.0) end
+end
+
+-- ---- The shafts under Rooms 12 and 13: a lamp on rails goes round and looks after the
+-- sleepers. It never stops, and it never looks up. ----
+local eyes = { { t = 0.0 }, { t = 31.0 } }
+function S.updateShafts(dt, pp)
+    if not FACILITY_PITS or pp.x > 200 then return end
+    for i, r in ipairs(FACILITY_PITS) do
+        local e, cz = eyes[i], (r[3] + r[4]) / 2
+        local near = math.abs(pp.z - cz) < 22
+        if not e.built and near and forge.scene.has_model("kit_shaft_eye") then
+            e.built = true
+            forge.scene.spawn("Shaft Eye " .. i, vec3(0, -9, cz), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "kit_shaft_eye", { shadow = false })
+            forge.scene.setEmissive("Shaft Eye " .. i, vec3(7, 3.0, 0.4))
+        end
+        if near and e.built then
+            e.t = e.t + dt
+            -- along one long wall, a row down, back along the other; eight rows, then up again
+            local w, lap = r[2] - r[1] - 1.6, 9.0
+            local leg = math.floor(e.t / lap)
+            local k = (e.t % lap) / lap
+            local go = math.min(k / 0.86, 1.0) -- it runs, then changes rows
+            local row = 2 + leg % 8
+            local side = leg % 2 == 0
+            local x = side and r[1] + 0.8 + w * go or r[2] - 0.8 - w * go
+            local y = -0.55 - 2.6 * (row + math.max(0, (k - 0.86) / 0.14)) + 1.4
+            local z = side and r[3] + 0.95 or r[4] - 0.95
+            forge.scene.setPosition("Shaft Eye " .. i, vec3(x, y, z))
+            forge.scene.setRotation("Shaft Eye " .. i, vec3(0, side and 180 or 0, 0))
+            forge.render.light("shaft_eye" .. i, vec3(x, y, side and z + 0.5 or z - 0.5), vec3(5.0, 2.2, 0.35), 5.5)
+            forge.render.light("shaft_glow" .. i, vec3(0, -5.0, cz), vec3(0.5, 1.6, 2.1), 11.0)
+            forge.render.light("shaft_deep" .. i, vec3(0, -15.0, cz), vec3(0.5, 1.7, 2.3), 13.0)
+            local l = forge.player.look()
+            if i == 1 and l.y < -0.5 and pp.y > 0 and pp.z < r[4] + 2.2 and pp.z > r[3] - 2.2 then VOICE.say("r12.pit", { p = 2, once = true, after = 0.5 }) end
+        elseif e.built and not near then
+            for _, id in ipairs({ "shaft_eye", "shaft_glow", "shaft_deep" }) do forge.render.clear_light(id .. i) end
+        end
+    end
 end

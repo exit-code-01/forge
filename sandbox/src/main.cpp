@@ -16,6 +16,7 @@
 #include "forge/forge.hpp"
 #include "forge/fx/Particles.hpp"
 #include "forge/physics/PhysicsWorld.hpp"
+#include "forge/platform/DisplayHdr.hpp"
 #include "forge/platform/Window.hpp"
 #include "forge/renderer/Model.hpp"
 #include "forge/renderer/Renderer.hpp"
@@ -443,9 +444,10 @@ struct GameSettings {
     // ADR-038: the scene's size in percent of the window's, or auto. Auto: as the
     // graphics tier has it, for both.
     std::string scale = "auto";
-    float brightness = 1.0f;             // the player's screen, see Renderer::setBrightness
-    bool setupDone = false;              // the pages shown before the very first title screen
-    bool subtitles = true;               // ADR-039: for lines that are spoken; others always show
+    float brightness = 1.0f; // the player's screen, see Renderer::setBrightness
+    bool hdr = true;         // use HDR when the system has the screen in it (from the next start)
+    bool setupDone = false;  // the pages shown before the very first title screen
+    bool subtitles = true;   // ADR-039: for lines that are spoken; others always show
     std::string subtitleSize = "normal"; // small | normal | large
     float voiceVolume = 1.0f;
     int savedCheckpoint = 1; // legacy Continue (pre save slots): >1 and no save file
@@ -525,6 +527,8 @@ GameSettings loadSettings(const char* path) {
                 s.vsync = value == "1";
             } else if (key == "brightness") {
                 s.brightness = std::clamp(std::stof(value), 0.5f, 1.8f);
+            } else if (key == "hdr") {
+                s.hdr = value == "1";
             } else if (key == "setup_done") {
                 s.setupDone = value == "1";
             } else if (key == "subtitles") {
@@ -570,6 +574,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "vsync=" << (s.vsync ? 1 : 0) << "\n"
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
         << "brightness=" << s.brightness << "\n"
+        << "hdr=" << (s.hdr ? 1 : 0) << "\n"
         << "setup_done=" << (s.setupDone ? 1 : 0) << "\n"
         << "subtitles=" << (s.subtitles ? 1 : 0) << "\n"
         << "subtitle_size=" << s.subtitleSize << "\n"
@@ -742,6 +747,8 @@ int main() {
         const bool autoPlay = envOr("FORGE_AUTOPLAY", "")[0] != '\0';
         const bool editorAllowed = devMode || std::string(envOr("FORGE_EDITOR", "")) == "1";
 
+        const bool reloads = std::string(envOr("FORGE_RELOAD", "")) != "0";
+
         // Week 10 (ship): user settings + run progress survive restarts.
         GameSettings settings = loadSettings(kSettingsPath);
         bool sessionVsync =
@@ -765,6 +772,14 @@ int main() {
              .height = windowH,
              .fullscreen = settings.fullscreen && !devMode && !autoPlay && !sized,
              .decorated = !sized});
+        struct HdrLease { // gives the screen back as it was, however we leave
+            GLFWwindow* window = nullptr;
+            ~HdrLease() {
+                if (window != nullptr) {
+                    forge::setDisplayHdr(window, false);
+                }
+            }
+        } hdrLease;
 
         // FORGE_GFX, FORGE_AA and FORGE_SCALE override those settings for this run
         // only, like FORGE_VSYNC; FORGE_GPU picks a GPU by part of its name (ADR-038).
@@ -818,12 +833,27 @@ int main() {
             return wanted;
         };
         try {
+            // As other games do: into HDR while we run, back when we leave (only what we switched).
+            if (settings.hdr && !devMode && !autoPlay && envOr("FORGE_HDR", "")[0] == '\0') {
+                const forge::DisplayHdr screen = forge::queryDisplayHdr(window.nativeHandle());
+                if (screen.able && !screen.on) {
+                    hdrLease.window = window.nativeHandle();
+                    const bool switched = forge::setDisplayHdr(window.nativeHandle(), true);
+                    FORGE_INFO("screen: HDR switched {}",
+                               switched ? "on for the game" : "on, no answer");
+                }
+            }
             vulkan = std::make_unique<forge::VulkanContext>(window.requiredVulkanExtensions());
             const forge::RendererConfig rendererConfig{
                 .preferGpu = envOr("FORGE_GPU", ""),
                 .pipelineCachePath = devMode ? "build/_pipeline.cache" : "pipeline_cache.bin",
                 .textureCachePath = envOr("FORGE_TEXCACHE", "cache/textures"),
-                .compressTextures = std::string(envOr("FORGE_BC", "")) != "0"};
+                .compressTextures = std::string(envOr("FORGE_BC", "")) != "0",
+                // FORGE_HDR=1 asks for an HDR surface whatever the system says, 0 never does
+                .hdr = std::string(envOr("FORGE_HDR", "")) == "1" ? forge::HdrUse::Force
+                       : std::string(envOr("FORGE_HDR", "")) == "0" || !settings.hdr
+                           ? forge::HdrUse::Off
+                           : forge::HdrUse::Auto};
             renderer = std::make_unique<forge::Renderer>(window, *vulkan, rendererConfig);
             if (renderer->recommendedTier() == forge::GraphicsTier::Low) {
                 FORGE_WARN("running on an integrated GPU. If this machine also has a discrete "
@@ -1223,9 +1253,7 @@ int main() {
         };
         // The name card before the title: seconds it has been up, below 0 = over.
         float cardTime = autoPlay ? -1.0f : 0.0f;
-        // Then the name writes itself; below 0 = not yet, above kNameSeconds = over.
-        constexpr float kNameSeconds = 6.2f;
-        float nameTime = autoPlay ? kNameSeconds : -1.0f;
+        float cardMelt = 0.0f; // 1 .. 0: the black of the card over the menu coming up
         MenuScreen menuScreen = MenuScreen::Main;
         int menuSel = 0;
         int confirmSlot = -1;  // Save screen: slot awaiting the overwrite yes/no
@@ -2522,34 +2550,12 @@ int main() {
                     script.runString("if STORY then STORY.title(" + std::to_string(dt) + ") end");
                     if (cardTime < 0.0f && !settings.setupDone && !devMode &&
                         menuScreen == MenuScreen::Main) {
-                        openMenu(MenuScreen::SetupPicture);
+                        // (an HDR picture needs no brightness of its own)
+                        openMenu(renderer && renderer->hdr() ? MenuScreen::SetupSound
+                                                             : MenuScreen::SetupPicture);
                     }
                 }
-                const bool writingName =
-                    cardTime < 0.0f && menuScreen == MenuScreen::Main && nameTime < kNameSeconds;
-                if (playMode && gameState == GameState::Title && writingName) {
-                    if (nameTime < 0.0f) {
-                        nameTime = 0.0f;
-                        audio.play("assets/sounds/whine_low.wav", 0.40f, 0.45f);
-                    }
-                    const float before = nameTime;
-                    nameTime += dt;
-                    if (before < 2.4f && nameTime >= 2.4f) { // KEEP
-                        audio.play("assets/sounds/gong.wav", 0.75f, 0.42f);
-                    }
-                    const ImVec2 all = ImGui::GetIO().DisplaySize;
-                    ImDrawList* draw = ImGui::GetForegroundDrawList();
-                    const float dark = std::clamp((kNameSeconds - nameTime) / 1.0f, 0.0f, 1.0f);
-                    draw->AddRectFilled({0.0f, 0.0f}, all,
-                                        IM_COL32(0, 0, 0, static_cast<int>(255.0f * dark)));
-                    gameUi.titleCard(draw, all, nameTime);
-                    if (nameTime > 0.3f && (input.wasKeyPressed(forge::Key::Space) ||
-                                            input.wasKeyPressed(forge::Key::Enter) ||
-                                            input.wasKeyPressed(forge::Key::Escape) ||
-                                            input.wasMousePressed(forge::MouseButton::Left))) {
-                        nameTime = kNameSeconds;
-                    }
-                } else if (playMode && gameState == GameState::Title && cardTime >= 0.0f) {
+                if (playMode && gameState == GameState::Title && cardTime >= 0.0f) {
                     cardTime += dt;
                     constexpr float kCard = 4.2f;
                     const bool skip = input.wasKeyPressed(forge::Key::Space) ||
@@ -2562,8 +2568,16 @@ int main() {
                     gameUi.nameCard(ImGui::GetForegroundDrawList(), all, cardTime / kCard);
                     if (cardTime > kCard || (skip && cardTime > 0.3f)) {
                         cardTime = -1.0f;
+                        cardMelt = 1.0f;
                     }
                 } else if (playMode && gameState != GameState::Playing) {
+                    if (cardMelt > 0.0f) {
+                        const float dark = cardMelt * cardMelt * (3.0f - 2.0f * cardMelt);
+                        ImGui::GetForegroundDrawList()->AddRectFilled(
+                            {0.0f, 0.0f}, ImGui::GetIO().DisplaySize,
+                            IM_COL32(0, 0, 0, static_cast<int>(255.0f * dark)));
+                        cardMelt -= dt / 1.6f;
+                    }
                     if (slotsDirty) {
                         refreshSlots();
                         // ADR-037: the script owns the format, so it says
@@ -2592,7 +2606,7 @@ int main() {
                     };
                     const auto newGame = [&]() {
                         script.runString(
-                            "resetGame() if STORY then STORY.wake() end"); // soft restart
+                            "resetGame() if STORY then STORY.begin() end"); // soft restart
                         startPlaying();
                     };
                     // Play only on a load that worked (ADR-037): loadGame
@@ -2688,11 +2702,26 @@ int main() {
                         const auto toOptions = [&]() { openMenu(MenuScreen::Options); };
                         if (menuScreen == MenuScreen::Picture ||
                             menuScreen == MenuScreen::SetupPicture) {
-                            MenuItem& bright = row("Brightness", nullptr);
-                            bright.value = &settings.brightness;
-                            bright.minValue = 0.5f;
-                            bright.maxValue = 1.8f;
-                            bright.step = 0.05f;
+                            const bool inHdr = renderer && renderer->hdr();
+                            if (!inHdr) {
+                                MenuItem& bright = row("Brightness", nullptr);
+                                bright.value = &settings.brightness;
+                                bright.minValue = 0.5f;
+                                bright.maxValue = 1.8f;
+                                bright.step = 0.05f;
+                            }
+                            if (!setup) {
+                                const auto toggleHdr = [&]() {
+                                    settings.hdr = !settings.hdr; // from the next start
+                                    saveSettings(kSettingsPath, settings);
+                                };
+                                row(std::string("HDR    ") +
+                                        (settings.hdr ? (inHdr ? "On" : "Auto (off in Windows)")
+                                         : inHdr      ? "Off after a restart"
+                                                      : "Off"),
+                                    toggleHdr)
+                                    .adjust = [toggleHdr](int) { toggleHdr(); };
+                            }
                             const auto toggleFs = [&]() { setFullscreen(!window.isFullscreen()); };
                             row(std::string("Fullscreen    ") +
                                     (window.isFullscreen() ? "On" : "Off"),
@@ -2959,8 +2988,9 @@ int main() {
                                 "You can change all of this later, under Settings.");
                             ImGui::Spacing();
                         }
-                        if (menuScreen == MenuScreen::Picture ||
-                            menuScreen == MenuScreen::SetupPicture) {
+                        if ((menuScreen == MenuScreen::Picture ||
+                             menuScreen == MenuScreen::SetupPicture) &&
+                            !(renderer && renderer->hdr())) {
                             gameUi.brightnessMarks(1.0f / settings.brightness);
                             ImGui::TextWrapped("Turn the brightness until the left mark is gone "
                                                "and the middle one can only just be seen.");
@@ -2968,7 +2998,7 @@ int main() {
                         }
                         if (menuScreen == MenuScreen::Controls) {
                             gameUi.controlList(
-                                script.evalString("TEACH and TEACH.knownList() or ''"), usingPad);
+                                script.evalString("TEACH and TEACH.knownList() or ''"));
                             ImGui::Spacing();
                         }
                     } else if (gameState == GameState::Title) {
@@ -3222,7 +3252,7 @@ int main() {
             audio.pauseSpeech(!simRun && gameState == GameState::Paused);
             audio.setSpeechVolume(settings.voiceVolume);
             if (renderer) {
-                renderer->setBrightness(settings.brightness);
+                renderer->setBrightness(renderer->hdr() ? 1.0f : settings.brightness);
             }
             audio.update(); // reap finished one-shot voices (loops persist)
 
@@ -3234,7 +3264,8 @@ int main() {
                     [&](forge::ecs::Entity, AnimatorC& a) { a.animator.update(dt); });
             }
 
-            if (renderer && now - lastPoll > std::chrono::milliseconds(500)) {
+            // (FORGE_RELOAD=0: not in test runs, or an edit meanwhile restarts the scripts)
+            if (renderer && reloads && now - lastPoll > std::chrono::milliseconds(500)) {
                 lastPoll = now;
                 crateWatch.poll([&](const std::string& path) {
                     const auto img = forge::assets::loadImage(path);
@@ -3524,7 +3555,9 @@ int main() {
             // Deadlines on a fixed 33.3 ms grid, so a late wake (Windows
             // sleeps overshoot) is made up by the next, shorter sleep.
             const auto nowEnd = std::chrono::steady_clock::now();
-            constexpr auto kIdleFrame = std::chrono::microseconds(33333);
+            // (the title has a moving camera: 60 there, while the window is in front)
+            const auto kIdleFrame = std::chrono::microseconds(
+                gameState == GameState::Title && window.isFocused() ? 16667 : 33333);
             if (!idleCap || nowEnd - capDeadline > kIdleFrame) {
                 capDeadline = nowEnd; // not capped, or fell behind: restart the grid
             } else {

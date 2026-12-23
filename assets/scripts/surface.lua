@@ -635,7 +635,7 @@ local function powerUp(quiet)
         forge.fx.burst(vec3(400, 31, -3), 30, vec3(0.4, 2.4, 0.8))
         forge.camera.shake(0.3)
         forge.hud.toast("THE RELAY IS LIVE", 3.5)
-        if not m.talk then forge.hud.say("WREN", "All three. Listen to it hum! The gate is open.", 4.5) end
+        if not m.talk then VOICE.say("w.all", { p = 2, after = 0.2 }) end
         K.drone.celebrateT = 6.0 -- SPARK's reunion orbit
         K.mood("happy", 1.2)
     end
@@ -667,10 +667,7 @@ local function pinCell(cellName, quiet)
             forge.hud.toast("FEED " .. k .. " IS LIVE", 2.5)
             -- Wren sees the lamps come on
             if not M().talk then
-                local dark = {}
-                for i, o in ipairs(CELLS) do if not M().pinned[o.name] then dark[#dark + 1] = FEED_NAMES[i] end end
-                forge.hud.say("WREN", "Feed " .. ({ "one", "two", "three" })[k] .. " is lit! Still dark: "
-                    .. table.concat(dark, " and ") .. ".", 4.5)
+                VOICE.say("w.f" .. k, { p = 2, after = 0.2 })
             end
         end
     end
@@ -749,18 +746,9 @@ Missions.define({
 
 -- ---- Wren: the quest-giver --------------------------------------------------
 local WREN = vec3(394.5, 0.0, 13.0)
-local OFFER = {
-    "A maintenance unit? Up from the vault? Huh. I'm Wren.",
-    "I keep this relay. It is how the valley calls the caravan.",
-    "It's dead. Three feeds run into the bench, and each lost its power cell.",
-    "Follow the poles. One: past the ravine. Two: the shed up north. Three: the ore belt.",
-    "Seat them in the junction by the gate. Bring your drone.",
-}
-local TIPS = {
-    ravine = "The ravine bridge answers to a pad on the far rock. You'd see it from up high.",
-    shed = "The shed opens when the cliff bell rings. It wants a hard hit.",
-    belt = "The belt drops its cell into the arcs. Unless something is there to catch it.",
-}
+local OFFER = {}
+for i = 1, 5 do OFFER[i] = VOICE.text("w.o" .. i) end
+local TIPS = { ravine = VOICE.text("w.t1"), shed = VOICE.text("w.t2"), belt = VOICE.text("w.t3") }
 
 local function wrenPlay(clip, loop)
     local m = M()
@@ -787,7 +775,7 @@ local function talkNext()
         if tk.onDone then tk.onDone() end
         return
     end
-    tk.t = 2.0 + #line * 0.045
+    tk.t = math.max(2.0 + #line * 0.045, VOICE.lengthOf("WREN", line) + 0.4)
     forge.hud.say("WREN", line, tk.t)
     forge.log("wren: " .. line)
 end

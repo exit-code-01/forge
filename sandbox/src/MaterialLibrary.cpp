@@ -138,6 +138,8 @@ void MaterialLibrary::set(Section& section, const std::string& where, const std:
         readNumber(section.macro);
     } else if (key == "no_repeat") {
         section.noRepeat = value == "1";
+    } else if (key == "sheet") {
+        readNumber(section.sheet);
     } else if (key == "macro_tile") {
         readNumber(section.macroTile);
     } else if (key == "emissive") {
@@ -207,6 +209,7 @@ forge::MaterialDesc MaterialLibrary::describe(const Section& section,
     desc.macro = section.macro;
     desc.macroTile = section.macroTile;
     desc.noRepeat = section.noRepeat;
+    desc.sheet = static_cast<uint32_t>(std::max(section.sheet, 0.0f));
     desc.mapping = section.mapping;
     if (section.mapping != forge::MaterialDesc::Mapping::Uv) {
         desc.uvScale = glm::vec2(1.0f / std::max(section.tile, 0.01f));

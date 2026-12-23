@@ -29,9 +29,10 @@ public:
 
 class VulkanSwapchain {
 public:
+    // hdr: a 16-bit float surface, if there is one (see hdr()).
     // vsync: FIFO; otherwise MAILBOX when the surface offers it, else FIFO.
     VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surface, uint32_t width,
-                    uint32_t height, bool vsync = true);
+                    uint32_t height, bool vsync = true, bool hdr = false);
     ~VulkanSwapchain();
 
     VulkanSwapchain(const VulkanSwapchain&) = delete;
@@ -41,6 +42,7 @@ public:
 
     [[nodiscard]] VkSwapchainKHR handle() const { return m_swapchain; }
     [[nodiscard]] VkFormat format() const { return m_format; }
+    [[nodiscard]] bool hdr() const { return m_hdr; } // linear, 1.0 = 80 nits (scRGB)
     [[nodiscard]] VkExtent2D extent() const { return m_extent; }
     [[nodiscard]] uint32_t imageCount() const { return static_cast<uint32_t>(m_images.size()); }
     [[nodiscard]] VkImage image(uint32_t i) const { return m_images[i]; }
@@ -51,6 +53,7 @@ private:
     VkDevice m_device = VK_NULL_HANDLE; // borrowed, for the dtor
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
     VkFormat m_format = VK_FORMAT_UNDEFINED;
+    bool m_hdr = false;
     VkExtent2D m_extent{};
     VkPresentModeKHR m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
     std::vector<VkImage> m_images; // owned by the swapchain, not destroyed by us

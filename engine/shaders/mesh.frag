@@ -501,7 +501,22 @@ void main() {
             outColor = vec4(0.0);
             return;
         }
-        readMaps(mat, c, geoNormal, 1.0, texels);
+        if ((mat.flags.x & kMatSheet) != 0u) {
+            // A film: this picture melts into the next one.
+            float side = float(mat.flags.w);
+            float last = side * side - 1.0;
+            float at = clamp(vEmissive.r, 0.0, last);
+            MapCoord from = c;
+            MapCoord to = c;
+            float a = floor(at);
+            float b = min(a + 1.0, last);
+            from.uv = (vec2(mod(a, side), floor(a / side)) + c.uv) / side;
+            to.uv = (vec2(mod(b, side), floor(b / side)) + c.uv) / side;
+            texels.base = mix(tap(mat.tex.x, from), tap(mat.tex.x, to), at - a);
+            texels.base.a *= vEmissive.g;
+        } else {
+            readMaps(mat, c, geoNormal, 1.0, texels);
+        }
     }
     vec3 albedo = texels.base.rgb * mat.baseColor.rgb * vTint.rgb;
     if ((mat.flags.x & kMatMacro) != 0u) {
@@ -545,7 +560,9 @@ void main() {
     if ((mat.flags.x & kMatEmissiveMap) != 0u) {
         emissive *= texels.emissive;
     }
-    emissive += vEmissive.rgb;
+    if ((mat.flags.x & kMatSheet) == 0u) {
+        emissive += vEmissive.rgb;
+    }
 
     vec3 toCamera = frame.cameraPos.xyz - vWorldPos;
     float viewDist = length(toCamera);

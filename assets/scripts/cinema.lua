@@ -86,6 +86,7 @@ function C.update(dt)
     local at, look = mix(shot.from, shot.to, k), mix(shot.a, shot.b or shot.a, k)
     local w = shot.sway or 0.02 -- held by a hand, not by a rail
     at = vec3(at.x + w * math.sin(s.t * 1.1), at.y + w * math.sin(s.t * 1.7 + 1), at.z + w * math.cos(s.t * 0.9))
+    C.eyeZ = at.z -- (what turns toward the camera needs to know)
     forge.camera.shot(at, look, shot.fov and (shot.fov + ((shot.fov2 or shot.fov) - shot.fov) * k) or 50)
     forge.player.drive(vec3(0, 0, 0), false, false)
     local bars = s.bars or 1.0

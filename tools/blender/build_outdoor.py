@@ -47,6 +47,10 @@ kit.MATS.update({
     "srf_lamp_blue": ((0.10, 0.28, 1.0), 0.4, 0.0, 1.0, (0.1, 0.35, 1.0)),
     "pod_glass": ((0.62, 0.74, 0.80), 0.1, 0.0, 1.0, None),
     "pod_mist": ((0.60, 0.66, 0.70), 1.0, 0.0, 1.0, None),
+    "shaft_glass": ((0.35, 0.55, 0.62), 0.2, 0.0, 1.0, None),
+    "shaft_sleeper": ((0.10, 0.12, 0.13), 0.8, 0.0, 1.0, None),
+    "shaft_lamp": ((0.2, 0.7, 0.8), 0.4, 0.0, 1.0, (0.2, 0.8, 1.0)),
+    "shaft_lamp_b": ((0.8, 0.5, 0.1), 0.4, 0.0, 1.0, (1.0, 0.5, 0.1)),
     "srf_daylight": ((0.85, 0.92, 1.0), 0.6, 0.0, 1.0, (0.8, 0.9, 1.0)),
     "emit_warm": ((1.0, 0.86, 0.66), 0.4, 0.0, 1.0, (1.0, 0.62, 0.28)),
     "pbr_wood_end": ((0.42, 0.33, 0.24), 0.9, 0.0, 0.6, None),
@@ -2043,6 +2047,65 @@ def pod_number(k):
     return make
 
 
+def shaft_cell():  # 2.4 x 2.6 m of shaft wall with two sleepers behind glass; front is +Y, y 0 is the wall's face
+    p = Prop("kit_shaft_cell")
+    p.box((0, -0.35, 1.3), (2.4, 0.10, 2.6), DARK, 0.0)
+    for z in (0.06, 2.54):
+        p.box((0, -0.10, z), (2.4, 0.46, 0.12), METAL, 0.012, 1)
+    for x in (-1.16, 0.0, 1.16):
+        p.box((x, -0.12, 1.3), (0.08, 0.42, 2.36), METAL, 0.01, 1)
+    for s in (-1, 1):
+        x = s * 0.58
+        p.cyl((x, -0.10, 0.12), (x, -0.10, 0.26), 0.40, DARK, n=20, bevel=0.012)
+        p.cyl((x, -0.10, 2.28), (x, -0.10, 2.48), 0.40, DARK, n=20, bevel=0.012)
+        n, r = 14, 0.36
+        q = [(x + r * math.sin(math.radians(-90 + 180 * k / n)), -0.10 + r * math.cos(math.radians(-90 + 180 * k / n))) for k in range(n + 1)]
+        p.mesh([Vector((a, b, z)) for z in (0.26, 2.28) for a, b in q], [(k, k + 1, n + 2 + k, n + 1 + k) for k in range(n)], "shaft_glass")
+        # whoever sleeps in there: a shape, no more
+        p.cyl((x, -0.16, 0.30), (x, -0.16, 0.98), 0.13, "shaft_sleeper", n=10)
+        p.cyl((x, -0.16, 0.95), (x, -0.16, 1.55), 0.19, "shaft_sleeper", n=12, bevel=0.06)
+        p.cyl((x, -0.15, 1.62), (x, -0.15, 1.86), 0.105, "shaft_sleeper", n=12, bevel=0.05)
+        p.box((x, 0.10, 2.40), (0.16, 0.03, 0.05), "shaft_lamp" if s < 0 else "shaft_lamp_b", 0.0)
+        p.box((x + 0.24, 0.10, 2.40), (0.04, 0.02, 0.04), "shaft_lamp_b", 0.0)
+        for k in range(2):
+            p.cyl((x - 0.20 + 0.10 * k, -0.02, 2.50), (x - 0.20 + 0.10 * k, -0.02, 2.62), 0.025, RUBBER, n=8)
+    p.cyl((-1.2, 0.10, 2.50), (1.2, 0.10, 2.50), 0.035, ORANGE, n=10)
+    return p.build()
+
+
+def shaft_walk():  # 5 m of catwalk across the shaft, along x
+    p = Prop("kit_shaft_walk")
+    for s in (-1, 1):
+        p.box((0, s * 0.42, 0), (5.0, 0.06, 0.16), METAL, 0.0)
+        p.cyl((-2.5, s * 0.42, 0.98), (2.5, s * 0.42, 0.98), 0.022, STEEL, n=8)
+        p.cyl((-2.5, s * 0.42, 0.52), (2.5, s * 0.42, 0.52), 0.014, STEEL, n=6)
+        for k in range(5):
+            p.cyl((-2.4 + 1.2 * k, s * 0.42, 0.05), (-2.4 + 1.2 * k, s * 0.42, 0.98), 0.018, STEEL, n=6)
+    for k in range(25):
+        p.box((-2.4 + 0.2 * k, 0, 0.05), (0.03, 0.80, 0.03), STEEL, 0.0)
+    return p.build()
+
+
+def spark_mark():  # where the drone would go: a flat ring with four ticks, its foot at z = 0
+    p = Prop("spark_mark")
+    arc(p, 0.44, 0.02, -180, 180, 0.03, "pbr_painted_metal.state", 36)
+    for k in range(4):
+        a = math.radians(90 * k)
+        p.box((0.56 * math.sin(a), 0.56 * math.cos(a), 0.02), (0.05, 0.05, 0.03), "pbr_painted_metal.state", 0.0)
+    return p.build()
+
+
+def shaft_eye():  # what looks after them: a lamp on a rail carriage
+    p = Prop("kit_shaft_eye")
+    p.box((0, -0.16, 0), (0.46, 0.20, 0.34), DARK, 0.03, 2)
+    p.cyl((0, -0.06, 0), (0, 0.20, 0), 0.13, METAL, n=22, bevel=0.015)
+    p.cyl((0, 0.20, 0), (0, 0.215, 0), 0.105, "pbr_painted_metal.state", n=22)
+    for s in (-1, 1):
+        p.cyl((s * 0.28, -0.16, -0.12), (s * 0.28, -0.16, 0.12), 0.05, STEEL, n=12)
+        p.cyl((s * 0.16, -0.12, -0.16), (s * 0.22, 0.14, -0.34), 0.022, STEEL, n=8)
+    return p.build()
+
+
 def dock():  # floating dock 2.6 x 2.2 m, deck at z = 0.15 (the collider is 0.3 thick around 0), sleeves for the guide poles
     p = Prop("spl_dock")
     for y in (-0.74, 0.74):  # steel floats
@@ -2560,6 +2623,7 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
+    "kit_shaft_cell": hard(shaft_cell), "kit_shaft_walk": hard(shaft_walk), "kit_shaft_eye": hard(shaft_eye), "spark_mark": hard(spark_mark),
     "kit_pod": hard(pod), "kit_pod_glass": hard(pod_glass), "kit_pod_glass_broken": hard(pod_glass_broken), "kit_pod_mist": hard(pod_mist), "kit_pod_ring": hard(pod_ring),
     **{"kit_pod_n%d" % k: hard(pod_number(k)) for k in range(1, 8)},
     "spl_gantry": hard(gantry), "spl_dock": hard(dock), "spl_striker": hard(striker), "spl_tunnel": hard(tunnel), "spl_portal": hard(portal), "spl_railcar": hard(railcar),

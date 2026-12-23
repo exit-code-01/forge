@@ -13,6 +13,8 @@
 local INC = "assets/voice/"
 forge.include("assets/voice/lines.lua")
 local LINES = VOICE_LINES or {}
+local BY_TEXT = {} -- a line may also be asked for by its words
+for id, l in pairs(LINES) do BY_TEXT[l.s .. "|" .. l.t] = id end
 
 VOICE = {}
 local V = VOICE
@@ -26,7 +28,7 @@ local raw = HUD_SAY
 local function start(w)
     local l = LINES[w.id]
     local voiced = forge.audio.speak(INC .. w.id .. ".mp3", w.gain or 1.0)
-    raw(l.s, l.t, l.d + 0.25, voiced)
+    raw(l.free and l.s .. "*" or l.s, l.t, l.d + 0.25, voiced) -- (*: KEEPER set free, drawn in red)
     now = { id = w.id, p = w.p, left = l.d + 0.15 }
     said[w.id] = true
     quiet = 0.0
@@ -47,6 +49,8 @@ end
 function V.speaking() return now ~= nil and now.id or nil end
 function V.quietFor() return quiet end
 function V.length(id) return LINES[id] and LINES[id].d or 0.0 end
+function V.text(id) return LINES[id] and LINES[id].t or "..." end
+function V.lengthOf(speaker, text) return V.length(BY_TEXT[speaker .. "|" .. text]) end
 function V.said(id) return said[id] == true end
 function V.clear(fade)
     waiting = {}
@@ -62,6 +66,8 @@ function V.reset() V.clear() said = {} if V.guideReset then V.guideReset() end e
 forge.hud.say = function(speaker, text, seconds)
     if now and now.p >= 3 then return end -- the story goes on
     V.clear(0.1)
+    local id = BY_TEXT[speaker .. "|" .. text]
+    if id then start({ id = id, p = 2 }) return end
     raw(speaker, text, seconds, false)
     now = { id = "text", p = 2, left = seconds or 3.5 }
     quiet = 0.0
@@ -138,10 +144,11 @@ function V.guideState() return g end
 
 -- You fell, or asked to start the room again: a word now and then, not every time.
 local fallen, fallT = 0, -100.0
-function V.fall(clock)
-    if clock - fallT < 25.0 then return end
+function V.fall(clock, scene) -- scene: said while the mind is under way
+    if clock - fallT < (scene and 12.0 or 25.0) then return end
     fallT, fallen = clock, fallen % 3 + 1
-    V.say("fall." .. fallen, { p = 1 })
+    if SURFACE and SURFACE.mem and SURFACE.mem().transmitted then return end -- KEEPER no longer carries us
+    V.say("fall." .. fallen, { p = scene and 3 or 1 })
 end
 
 -- Out in the open there is no room to be stuck in: after `every` seconds without

@@ -10,11 +10,17 @@ namespace forge {
 
 namespace {
 
-VkSurfaceFormatKHR chooseFormat(VkPhysicalDevice gpu, VkSurfaceKHR surface) {
+VkSurfaceFormatKHR chooseFormat(VkPhysicalDevice gpu, VkSurfaceKHR surface, bool hdr) {
     uint32_t count = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &count, nullptr);
     std::vector<VkSurfaceFormatKHR> formats(count);
     vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &count, formats.data());
+    for (const auto& f : formats) {
+        if (hdr && f.format == VK_FORMAT_R16G16B16A16_SFLOAT &&
+            f.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) {
+            return f;
+        }
+    }
     for (const auto& f : formats) {
         if (f.format == VK_FORMAT_B8G8R8A8_SRGB &&
             f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
@@ -37,13 +43,14 @@ VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& caps, uint32_t width, ui
 } // namespace
 
 VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surface, uint32_t width,
-                                 uint32_t height, bool vsync)
+                                 uint32_t height, bool vsync, bool hdr)
     : m_device(device.device()) {
     VkSurfaceCapabilitiesKHR caps{};
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical(), surface, &caps);
 
-    const VkSurfaceFormatKHR surfaceFormat = chooseFormat(device.physical(), surface);
+    const VkSurfaceFormatKHR surfaceFormat = chooseFormat(device.physical(), surface, hdr);
     m_format = surfaceFormat.format;
+    m_hdr = surfaceFormat.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
     m_extent = chooseExtent(caps, width, height);
     if (m_extent.width == 0 || m_extent.height == 0) {
         throw SwapchainRetry("surface is 0x0 (minimised)");
@@ -122,7 +129,10 @@ VulkanSwapchain::VulkanSwapchain(const VulkanDevice& device, VkSurfaceKHR surfac
     }
 
     FORGE_INFO("swapchain: {}x{}, {} images, format {}, {}", m_extent.width, m_extent.height,
-               actualCount, m_format == VK_FORMAT_B8G8R8A8_SRGB ? "B8G8R8A8_SRGB" : "fallback",
+               actualCount,
+               m_hdr                                 ? "R16G16B16A16_SFLOAT, HDR"
+               : m_format == VK_FORMAT_B8G8R8A8_SRGB ? "B8G8R8A8_SRGB"
+                                                     : "fallback",
                m_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "FIFO");
 }
 
