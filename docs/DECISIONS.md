@@ -1833,6 +1833,27 @@ behind a pane goes from (146, 34, 36) to (139, 49, 50) on screen. Two panes that
 wrongly; the levels have none. Water stays opaque: it covers much of the Spillway's screen, and
 would lose its ambient occlusion and the prepass's saving. Nothing is refracted.
 
-GPU ms of the pass at 1920x1080 (RTX 3050 Laptop, High): 0.22 in R7 and 0.20 in R11 with the pane
-at a normal distance, 0.35 in R14 (an 8 m pane across half the screen), 0.32 in R17, and 1.0 with
-the nose to a pane that fills the screen, of which 0.22 is the blending of its two sides alone.
+GPU ms of the pass at 1920x1080, release build:
+
+| Spot | RTX 3050 Laptop, High | AMD integrated, Low |
+|---|---|---|
+| R7, R11: the pane at a normal distance | 0.20, 0.18 | 0.24, 0.22 |
+| R14: an 8 m pane across half the screen | 0.33 | 0.39 |
+| R17: beside the pane of the alcove | 0.30 | 0.35 |
+| Nose to a pane that fills the screen | 0.89 | 0.99 |
+
+Of the last, 0.22 is the blending of the pane's two sides alone.
+
+### R10: shadows from lamps
+
+- One 16-bit depth image, six 384-texel tiles per light. A tile is drawn again only when
+  something in it changed, at most 6 a frame (12 after a camera jump), so still rooms
+  cost no drawing. A light that moves (the drone's) gets none.
+- `lampShadows` in the render settings: 6 on High, 2 on Medium, 0 on Low (`FORGE_LAMPS`).
+  The lights that matter most around the camera get them; a change fades over 0.25 s.
+- 16 lamps with 4 samples cost about 1.7 ms in the scene pass on the RTX 3050. Now: 6
+  lamps, 2 samples turned per pixel and frame (TAA evens them out; 9 fixed ones without
+  TAA), and no lookup where a lamp adds less than 0.02, with a fade up to 0.05.
+- Nothing within 0.35 m of a lamp casts: its own housing threw a blob on the wall.
+- What one sees: crates, posts and pipes stand on the floor in rooms the sun does not
+  reach. Rooms get slightly darker, since light no longer passes through walls.

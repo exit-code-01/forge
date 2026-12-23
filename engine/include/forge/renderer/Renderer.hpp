@@ -145,7 +145,10 @@ struct DrawItem {
 };
 
 // A local omni light: inverse-square-ish falloff windowed to zero at `radius`.
-// color is linear rgb * HDR intensity. No shadows (the key light owns those).
+// color is linear rgb * HDR intensity. Those that matter most around the camera
+// have shadows (RenderSettings::lampShadows), if they stand still and reach 5 m
+// or more. A small thing that has the light inside its bounds is its lamp, and
+// casts none of that light's shadows.
 struct PointLight {
     glm::vec3 position{0.0f};
     float radius = 6.0f;
@@ -192,6 +195,9 @@ struct RenderSettings {
     uint32_t aoSlices = 2;
     uint32_t aoSteps = 4;
     bool aoHalfSize = false;
+    // How many point lights have shadows at once; 0 = none do, and they all shine
+    // through walls.
+    uint32_t lampShadows = 16;
     bool showAo = false; // debug view: the occlusion alone, white = open
     AntiAliasing antiAliasing = AntiAliasing::Taa;
     // The scene's size as a share of the window's, along each side: 0.5 to 1. The
@@ -211,6 +217,7 @@ struct RendererConfig {
 // The timed GPU passes (FrameStats::zoneMs).
 enum GpuZone : uint32_t {
     kZoneShadow,
+    kZoneLamps,   // shadows of the point lights
     kZonePrepass, // depth of the scene, before it is shaded
     kZoneAo,      // ambient occlusion from that depth
     kZoneScene,
@@ -363,13 +370,14 @@ public:
         float gpuMs = -1.0f;
         // Per-pass GPU time, indexed by GpuZone, from the same frame as gpuMs;
         // -1 = not measured.
-        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f,
+        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
                                              -1.0f, -1.0f, -1.0f, -1.0f};
         uint32_t items = 0;         // DrawItems handed in
         uint32_t drawn = 0;         // ...that survived the camera frustum
         uint32_t sceneBatches = 0;  // instanced draw calls those took (ADR-038)
         uint32_t shadowDraws = 0;   // casters drawn, all cascades together
         uint32_t shadowBatches = 0; // instanced draw calls those took
+        uint32_t lampTiles = 0;     // sides of point lights whose shadows were drawn again
     };
     [[nodiscard]] const FrameStats& frameStats() const;
 

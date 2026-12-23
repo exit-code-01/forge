@@ -155,11 +155,11 @@ VAULT can be played from the first room to the end of the Spillway. This is the 
 branch, where the original low-poly look is being replaced with a realistic one.
 
 Known limits today:
-- Only the sun casts shadows; lamps light a room without them.
+- Only the six most important lamps around the player cast shadows, and moving lights cast none.
 - Metal and water reflect the sky's colours, not the room around them.
 - New areas have been checked by scripts and screenshots more than by human players.
 
-Next up: shadows from lamps, a reworked valley, and reflections. The full list of gaps is in
+Next up: the rest of the valley (its puzzles and the lift ride), and reflections. The full list of gaps is in
 [docs/ENGINE_GAPS.md](docs/ENGINE_GAPS.md).
 
 ## Taking part
