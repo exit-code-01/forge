@@ -378,7 +378,7 @@ end
 -- ---- everything into its place, once ------------------------------------------------------------------------------------------------------
 function W.dressHome()
     local m = M()
-    if m.home.wren then put("Wood Bench", "wood_bench", off(S, 5.2, -4.2)) put("Wood String", "wood_string", off(S, 0, -5.0)) end
+    if m.home.wren then put("Wood Bench", "wood_bench", off(S, 5.35, -4.2, 0.12), { yaw = 90 }) put("Wood String", "wood_string", off(S, 0, -5.0), { shadow = false }) end
     if m.home.till then
         forge.scene.setPosition("Wood Till", off(S, -9.5, 3.5)) forge.scene.setPosition("Wood Seedling", off(S, -8.2, 4.6))
     end
@@ -403,9 +403,13 @@ function W.dress()
     put("Wood Station", "end_station", off(S, 0, 6), { yaw = yaw, collider = "mesh" })
     put("Wood Wheel", "end_wheel", off(S, 1.52, 6.5, 5.9), { yaw = yaw })
     put("Wood Hall", "wood_hall", off(S, 0, -5), { collider = "mesh" })
-    for _, q in ipairs({ { "Wood Stove", "wood_stove", -4.6, -7.4 }, { "Wood Chair", "wood_chair", -3.0, -6.9 }, { "Wood Chest", "wood_chest", 1.4, -8.4 }, { "Wood Board", "wood_board", 0, -8.9 }, { "Wood Relief", "wood_relief", -2.0, -1.6 }, { "Wood Sign End", "wood_sign", 4.0, -13.0 } }) do put(q[1], q[2], off(S, q[3], q[4])) end
+    put("Wood Hall Glass", "wood_hall_glass", off(S, 0, -5), { shadow = false })
+    for _, q in ipairs({ { "Wood Stove", "wood_stove", -4.9, -7.4, 0.12, -90 }, { "Wood Chair", "wood_chair", -3.2, -6.9, 0.12, 73 }, { "Wood Chest", "wood_chest", 3.0, -8.7, 0.12, 180 },
+                         { "Wood Board", "wood_board", -2.7, -9.3, 0.12, 180 }, { "Wood Relief", "wood_relief", -2.0, -1.8, 0.12, 0 }, { "Wood Sign End", "wood_sign", 4.0, -13.0, 0, 0 } }) do
+        put(q[1], q[2], off(S, q[3], q[4], q[5]), { yaw = q[6] })
+    end
     put("Wood Cabin", "end_cabin", off(S, 2.97, 9.9, 1.6), { yaw = yaw }) put("Wood Cabin Glass", "end_cabin_glass", off(S, 2.97, 9.9, 1.6), { yaw = yaw, shadow = false })
-    put("Wood Bram", "bram_bot", W.BRAM, { yaw = 20 }) put("Wood Wren", "wren_bot", W.WREN, { yaw = -30 }, "knight")
+    put("Wood Bram", "bram_bot", off(W.BRAM, 0, 0, 0.12), { yaw = 20 }) put("Wood Wren", "wren_bot", off(W.WREN, 0, 0, 0.12), { yaw = -30 }, "knight")
     forge.anim.play("Wood Bram", "Idle", { fade = 0 }) forge.anim.play("Wood Wren", "Idle", { fade = 0 })
     block("Wood Bram Col", W.BRAM, 0.9, 2.2, 0.9) block("Wood Wren Col", W.WREN, 0.7, 1.6, 0.7)
     local function talks(id, pos, use, word) Interact.add({ id = id, pos = pos, radius = 3.2, prompt = function() return speaking and "E  Next" or word and word() or "E  Talk" end, enabled = function() return LAND.id() == "wood" end, use = use }) end
