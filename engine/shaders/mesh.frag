@@ -484,6 +484,7 @@ float rimShare(GpuMaterial mat) {
 // says how lively it is.
 const float kWaterSurface = 1.5;
 const float kWaterSheet = 2.5;
+const float kRunningLight = 3.5; // `occlusion` above this: a fibre, not water (runningLight)
 
 vec2 ripple(uint map, vec2 uv) {
     return texture(uTextures[map], uv).xy * 2.0 - 1.0;
@@ -518,6 +519,57 @@ float waterSheet(GpuMaterial mat, float time, float pace) {
     return smoothstep(0.02, 0.45, f * 3.2 - 1.15 * (1.0 - smoothstep(0.0, 0.75, inside)));
 }
 
+// Running light: materials of `occlusion` 4, the glass fibres of the data cable. u = metres along
+// the fibre, v's whole part = which fibre (its own phase and pace), its fraction = round it. The
+// clock is the water's (instance metallic, 0..1 over and over): every fibre moves by a whole
+// number of its own pulse spacings in that time and repeats its pattern after as many.
+float lot(float a, float b) { return fract(sin(a * 12.9898 + b * 78.233) * 43758.5453); }
+
+// The share of the instance's glow that leaves the fibre here.
+float runningLight(float time, vec3 n, vec3 v) {
+    // How squarely the fibre is seen ACROSS its length: 1 along its middle, 0 at its two edges,
+    // whatever the slant along it (a tunnel's fibres are all seen nearly end on).
+    vec3 along = dFdx(vWorldPos) * dFdy(vUv.y) - dFdy(vWorldPos) * dFdx(vUv.y);
+    along *= inversesqrt(max(dot(along, along), 1e-20));
+    vec3 across = v - along * dot(v, along);
+    float facing = clamp(dot(n, across * inversesqrt(max(dot(across, across), 1e-8))), 0.0, 1.0);
+    float fibre = floor(vUv.y);
+    float round_ = fract(vUv.y);
+    float spacing = mix(6.0, 15.0, lot(fibre, 1.0));                  // metres from pulse to pulse
+    float cells = floor(mix(8.0, 16.0, lot(fibre, 2.0)));             // spacings in one cycle
+    float busy = mix(0.25, 0.95, lot(fibre, 3.0));
+    float blur = fwidth(vUv.x);
+    float light = 0.0;
+    // Two trains: long heavy pulses, and short quick ones between them.
+    for (int i = 0; i < 2; ++i) {
+        float k = float(i);
+        float gap = spacing / (1.0 + 1.6 * k);
+        float run = cells * (1.0 + k);
+        float x = vUv.x / gap - time * run + lot(fibre, 4.0 + k);
+        float cell = mod(floor(x), run);
+        float seed = lot(fibre * 3.0 + k, cell);
+        if (seed > busy) {
+            continue;
+        }
+        float tail = mix(0.4, 3.2, lot(cell, fibre + 9.0 * k)) / (1.0 + k);
+        float head = 0.93;
+        // Metres behind the sharp head, which is pointed: it comes further in the middle.
+        float behind = (head - fract(x)) * gap - (1.0 - facing * facing) * 0.9;
+        float edge = max(blur, 0.12);
+        float body = behind > 0.0 ? exp(-behind / tail) + 2.5 * exp(-behind / 0.25)
+                                  : 3.5 * max(1.0 + behind / edge, 0.0);
+        // (gone before the next cell begins)
+        body *= smoothstep(0.0, 0.25, fract(x));
+        light += body * mix(1.0, 0.45, k) * mix(0.5, 1.4, lot(cell, fibre + 17.0));
+    }
+    // Glass: a thin hot core, fine strands round it, a soft body, and a glint along both edges.
+    float strand = 0.5 + 0.5 * sin(round_ * 31.42 + fibre * 2.4 + vUv.x * 0.7);
+    float inside = 0.07 + 0.22 * facing * facing + 1.5 * pow(facing, 24.0) +
+                   0.55 * strand * strand * strand * strand * facing;
+    float edgeOn = pow(1.0 - facing, 4.0);
+    return light * (inside + 0.25 * edgeOn) + 0.006 + 0.02 * pow(facing, 24.0) + 0.05 * edgeOn;
+}
+
 // The sky in a water surface, without the canyon's rim that stands in front of it low down.
 vec3 mirroredSky(vec3 r) {
     vec3 sky = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, sqrt(max(r.y, 0.0)));
@@ -533,8 +585,9 @@ vec3 mirroredSky(vec3 r) {
 
 void main() {
     GpuMaterial mat = materials[materialIndex()];
-    bool waterIsSheet = mat.params.w > kWaterSheet;
-    bool waterIsSurface = !waterIsSheet && mat.params.w > kWaterSurface;
+    bool isFibre = mat.params.w > kRunningLight;
+    bool waterIsSheet = !isFibre && mat.params.w > kWaterSheet;
+    bool waterIsSurface = !isFibre && !waterIsSheet && mat.params.w > kWaterSurface;
     float froth = 0.0;
     float rim = kBlend && mat.flags.z != 0u ? rimShare(mat) : 0.0;
     vec3 geoNormal = normalize(vWorldNormal); // the surface's own; n adds the normal map
@@ -594,6 +647,9 @@ void main() {
         roughness = mix(mat.params.x, 0.9, froth);
         metallic = 0.0;
         albedo = mix(albedo, vec3(0.50, 0.55, 0.56), froth);
+    } else if (isFibre) { // (the same: its metallic is the time)
+        roughness = mat.params.x;
+        metallic = 0.0;
     }
     float occlusion = 1.0;
     if ((mat.flags.x & kMatOrmMap) != 0u) {
@@ -635,6 +691,10 @@ void main() {
     vec3 toCamera = frame.cameraPos.xyz - vWorldPos;
     float viewDist = length(toCamera);
     vec3 v = toCamera / max(viewDist, 1e-5);
+
+    if (isFibre) { // the glow is the light in it, and it sinks into the dark far off
+        emissive *= runningLight(max(vTint.a, 0.0), n, v) * exp(-viewDist / 75.0);
+    }
 
     // Metals tint their reflection with albedo; dielectrics reflect ~4% white.
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
