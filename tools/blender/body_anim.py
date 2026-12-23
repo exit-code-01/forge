@@ -71,6 +71,7 @@ class Body:
         self.parent = parent
         self.heel, self.ball = heel, ball  # y of the sole's two pivots, relative to the ankle
         self.stand = stand                 # pelvis height change of this variant's legs
+        self.drop = 0.0                    # how much lower than the others its upper body rests
         self.order = list(joints)
         done = []
 
@@ -163,7 +164,7 @@ def torso(body, c, fix=None):
 def resolve_hand(body, c, side, M):
     h = c["hand" + side]
     if h[0] == "c":
-        return M["chest"] @ Vector(h[1:])
+        return M["chest"] @ (Vector(h[1:]) - Vector((0, 0, body.drop)))
     return Vector(h[1:]) + Vector(c["root"])
 
 

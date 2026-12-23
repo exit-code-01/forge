@@ -14,6 +14,7 @@ Blender 4.4+ (written against 5.3). Authored facing -Y (glTF +Z), 1.55 m tall.
 
 The spare body with the legs it is given later (assets/models/unit_strider.glb, and the legs alone as
 strider_legs.glb):    ... -- --strider [--preview out_dir]
+The same body on Bram's legs (assets/models/unit_drum.glb):    ... -- --drum [--preview out_dir]
 
 Importing it builds nothing: build() returns the joined mesh with one vertex group
 per bone (J, PARENT give the skeleton), which tools/blender/build_deaths.py breaks up.
@@ -241,9 +242,146 @@ def strider_leg(s, side):
     on("foot." + side)
 
 
-def build(legs="stock", body=True):
+# ---- Bram's legs: short, wide and older than all else here; riveted sheet and cast iron, a cable drum on each thigh --
+DRUM_DROP = 0.05  # the whole body stands this much lower on them
+DRUM_J = {"thigh.L": (0.14, 0, 0.63), "shin.L": (0.145, 0, 0.35), "foot.L": (0.15, 0, 0.10),
+          "thigh.R": (-0.14, 0, 0.63), "shin.R": (-0.145, 0, 0.35), "foot.R": (-0.15, 0, 0.10)}
+B_PAINT, B_RUST, B_IRON, B_CABLE, B_PATCH = "bram_paint", "bram_rust", "bram_iron", "bram_cable", "bram_patch_a"
+kit.MATS.update({B_PAINT: ((0.09, 0.115, 0.12), 0.6, 0.2, 1.3, None), B_RUST: ((0.30, 0.13, 0.06), 0.8, 0.3, 1.1, None),
+                 B_IRON: ((0.20, 0.20, 0.21), 0.5, 1.0, 0.9, None), B_CABLE: ((0.27, 0.26, 0.25), 0.5, 0.9, 0.35, None),
+                 B_PATCH: ((0.24, 0.10, 0.06), 0.85, 0.0, 1.0, None)})
+
+
+def rivets(points, axis, r=0.0062, mat=B_IRON):
+    ax = Vector(axis).normalized()
+    for p in points:
+        P.cyl(Vector(p), Vector(p) + ax * 0.0055, r, mat, r2=r * 0.55, n=5)
+
+
+def wound(c, s, half, r, turns, n=20):
+    """Steel rope wound on an axle that lies along X: one lathed surface, rope beside rope round the rim
+    and coil on coil on the face one sees."""
+    w = 2 * half / turns
+    prof = [(-half, 0.036)]
+    for i in range(turns):
+        lift = 0.0 if i in (0, turns - 1) else 0.006  # a second layer part of the way
+        for e, h in ((0.04, 0.0), (0.2, 0.75), (0.5, 1.0), (0.8, 0.75), (0.96, 0.0)):
+            prof.append((-half + (i + e) * w, r - 0.011 + 0.011 * h + lift))
+    coils = 4
+    for i in range(coils * 3, -1, -1):
+        prof.append((half + (0.010 if i % 3 else 0.0), 0.040 + (r - 0.052) * i / (coils * 3)))
+    verts = [c + Vector((s * x, q * math.cos(2 * math.pi * k / n), q * math.sin(2 * math.pi * k / n)))
+             for x, q in prof for k in range(n)]
+    faces = [(i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k)
+             for i in range(len(prof) - 1) for k in range(n)]
+    solid(verts, faces, B_CABLE)
+
+
+def rod(points, r, mat, n=8):  # a bent bar through points, with round knuckles
+    for a, b in zip(points, points[1:]):
+        P.cyl(Vector(a), Vector(b), r, mat, n=n)
+    for p in points[1:-1]:
+        P.ring(Vector(p), (1, 0, 0), r * 0.45, r * 0.62, mat, 10, 6)
+
+
+def drum_leg(s, side, toes):
+    hip, knee, ankle = (Vector(DRUM_J[n + side]) for n in ("thigh.", "shin.", "foot."))
+    out, fore = Vector((s, 0, 0)), Vector((0, -1, 0))
+    # ---- thigh: a riveted sheet box on a cast hip, the drum outside it
+    disc(hip, (1, 0, 0), 0.066, 0.100, B_IRON)
+    x = s * 0.132
+    P.box((x, 0.0, 0.490), (0.106, 0.138, 0.215), B_PAINT, 0.012, 1)
+    for z in (0.402, 0.578):  # straps round the sheet, riveted
+        P.box((x, 0.0, z), (0.114, 0.146, 0.024), B_RUST, 0.003, 1)
+        rivets([(x + d, -0.073, z) for d in (-0.036, 0.0, 0.036)], fore)
+        rivets([(x + d, 0.073, z) for d in (-0.036, 0.0, 0.036)], -fore)
+        rivets([(x - s * 0.057, d, z) for d in (-0.040, 0.040)], -out)
+    rivets([(x + d, -0.069, z) for d in (-0.040, 0.040) for z in (0.440, 0.490, 0.540)], fore)
+    P.box((x + s * 0.004, -0.071, 0.488), (0.046, 0.005, 0.072), B_PATCH, 0.001, 1)  # a later patch
+    rivets([(x + s * 0.004 + d, -0.0735, z) for d in (-0.015, 0.015) for z in (0.464, 0.512)], fore, 0.004)
+    c = Vector((s * 0.234, 0.0, 0.468))  # the drum: two spoked flanges, the rope between them
+    P.cyl(c - out * 0.050, c + out * 0.046, 0.040, B_IRON, n=18, bevel=0.004)
+    wound(c, s, 0.032, 0.137, 4)
+    for k in (-1, 1):
+        f = c + out * (k * 0.040)
+        P.ring(f, out, 0.151, 0.0095, B_IRON if k < 0 else B_RUST, 28, 6)
+        for i in range(3):  # three flat straps hold each flange: the rope shows between them
+            a = 2 * math.pi * i / 3 + (0.5 if k > 0 else 0.0)
+            d = Vector((0, math.cos(a), math.sin(a)))
+            rot = Vector((0, 1, 0)).rotation_difference(d).to_matrix()
+            at = f + out * (k * 0.006)
+            P.box(at + d * 0.094, (0.007, 0.122, 0.030), B_PAINT, 0.002, 1, rot)
+            rivets([at + d * q for q in (0.070, 0.147)], out * k)
+        P.cyl(f - out * 0.004, f + out * (0.012 if k > 0 else 0.006), 0.050, B_RUST, n=20, bevel=0.003)
+    cap = c + out * 0.045
+    P.cyl(cap, cap + out * 0.012, 0.022, STEEL, n=6, bevel=0.002)
+    rivets([cap + Vector((0, math.cos(a) * 0.034, math.sin(a) * 0.034)) for a in [i * math.pi / 2.5 for i in range(5)]], out)
+    P.box((s * 0.196, 0.0, 0.468), (0.026, 0.060, 0.150), B_IRON, 0.004, 1)  # the bracket the axle sits in
+    if s < 0:  # the hook, folded flat against the drum, its rope leading onto it
+        hx = s * 0.296
+        P.ring((hx, -0.050, 0.474), out, 0.019, 0.008, B_IRON, 16, 6)
+        rod([(hx, -0.050, 0.454), (hx, -0.050, 0.372), (hx, -0.036, 0.336), (hx, -0.004, 0.314), (hx, 0.038, 0.312),
+             (hx, 0.072, 0.330), (hx, 0.088, 0.366), (hx, 0.084, 0.402)], 0.0145, STEEL)
+        P.cyl((hx, 0.084, 0.402), (hx, 0.082, 0.434), 0.0145, STEEL, r2=0.002, n=8)
+        rod([(hx, -0.050, 0.492), (s * 0.292, -0.090, 0.530), (s * 0.270, -0.102, 0.565), (s * 0.240, -0.085, 0.588)],
+            0.009, B_CABLE)
+        P.box((s * 0.284, -0.050, 0.410), (0.018, 0.040, 0.016), B_RUST, 0.002, 1)  # the clip that holds it
+    else:  # the other rope's end, clamped
+        P.box((s * 0.234, -0.060, 0.590), (0.050, 0.036, 0.026), B_IRON, 0.005, 1)
+        rivets([(s * 0.234 + d, -0.079, 0.590) for d in (-0.014, 0.014)], fore)
+    on("thigh." + side)
+    # ---- knee and shin: a cast iron trunk that widens downward, a bent sheet guard
+    disc(knee, (1, 0, 0), 0.058, 0.118, B_IRON)
+    blade([(-0.050, 0.325), (-0.062, 0.215), (-0.074, 0.140), (0.070, 0.140), (0.064, 0.215), (0.046, 0.325)],
+          knee.x, 0.100, B_IRON, 0.014)
+    armour(knee + Vector((0, -0.006, 0.045)), knee + Vector((0, -0.004, -0.075)), fore,
+           [0.040, 0.060, 0.050], [0.056, 0.074, 0.068], B_PAINT, 0.008, 1.2)
+    rivets([(knee.x + d, -0.0805, z) for d in (-0.022, 0.022) for z in (0.368, 0.318)], fore)
+    P.box((knee.x, -0.002, 0.160), (0.128, 0.158, 0.030), B_RUST, 0.006, 1)  # the band over the ankle
+    rivets([(knee.x + d, -0.081, 0.160) for d in (-0.045, -0.015, 0.015, 0.045)], fore)
+    rivets([(knee.x + s * 0.064, d, 0.160) for d in (-0.050, 0.0, 0.050)], out)
+    for z in (0.200, 0.232, 0.264):  # cast ribs on the calf
+        P.box((knee.x, 0.064, z), (0.070, 0.016, 0.012), B_IRON, 0.003, 1)
+    piston((knee.x + s * 0.058, 0.052, 0.340), (knee.x + s * 0.060, 0.060, 0.155), 0.012)
+    on("shin." + side)
+    # ---- foot: wide and flat, its rubber worn down unevenly
+    disc(ankle, (1, 0, 0), 0.046, 0.150, B_IRON)
+    fx = ankle.x
+    P.box((fx, -0.006, 0.047), (0.188, 0.176, 0.036), B_PAINT, 0.010, 1)
+    P.box((fx, 0.000, 0.071), (0.120, 0.110, 0.022), B_IRON, 0.006, 1)
+    for k in (-1, 1):
+        P.box((fx + k * 0.084, 0.0, 0.082), (0.014, 0.070, 0.050), B_IRON, 0.004, 1)
+    P.box((fx, 0.090, 0.040), (0.150, 0.030, 0.040), B_RUST, 0.008, 1)
+    P.box((fx, -0.004, 0.0165), (0.204, 0.190, 0.027), RUBBER, 0.007, 1)
+    for y, w in ((-0.070, 0.196), (-0.034, 0.204), (0.002, 0.150), (0.038, 0.204), (0.074, 0.180)):
+        P.box((fx + s * (0.204 - w) / 2, y, 0.004), (w, 0.015, 0.008), RUBBER, 0.0)
+    rivets([(fx + s * 0.0945, y, 0.048) for y in (-0.072, -0.028, 0.016, 0.060)], out)
+    on("foot." + side)
+    P.box((fx, -0.141, 0.046), (0.180, 0.072, 0.032), B_IRON, 0.012, 1)
+    P.cyl((fx - 0.088, -0.100, 0.042), (fx + 0.088, -0.100, 0.042), 0.018, B_RUST, n=14, bevel=0.003)
+    P.box((fx, -0.141, 0.0165), (0.198, 0.076, 0.027), RUBBER, 0.007, 1)
+    for y, w in ((-0.158, 0.120), (-0.122, 0.190)):
+        P.box((fx - s * (0.198 - w) / 2, y, 0.004), (w, 0.014, 0.008), RUBBER, 0.0)
+    rivets([(fx + d, -0.146, 0.062) for d in (-0.055, 0.055)], (0, 0, 1), 0.008)
+    on("toe." + side if toes else "foot." + side)
+
+
+def lower_upper_body(body):
+    """Shorter legs: everything above them comes down with the hips."""
+    legs = {g.index for g in body.vertex_groups if g.name.split(".")[0] in ("thigh", "shin", "foot", "toe")}
+    down = body.matrix_world.to_3x3().inverted() @ Vector((0, 0, -DRUM_DROP))
+    for v in body.data.vertices:
+        if v.groups[0].group not in legs:
+            v.co += down
+    for name, at in J.items():
+        if name != "root" and name.split(".")[0] not in ("thigh", "shin", "foot"):
+            J[name] = (at[0], at[1], at[2] - DRUM_DROP)
+
+
+def build(legs="stock", body=True, toes=False):
     """An empty scene with the robot in it: one joined mesh, rigid vertex groups named after the bones.
-    legs: "stock", None (no thighs, shins, feet) or "strider"; body=False leaves only the legs."""
+    legs: "stock", None (no thighs, shins, feet), "strider" or "drum"; body=False leaves only the legs.
+    toes: the skeleton has toe bones (the third-person body), so the drum feet bend at the ball."""
     global P
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -253,6 +391,8 @@ def build(legs="stock", body=True):
     bones.clear()
     if legs == "strider":
         J.update(STRIDER_J)
+    elif legs == "drum":
+        J.update(DRUM_J)
 
     if body:
         upper_body(scene)
@@ -261,9 +401,14 @@ def build(legs="stock", body=True):
             stock_leg(s, side)
         elif legs == "strider":
             strider_leg(s, side)
+        elif legs == "drum":
+            drum_leg(s, side, toes)
 
     # ---- one mesh, rigid weights ------------------------------------------------
-    return join()
+    ob = join()
+    if legs == "drum":
+        lower_upper_body(ob)
+    return ob
 
 
 def upper_body(scene):
@@ -593,6 +738,10 @@ if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     if "--strider" in args:
         strider(os.path.dirname(OUT), args[args.index("--preview") + 1] if "--preview" in args else None)
+        sys.exit(0)
+    if "--drum" in args:
+        export(build("drum"), os.path.join(os.path.dirname(OUT), "unit_drum.glb"),
+               args[args.index("--preview") + 1] if "--preview" in args else None)
         sys.exit(0)
     export(build(), os.path.abspath(args[args.index("--out") + 1]) if "--out" in args else OUT,
            args[args.index("--preview") + 1] if "--preview" in args else None)

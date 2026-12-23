@@ -1,6 +1,6 @@
 """tools/blender/build_body.py: the third-person body of the UNIT, with its clips.
 
-Writes assets/models/unit_body.glb, assets/models/unit_body_strider.glb (the other legs) and
+Writes assets/models/unit_body.glb, unit_body_strider.glb and unit_body_drum.glb (the other legs) and
 assets/scripts/body_clips.lua (what the game needs to know about each clip, measured from the
 motion). The look is tools/gen_unit.py's robot with a finer skeleton and the player's glove
 (assets/models/glove.glb) for a right forearm; the motion is in body_anim.py and body_moves.py.
@@ -8,7 +8,7 @@ motion). The look is tools/gen_unit.py's robot with a finer skeleton and the pla
     blender -b --factory-startup -P tools/blender/build_body.py
     ... -- --preview out_dir [--clips Run,Strike1]   # also frames for strips (tools/blender/body_strips.py)
     ... -- --only Idle,Run,Strike1                   # a quick build with a few clips
-    ... -- --variant stock|strider
+    ... -- --variant stock|strider|drum
 """
 import math
 import os
@@ -43,13 +43,18 @@ def joints(variant):
     legs = dict(gu.J)
     if variant == "strider":
         legs.update(gu.STRIDER_J)
+    elif variant == "drum":
+        legs.update(gu.DRUM_J)
+        for n in ("hips", "spine", "chest", "head", "antenna"):
+            J[n] = (J[n][0], J[n][1], J[n][2] - gu.DRUM_DROP)
+    drop = gu.DRUM_DROP if variant == "drum" else 0.0
     ball = -0.165 if variant == "strider" else -0.10
     for side, s in (("L", 1), ("R", -1)):
         right = side == "R"
-        J.update({"shoulder." + side: (s * 0.08, 0, 1.14), "upper_arm." + side: (s * 0.31, 0, 1.14),
-                  "forearm." + side: (s * 0.33, 0, 0.86),
-                  "hand." + side: (s * 0.336, 0, 0.571 if right else 0.625),
-                  "grip." + side: (s * 0.336, 0, 0.47 if right else 0.50),
+        J.update({"shoulder." + side: (s * 0.08, 0, 1.14 - drop), "upper_arm." + side: (s * 0.31, 0, 1.14 - drop),
+                  "forearm." + side: (s * 0.33, 0, 0.86 - drop),
+                  "hand." + side: (s * 0.336, 0, (0.571 if right else 0.625) - drop),
+                  "grip." + side: (s * 0.336, 0, (0.47 if right else 0.50) - drop),
                   "thigh." + side: legs["thigh." + side], "shin." + side: legs["shin." + side],
                   "foot." + side: legs["foot." + side], "toe." + side: (legs["foot." + side][0], ball, 0.004)})
         P.update({"shoulder." + side: "chest", "upper_arm." + side: "shoulder." + side,
@@ -159,7 +164,7 @@ def build_mesh(variant):
     saved = dict(gu.J)
     gu.join, original = make_join(variant)
     try:
-        body = gu.build(variant)
+        body = gu.build(variant, toes=variant == "drum")
     finally:
         gu.join = original
         gu.J.clear()
@@ -453,8 +458,8 @@ def run(variant, only, prev_dir, prev_clips):
     mesh = build_mesh(variant)
     bpy.context.scene.render.fps = FPS
     J, parent, ball = joints(variant)
-    strider = variant == "strider"
-    body = A.Body(J, parent, 0.10 if strider else 0.086, ball, 0.0 if strider else 0.0)
+    body = A.Body(J, parent, {"strider": 0.10, "drum": 0.095}.get(variant, 0.086), ball, 0.0)
+    body.drop = gu.DRUM_DROP if variant == "drum" else 0.0
     rig = make_rig(mesh, J, parent)
     mesh.data.calc_loop_triangles()
     tris = len(mesh.data.loop_triangles)
@@ -478,10 +483,10 @@ def run(variant, only, prev_dir, prev_clips):
         pb.rotation_quaternion = (1, 0, 0, 0)
         pb.location = (0, 0, 0)
     bpy.context.scene.frame_set(0)
-    path = os.path.join(MODELS, "unit_body_strider.glb" if strider else "unit_body.glb")
+    path = os.path.join(MODELS, "unit_body.glb" if variant == "stock" else "unit_body_%s.glb" % variant)
     export(path)
     print("BODY written %s %d bytes, %d clips" % (os.path.basename(path), os.path.getsize(path), len(clips)))
-    if not strider:
+    if variant == "stock" and not only:  # a quick build must not shorten the game's table
         write_table(rows)
     if prev_dir:
         preview(rig, mesh, [c for c in clips if not prev_clips or c.name in prev_clips], baked, prev_dir)
@@ -496,5 +501,5 @@ if __name__ == "__main__":
     shown = set(arg("--clips", "").split(",")) - {""}
     out = arg("--preview")
     variant = arg("--variant")
-    for v in ([variant] if variant else ["stock", "strider"]):
+    for v in ([variant] if variant else ["stock", "strider", "drum"]):
         run(v, only, os.path.abspath(out) if out and v == (variant or "stock") else None, shown)
