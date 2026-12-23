@@ -33,6 +33,9 @@ std::optional<Key> nameToKey(const std::string& name) {
     if (name == "shift") {
         return Key::LeftShift;
     }
+    if (name == "ctrl") {
+        return Key::LeftControl;
+    }
     if (name.size() == 1) {
         const char c = name[0];
         if (c >= 'a' && c <= 'z') { // Key values mirror GLFW: 'A'..'Z'
@@ -90,6 +93,70 @@ std::vector<BookView::Count> counts(const sol::table& t, const char* key) {
     });
     return out;
 }
+// Lua <-> Value (ADR-046). Functions, threads and foreign userdata read as nil.
+Value fromLua(const sol::object& o, int depth = 0) {
+    switch (o.get_type()) {
+    case sol::type::boolean:
+        return Value(o.as<bool>());
+    case sol::type::number:
+        return Value(o.as<double>());
+    case sol::type::string:
+        return Value(o.as<std::string>());
+    case sol::type::userdata:
+        return o.is<glm::vec3>() ? Value(o.as<glm::vec3>()) : Value();
+    case sol::type::table: {
+        Table out;
+        if (depth < 6) {
+            const sol::table t = o.as<sol::table>();
+            for (std::size_t i = 1, n = t.size(); i <= n; ++i) {
+                out.list.push_back(fromLua(t[i].get<sol::object>(), depth + 1));
+            }
+            t.for_each([&](const sol::object& k, const sol::object& v) {
+                if (k.get_type() == sol::type::string) {
+                    out.fields[k.as<std::string>()] = fromLua(v, depth + 1);
+                }
+            });
+        }
+        return Value(std::move(out));
+    }
+    default:
+        return {};
+    }
+}
+sol::object toLua(sol::state_view lua, const Value& v) {
+    if (const auto* b = std::get_if<bool>(&v.held)) {
+        return sol::make_object(lua, *b);
+    }
+    if (const auto* d = std::get_if<double>(&v.held)) {
+        return sol::make_object(lua, *d);
+    }
+    if (const auto* s = std::get_if<std::string>(&v.held)) {
+        return sol::make_object(lua, *s);
+    }
+    if (const auto* p = std::get_if<glm::vec3>(&v.held)) {
+        return sol::make_object(lua, *p);
+    }
+    if (std::holds_alternative<std::shared_ptr<Table>>(v.held)) {
+        const Table& t = v.table();
+        sol::table out = lua.create_table(static_cast<int>(t.list.size()),
+                                          static_cast<int>(t.fields.size()));
+        for (std::size_t i = 0; i < t.list.size(); ++i) {
+            out[i + 1] = toLua(lua, t.list[i]);
+        }
+        for (const auto& [key, item] : t.fields) {
+            out[key] = toLua(lua, item);
+        }
+        return out;
+    }
+    return sol::make_object(lua, sol::lua_nil);
+}
+
+// forge.<name>: the table of a module, made by whoever comes first (bind* or expose).
+sol::table groupOf(sol::table& forge, const char* name) {
+    const sol::object there = forge[name];
+    return there.get_type() == sol::type::table ? there.as<sol::table>() : forge.create_named(name);
+}
+
 // BOOK[name], if BOOK is a table and that is a function.
 sol::protected_function bookFunction(sol::state& lua, const char* name) {
     const sol::object book = lua["BOOK"];
@@ -171,13 +238,68 @@ ScriptEngine::ScriptEngine() : m_impl(std::make_unique<Impl>()) {
     });
 }
 
+void ScriptEngine::expose(const std::string& path, HostFunction function) {
+    sol::state& lua = m_impl->lua;
+    sol::table at = lua["forge"];
+    std::string name = path;
+    if (const auto dot = path.find('.'); dot != std::string::npos) {
+        const std::string group = path.substr(0, dot);
+        name = path.substr(dot + 1);
+        at = groupOf(at, group.c_str());
+    }
+    at.set_function(name, [fn = std::move(function), path](sol::this_state state,
+                                                           sol::variadic_args va) -> sol::object {
+        Args args;
+        args.values.reserve(va.size());
+        for (const sol::stack_proxy& a : va) {
+            args.values.push_back(fromLua(a.get<sol::object>()));
+        }
+        try {
+            return toLua(state, fn(args));
+        } catch (const std::exception& e) {
+            FORGE_ERROR("forge.{}: {}", path, e.what());
+            return sol::make_object(state, sol::lua_nil);
+        }
+    });
+}
+
+Value ScriptEngine::call(const std::string& path, const std::vector<Value>& arguments) {
+    sol::state& lua = m_impl->lua;
+    sol::object at;
+    if (const auto dot = path.find('.'); dot != std::string::npos) {
+        const sol::object table = lua[path.substr(0, dot)];
+        if (table.get_type() != sol::type::table) {
+            return {};
+        }
+        at = table.as<sol::table>()[path.substr(dot + 1)];
+    } else {
+        at = lua[path];
+    }
+    if (at.get_type() != sol::type::function) {
+        return {};
+    }
+    std::vector<sol::object> args;
+    args.reserve(arguments.size());
+    for (const Value& v : arguments) {
+        args.push_back(toLua(lua, v));
+    }
+    const sol::protected_function_result result =
+        at.as<sol::protected_function>()(sol::as_args(args));
+    if (!result.valid()) {
+        const sol::error err = result.get<sol::error>();
+        logScriptError(path.c_str(), err);
+        return {};
+    }
+    return result.return_count() > 0 ? fromLua(result.get<sol::object>()) : Value();
+}
+
 const std::vector<std::string>& ScriptEngine::includedFiles() const { return m_impl->includes; }
 
 ScriptEngine::~ScriptEngine() = default;
 
 void ScriptEngine::bindPhysics(PhysicsWorld& physics) {
     sol::table forge = m_impl->lua["forge"];
-    sol::table phys = forge.create_named("physics");
+    sol::table phys = groupOf(forge, "physics");
 
     // The VAULT primitives-to-be: spawn things, shove things, ask where
     // things are (pressure plates are "is a body's position inside my box").
@@ -230,7 +352,7 @@ void ScriptEngine::bindPhysics(PhysicsWorld& physics) {
 
 void ScriptEngine::bindInput(const Input& input) {
     sol::table forge = m_impl->lua["forge"];
-    sol::table in = forge.create_named("input");
+    sol::table in = groupOf(forge, "input");
     // Edge-triggered by design: scripts poll once per frame in onUpdate,
     // which is exactly the latched-press contract Input already keeps.
     // "lmb"/"rmb" join the key names in week 12 (the charge verb).
@@ -240,6 +362,9 @@ void ScriptEngine::bindInput(const Input& input) {
         }
         if (name == "rmb") {
             return input.wasMousePressed(MouseButton::Right);
+        }
+        if (name == "mmb") {
+            return input.wasMousePressed(MouseButton::Middle);
         }
         const auto key = nameToKey(name);
         if (!key) {
@@ -257,6 +382,9 @@ void ScriptEngine::bindInput(const Input& input) {
         if (name == "rmb") {
             return input.isMouseDown(MouseButton::Right);
         }
+        if (name == "mmb") {
+            return input.isMouseDown(MouseButton::Middle);
+        }
         const auto key = nameToKey(name);
         if (!key) {
             FORGE_WARN("[lua] unknown key name '{}'", name);
@@ -268,7 +396,7 @@ void ScriptEngine::bindInput(const Input& input) {
 
 void ScriptEngine::bindScene() {
     sol::table forge = m_impl->lua["forge"];
-    sol::table sceneTable = forge.create_named("scene");
+    sol::table sceneTable = groupOf(forge, "scene");
     sceneTable.set_function("setPosition", [this](const std::string& name, const glm::vec3& p) {
         if (onSetEntityPosition) {
             onSetEntityPosition(name, p);
@@ -372,7 +500,7 @@ void ScriptEngine::bindScene() {
     sceneTable.set_function("has_model", [this](const std::string& model) {
         return onHasModel ? onHasModel(model) : false;
     });
-    sol::table playerTable = forge.create_named("player");
+    sol::table playerTable = groupOf(forge, "player");
     playerTable.set_function(
         "position", [this]() { return onPlayerPosition ? onPlayerPosition() : glm::vec3(0.0f); });
     // forge.player.teleport(pos): respawn/checkpoint warp (week 6).
@@ -444,7 +572,7 @@ void ScriptEngine::bindScene() {
 
     // forge.game.win(): the script signals the run is complete; the host
     // raises the win screen (week 6). Game/menu state is the HOST's business.
-    sol::table gameTable = forge.create_named("game");
+    sol::table gameTable = groupOf(forge, "game");
     gameTable.set_function("win", [this]() {
         if (onWin) {
             onWin();
@@ -488,7 +616,7 @@ void ScriptEngine::bindScene() {
 
     // forge.render.set_light(color[, dir]): per-room mood. dir defaults to the
     // zero vector -> host keeps its current key-light direction.
-    sol::table renderTable = forge.create_named("render");
+    sol::table renderTable = groupOf(forge, "render");
     renderTable.set_function("set_light",
                              [this](const glm::vec3& color, sol::optional<glm::vec3> dir) {
                                  if (onSetLighting) {
@@ -589,7 +717,7 @@ void ScriptEngine::bindScene() {
             onSetSky(sky);
         }
     });
-    sol::table cameraTable = forge.create_named("camera");
+    sol::table cameraTable = groupOf(forge, "camera");
     cameraTable.set_function("shake", [this](float amount) {
         if (onCameraShake) {
             onCameraShake(amount);
@@ -605,7 +733,7 @@ void ScriptEngine::bindScene() {
 
     // forge.hud.set_hint(text): the per-room objective line (week 7). The
     // script decides the words; the host draws them. "" clears the hint.
-    sol::table hudTable = forge.create_named("hud");
+    sol::table hudTable = groupOf(forge, "hud");
     hudTable.set_function("set_hint", [this](const std::string& text) {
         if (onSetHint) {
             onSetHint(text);
@@ -707,7 +835,7 @@ void ScriptEngine::bindScene() {
 
     // ---- Skeletal animation (ADR-030). Entities spawned from an animated
     // model own an animator; the host resolves names.
-    sol::table animTable = forge.create_named("anim");
+    sol::table animTable = groupOf(forge, "anim");
     animTable.set_function("play", [this](const std::string& entity, const std::string& clip,
                                           sol::optional<sol::table> opts) {
         AnimPlayOptions options;
@@ -716,6 +844,7 @@ void ScriptEngine::bindScene() {
             options.speed = opts->get_or("speed", options.speed);
             options.fade = opts->get_or("fade", options.fade);
             options.restart = opts->get_or("restart", options.restart);
+            options.inertial = opts->get_or("inertial", options.inertial);
         }
         return onAnimPlay ? onAnimPlay(entity, clip, options) : false;
     });
@@ -736,7 +865,7 @@ void ScriptEngine::bindScene() {
 
 void ScriptEngine::bindAudio(Audio& audio) {
     sol::table forge = m_impl->lua["forge"];
-    sol::table aud = forge.create_named("audio");
+    sol::table aud = groupOf(forge, "audio");
     aud.set_function("play", [&audio](const std::string& path, sol::optional<float> volume,
                                       sol::optional<float> pitch) {
         audio.play(path, volume.value_or(1.0f), pitch.value_or(1.0f));
@@ -766,7 +895,7 @@ void ScriptEngine::bindAudio(Audio& audio) {
 
 void ScriptEngine::bindFx(fx::ParticleEmitter& emitter) {
     sol::table forge = m_impl->lua["forge"];
-    sol::table fxTable = forge.create_named("fx");
+    sol::table fxTable = groupOf(forge, "fx");
     // burst(origin, count[, color]): color is emissive HDR radiance.
     fxTable.set_function(
         "burst", [&emitter](const glm::vec3& origin, int count, sol::optional<glm::vec3> color) {

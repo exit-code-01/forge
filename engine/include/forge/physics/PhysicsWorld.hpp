@@ -45,6 +45,7 @@ struct BoxDesc {
     float density = 1000.0f; // kg/m^3, dynamic only
     bool lockRotation = false;
     float yawDeg = 0.0f; // initial rotation about +Y (ADR-032 spawn opts.yaw)
+    std::optional<glm::quat> rotation; // any initial rotation, in place of yawDeg
 };
 
 // Opaque body handle (index + generation packed inside, so stale handles
@@ -124,12 +125,41 @@ public:
     struct RaycastHit {
         BodyId body{};
         float distance = 0.0f; // meters along the (normalized) direction
+        glm::vec3 normal{0.0f, 1.0f, 0.0f}; // of the surface; sphereCast and raycastSurface set it
     };
     // ignoreDynamic: see only static and kinematic bodies (walls, doors,
     // panes): "is this path blocked by the level?" past loose props.
     [[nodiscard]] std::optional<RaycastHit> raycast(const glm::vec3& origin,
                                                     const glm::vec3& direction, float maxDistance,
                                                     bool ignoreDynamic = false) const;
+
+    // The same with the surface's normal (feet on a slope, sparks off a wall).
+    [[nodiscard]] std::optional<RaycastHit> raycastSurface(const glm::vec3& origin,
+                                                           const glm::vec3& direction,
+                                                           float maxDistance,
+                                                           bool ignoreDynamic = false) const;
+    // A ball sent along a line: how far does it get? distance = 0 when it starts inside
+    // something. For cameras and for whatever has a width.
+    [[nodiscard]] std::optional<RaycastHit> sphereCast(const glm::vec3& origin,
+                                                       const glm::vec3& direction, float radius,
+                                                       float maxDistance,
+                                                       bool ignoreDynamic = true) const;
+    // An upright capsule that is moved from outside (moveKinematic): a machine that walks. It
+    // stops the player and shoves loose things; rays that ignore dynamics see it too, unless
+    // `ghost` (then only the player and loose things feel it).
+    BodyId addWalker(const glm::vec3& center, float radius, float cylinderHalfHeight,
+                     bool ghost = true);
+    // Ground from a grid of heights, `count` x `count` samples `cell` metres apart, the first at
+    // `corner` (y is added to each), rows along +z. A sample at or below kNoGround is a hole.
+    static constexpr float kNoGround = -10000.0f;
+    BodyId addHeightField(const std::vector<float>& heights, uint32_t count, float cell,
+                          const glm::vec3& corner, float friction = 0.7f);
+    // Dynamic bodies faster than `speed` that touch the ball: what was thrown at somebody.
+    [[nodiscard]] std::vector<BodyId> fastBodiesNear(const glm::vec3& center, float radius,
+                                                     float speed) const;
+    [[nodiscard]] float mass(BodyId id) const; // kg; 0 for what does not move by itself
+    // Tumbling, for things that fly apart. Dynamic bodies only.
+    void setAngularVelocity(BodyId id, const glm::vec3& radiansPerSecond);
 
     // Week 2 (glass): remove a body permanently. The caller owns forgetting
     // the handle — using it afterward is a stale-handle bug by definition.

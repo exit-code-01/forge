@@ -2,6 +2,7 @@
 #include "GameUi.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -109,6 +110,47 @@ void GameUi::crosshair(ImDrawList* draw, ImVec2 centre, float radius, ImU32 colo
     draw->AddCircle(centre, radius, rgba(0, 0, 0, 0.35f), 0,
                     thickness + 1.6f); // on white walls too
     draw->AddCircle(centre, radius, colour, 0, thickness);
+}
+
+void GameUi::hullArc(ImDrawList* draw, ImVec2 center, float share, float was, float alpha) const {
+    constexpr float kRadius = 30.0f;
+    constexpr float kFrom = 0.62f * 3.14159265f; // under the crosshair, open at the top
+    constexpr float kTo = 0.38f * 3.14159265f;
+    const auto at = [&](float k) { return kFrom + (kTo - kFrom) * std::clamp(k, 0.0f, 1.0f); };
+    const auto arc = [&](float a, float b, ImU32 colour, float thick) {
+        if (b - a < 0.004f) {
+            return;
+        }
+        draw->PathArcTo(center, kRadius, at(b), at(a), 24);
+        draw->PathStroke(colour, 0, thick);
+    };
+    const auto a = [&](float k) { return static_cast<int>(255.0f * k * alpha); };
+    arc(0.0f, 1.0f, IM_COL32(8, 10, 14, a(0.45f)), 6.0f);
+    arc(0.0f, 1.0f, IM_COL32(200, 210, 222, a(0.16f)), 3.0f);
+    arc(share, was, IM_COL32(255, 120, 70, a(0.8f)), 3.0f);
+    const bool low = share < 0.34f;
+    arc(0.0f, share, low ? IM_COL32(255, 150, 80, a(0.95f)) : IM_COL32(150, 220, 255, a(0.9f)), 3.0f);
+    for (const float third : {1.0f / 3.0f, 2.0f / 3.0f}) { // it mends up to these
+        const float t = at(third);
+        draw->AddLine({center.x + std::cos(t) * (kRadius - 3.0f), center.y + std::sin(t) * (kRadius - 3.0f)},
+                      {center.x + std::cos(t) * (kRadius + 3.0f), center.y + std::sin(t) * (kRadius + 3.0f)},
+                      IM_COL32(8, 10, 14, a(0.8f)), 1.5f);
+    }
+}
+
+void GameUi::lockMark(ImDrawList* draw, ImVec2 at) const {
+    constexpr float kHalf = 15.0f;
+    constexpr float kLeg = 6.0f;
+    for (const float sx : {-1.0f, 1.0f}) {
+        for (const float sy : {-1.0f, 1.0f}) {
+            const ImVec2 c{at.x + sx * kHalf, at.y + sy * kHalf};
+            for (const auto& [colour, thick] : {std::pair{IM_COL32(8, 10, 14, 150), 4.0f},
+                                                std::pair{IM_COL32(235, 240, 248, 225), 1.8f}}) {
+                draw->AddLine(c, {c.x - sx * kLeg, c.y}, colour, thick);
+                draw->AddLine(c, {c.x, c.y - sy * kLeg}, colour, thick);
+            }
+        }
+    }
 }
 
 float GameUi::hint(ImDrawList* draw, float centreX, float y, float maxWidth,

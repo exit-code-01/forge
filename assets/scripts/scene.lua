@@ -2446,6 +2446,12 @@ forge.include("assets/scripts/ending.lua")    -- the cable station, Bram, the ri
 forge.include("assets/scripts/pack.lua")      -- PACK: what one finds, carries, makes and loses
 forge.include("assets/scripts/book.lua")      -- BOOK: what the map and the other pages say
 forge.include("assets/scripts/capsule.lua")   -- CAPSULE: the lock, stepping into a new body, the legs
+BODY_CLIPS, FOE_PARTS = nil, nil
+forge.include("assets/scripts/body_clips.lua") -- BODY_CLIPS: UNIT-7's clips, their speeds and moments
+forge.include("assets/scripts/land.lua")      -- LAND: places beyond the first three
+forge.include("assets/scripts/combat.lua")    -- COMBAT: strikes, guard, stepping aside, being hit
+forge.include("assets/scripts/foes.lua")      -- FOES: KEEPER's foresters
+forge.include("assets/scripts/yard.lua")      -- YARD: a plain place to try fighting
 FACILITY_DRESS = nil
 forge.include("assets/scripts/facility_dress.lua")
 
@@ -2544,7 +2550,7 @@ local function updateRespawn(dt, p)
     -- Advance the checkpoint as the player crosses each room's near wall.
     -- (facility only: the Surface, far east at x ~ 400, sets its own)
     local cpBefore = curCp
-    while curCp < #checkpoints and p.x < 200 and p.z <= checkpoints[curCp + 1].z do
+    while curCp < #checkpoints and not LAND.at(p) and p.x < 200 and p.z <= checkpoints[curCp + 1].z do
         curCp = curCp + 1
         forge.audio.play("assets/sounds/chime.wav", 0.6) -- week 9: reward tone
         forge.log("checkpoint reached (" .. curCp .. ")")
@@ -2557,11 +2563,11 @@ local function updateRespawn(dt, p)
     -- Down in the shafts: whoever strikes a catwalk is broken, whoever misses them all comes apart in the dark.
     if p.x < 200 and p.y < -4.0 and forge.player.grounded() then
         respawnPlayer("hit")
-    elseif p.y < voidY then
+    elseif p.y < voidY and not LAND.now then
         respawnPlayer("void")
     end
     -- R: respawn AND reset the current room's props.
-    if forge.input.pressed("r") then
+    if forge.input.pressed("r") and not LAND.now then
         respawnPlayer("reset")
         resetRoomProps()
     end
@@ -2695,11 +2701,16 @@ function onUpdate(dt)
         if BOOK then BOOK.update(dt, pp) end
         CAPSULE.update(dt, pp)
     end
+    LAND.update(dt, pp)
+    if LAND.now then
+        COMBAT.update(dt, forge.player.position())
+        FOES.update(dt, forge.player.position())
+    end
 
     -- ---- Per-room lighting: ease the key light toward this room's mood so
     -- crossing a doorway fades colour over ~0.4 s instead of snapping. A
     -- location module that owns the mood (the Surface) takes over instead.
-    local outdoors = SURFACE ~= nil and SURFACE.ownsMood()
+    local outdoors = LAND.owns() or SURFACE ~= nil and SURFACE.ownsMood()
     if not outdoors and not (TITLE and TITLE.running) then
         local tgt = roomLight(pp.z)
         local k = math.min(dt * 2.5, 1.0)

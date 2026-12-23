@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include "forge/scripting/Value.hpp"
+
 #include <glm/vec3.hpp>
 
 #include <cstdint>
@@ -74,6 +76,7 @@ struct AnimPlayOptions {
     float speed = 1.0f;
     float fade = 0.2f; // seconds of cross-fade (0 = cut)
     bool restart = false;
+    bool inertial = false; // ADR-046: the old movement dies away under the new one
 };
 
 // forge.render.set_sky(opts) (ADR-030). Every call describes the WHOLE sky:
@@ -344,6 +347,12 @@ public:
                                                      const std::string& id);
     // Dev only: DBG.tick(dt), for test scripts while onUpdate stands still.
     void devTick(float dtSeconds);
+
+    // Gives scripts a function of the host's own: "mob.move" becomes forge.mob.move
+    // (ADR-046). An exception in it is logged, the script gets nil.
+    void expose(const std::string& path, HostFunction function);
+    // Calls a global script function, "NAME" or "TABLE.name"; nil if there is none. Protected.
+    Value call(const std::string& path, const std::vector<Value>& arguments = {});
 
     // Expose a named integer to scripts (body handles, config).
     void setGlobal(const std::string& name, int64_t value);

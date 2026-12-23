@@ -5,9 +5,12 @@
 // Window must precede VulkanContext: the surface extensions come from GLFW.
 
 #include "FramePacer.hpp"
+#include "Body.hpp"
 #include "Book.hpp"
+#include "ChaseCamera.hpp"
 #include "GameUi.hpp"
 #include "MaterialLibrary.hpp"
+#include "Mobs.hpp"
 
 #include "forge/anim/Clip.hpp"
 #include "forge/anim/Skeleton.hpp"
@@ -264,6 +267,7 @@ struct MeshRendererC {
     glm::vec3 anchor{0.0f};    // box projection origin, fixed at spawn
     float drawDistance = 0.0f; // metres; 0 = no limit
     bool castsShadow = true;
+    bool hidden = false; // not drawn at all, shadow included
     // Where it was drawn last, for temporal anti-aliasing (ADR-038).
     glm::mat4 lastModel{1.0f};
     uint32_t lastJointOffset = forge::DrawItem::kNoJoints;
@@ -1147,9 +1151,17 @@ int main() {
         // UNIT-7's gravity glove (week 11): the first-person viewmodel. No
         // collider — pure presentation, re-posed every frame from the camera.
         // Orange by the colour law: the glove IS the interact verb.
+        forge::ecs::Entity unitEntity = forge::ecs::kNullEntity;
         const auto gloveEntity =
             spawnEntity("Glove", {0.0f, 1.0f, 5.0f}, {0.8f, 0.8f, 0.8f}, meshOr("glove"),
                         surfaceOf("metal_orange"), glm::vec3(0.0f), false);
+
+        // The same UNIT-7 from outside, for the view over the shoulder. Hidden until then.
+        if (const auto it = modelByName.find("unit_body"); it != modelByName.end()) {
+            unitEntity = spawnEntity("Unit Body", {0.0f, 0.0f, 5.0f}, glm::vec3(1.0f), it->second,
+                                     surfaceOf(""), glm::vec3(0.0f), false);
+            scene.get<MeshRendererC>(unitEntity).hidden = true;
+        }
 
         forge::Audio audio;
         forge::fx::ParticleEmitter sparks;
@@ -1222,6 +1234,32 @@ int main() {
             bool sprint = false;
             bool active = false;
         } scripted;
+        // ---- UNIT-7 from outside (ADR-046). The body belongs to the third-person view; what it
+        // is told to do (forge.body.*) counts in both, or a blow would be a different one.
+        sandbox::Body unit(physics);
+        sandbox::ChaseCamera chase(physics);
+        struct Sight {
+            bool third = false;
+            bool allowed = true; // the V key
+            bool hideBody = false;
+            bool aims = false;             // script: closer, facing where one looks
+            bool faces = false;            // script: facing where one looks
+            bool fights = false;           // script: further back
+            float walk = 1.0f;             // script: share of the walking speed (guarding, charging)
+            std::optional<glm::vec3> lock; // script: this one is looked at
+            glm::vec3 pace{0.0f};          // the wish, with a body's inertia
+            float landing = 0.0f;
+        } sight;
+        struct Hull { // what a fight shows: how whole we are, whom we have locked
+            float share = 1.0f;
+            float shown = 1.0f; // follows, so that one sees what was lost
+            float alpha = 0.0f;
+            std::optional<glm::vec3> tag;
+        } hull;
+        struct Slow { // forge.game.slow: a blow that lands holds the world for a moment
+            float scale = 1.0f;
+            float left = 0.0f; // real seconds
+        } slow;
         float cameraShake = 0.0f; // decays; scripts add via forge.camera.shake
         float shakeClock = 0.0f;
         forge::ecs::Entity aimEntity = forge::ecs::kNullEntity; // glove target glow
@@ -1281,6 +1319,12 @@ int main() {
         const bool usingPad = false; // the device touched last; no controller support yet
         float fadeAlpha = 0.0f;
         float viewDistance = 100.0f;
+        forge::Camera chaseView; // the last picture over the shoulder: menus stand before it
+        struct Thrown {
+            uint32_t body = 0;
+            float charge = 0.0f;
+            uint32_t count = 0;
+        } lastThrow; // forge.player.thrown
 
         audio.setMasterVolume(settings.masterVolume);
         // Captured only while actually playing, focused, outside the editor
@@ -1301,6 +1345,7 @@ int main() {
             Main,
             Save,
             Load,
+            Places,
             Options,
             Picture,
             Sound,
@@ -1510,7 +1555,7 @@ int main() {
                 return false;
             }
             const bool ok = a->animator.play(
-                clip, forge::anim::PlayOptions{o.loop, o.speed, o.fade, o.restart});
+                clip, forge::anim::PlayOptions{o.loop, o.speed, o.fade, o.restart, o.inertial});
             if (!ok) {
                 FORGE_WARN("anim.play: '{}' has no clip '{}'", name, clip);
             }
@@ -1852,6 +1897,272 @@ int main() {
         script.onSetViewDistance = [&](float meters) {
             viewDistance = std::clamp(meters, 20.0f, 1000.0f);
         };
+        sandbox::Mobs mobs(
+            physics,
+            {.animator =
+                 [&](const std::string& name) -> forge::anim::Animator* {
+                 const auto e = findByName(name);
+                 auto* c = scene.alive(e) ? scene.tryGet<AnimatorC>(e) : nullptr;
+                 return c != nullptr ? &c->animator : nullptr;
+             },
+             .place =
+                 [&](const std::string& name, const glm::vec3& at, const glm::vec3& euler) {
+                     if (const auto e = findByName(name); scene.alive(e)) {
+                         auto& t = scene.get<TransformC>(e);
+                         t.position = at;
+                         t.eulerDeg = euler;
+                     }
+                 },
+             .held = [&]() { return player.holding ? player.held : forge::BodyId{}; }});
+        // ---- The body, the view, blows (ADR-046): Lua says what and when.
+        const auto unitAnimator = [&]() -> forge::anim::Animator* {
+            auto* c = scene.alive(unitEntity) ? scene.tryGet<AnimatorC>(unitEntity) : nullptr;
+            return c != nullptr ? &c->animator : nullptr;
+        };
+        using forge::Args;
+        using forge::Value;
+        script.expose("body.clips", [&](const Args& a) -> Value {
+            unit.setClips(a[0].table());
+            return unitAnimator() != nullptr;
+        });
+        // play{clip=, over=, loop=, speed=, fade=, walk=, turn=yaw degrees, slide=vec3, aim=s, travel=}
+        script.expose("body.play", [&](const Args& a) -> Value {
+            const forge::Table& t = a[0].table();
+            auto* an = unitAnimator();
+            if (an == nullptr) {
+                return false;
+            }
+            sandbox::Body::Action act;
+            act.clip = t["clip"].text();
+            act.over = t["over"].truth();
+            act.loop = t["loop"].truth();
+            act.speed = t["speed"].number(act.speed);
+            act.fade = t["fade"].number(act.fade);
+            act.walk = t["walk"].number(act.walk);
+            act.slide = t["slide"].vector();
+            act.aim = t["aim"].number(act.aim);
+            act.travel = t["travel"].number(act.travel);
+            if (!t["turn"].none()) {
+                act.turnTo = glm::radians(t["turn"].number());
+            }
+            if (!sight.third && !unit.acting() && !act.over) {
+                unit.warp(glm::radians(player.yaw)); // it stood idle while nobody saw it
+            }
+            const bool ok = unit.act(act, *an);
+            if (!ok) {
+                FORGE_WARN("body.play: no clip '{}'", act.clip);
+            }
+            return ok;
+        });
+        script.expose("body.stop", [&](const Args& a) -> Value {
+            if (auto* an = unitAnimator()) {
+                unit.stop(*an, a[0].number(0.18f));
+            }
+            return {};
+        });
+        script.expose("body.state", [&](const Args&) -> Value { // clip ("" = free), seconds into it
+            forge::Table t;
+            t.fields["clip"] = unit.clip();
+            t.fields["time"] = unit.clipTime();
+            t.fields["yaw"] = glm::degrees(unit.yaw());
+            auto* an = unitAnimator();
+            t.fields["over"] = an != nullptr && an->overPlaying();
+            return t;
+        });
+        script.expose("body.hit", [&](const Args& a) -> Value { // direction, strength
+            if (auto* an = unitAnimator()) {
+                unit.hit(a[0].vector(), a[1].number(1.0f), *an);
+            }
+            return {};
+        });
+        script.expose("body.bone", [&](const Args& a) -> Value {
+            auto* an = unitAnimator();
+            return an != nullptr ? Value(unit.bone(a[0].text(), *an)) : Value();
+        });
+        script.expose("body.hide", [&](const Args& a) -> Value {
+            sight.hideBody = a[0].truth(true);
+            return {};
+        });
+        script.expose("view.set", [&](const Args& a) -> Value { // "first" | "third"
+            const bool third = a[0].text() == "third";
+            if (third != sight.third) {
+                sight.third = third;
+                chase.cut();
+                unit.warp(glm::radians(player.yaw));
+            }
+            return {};
+        });
+        script.expose("view.get", [&](const Args&) -> Value { return sight.third ? "third" : "first"; });
+        script.expose("view.key", [&](const Args& a) -> Value { // may the player change it (V)?
+            sight.allowed = a[0].truth(true);
+            return {};
+        });
+        script.expose("view.mood", [&](const Args& a) -> Value { // {aims=, faces=, fights=}
+            const forge::Table& t = a[0].table();
+            sight.aims = t["aims"].truth();
+            sight.faces = t["faces"].truth();
+            sight.fights = t["fights"].truth();
+            sight.walk = std::clamp(t["walk"].number(1.0f), 0.0f, 2.0f);
+            return {};
+        });
+        script.expose("view.lock", [&](const Args& a) -> Value { // a point to keep in view, or nil
+            sight.lock = a[0].none() ? std::nullopt : std::optional<glm::vec3>(a[0].vector());
+            return {};
+        });
+        script.expose("view.kick", [&](const Args& a) -> Value {
+            chase.kick(a[0].vector());
+            return {};
+        });
+        script.expose("game.slow", [&](const Args& a) -> Value { // scale, real seconds
+            slow.scale = std::clamp(a[0].number(1.0f), 0.02f, 1.0f);
+            slow.left = std::clamp(a[1].number(), 0.0f, 1.0f);
+            return {};
+        });
+        script.expose("player.grab", [&](const Args& a) -> Value { // into the glove, wherever it is
+            const auto e = findByName(a[0].text());
+            const auto* b = scene.alive(e) ? scene.tryGet<BodyC>(e) : nullptr;
+            if (b == nullptr || !b->dynamic) {
+                return false;
+            }
+            player.held = b->id;
+            player.holding = true;
+            player.chargePress = false;
+            player.chargeTime = 0.0f;
+            audio.play("assets/sounds/grab.wav");
+            return true;
+        });
+        script.expose("hud.hull", [&](const Args& a) -> Value { // 0..1, how visible
+            hull.share = a[0].number(1.0f);
+            hull.alpha = std::clamp(a[1].number(), 0.0f, 1.0f);
+            return {};
+        });
+        script.expose("hud.tag", [&](const Args& a) -> Value { // a mark on somebody (world), or nil
+            hull.tag = a[0].none() ? std::nullopt : std::optional<glm::vec3>(a[0].vector());
+            return {};
+        });
+        script.expose("player.aims_at", [&](const Args&) -> Value { // what the glove would grab
+            const auto* n = scene.alive(aimEntity) ? scene.tryGet<Name>(aimEntity) : nullptr;
+            return n != nullptr ? n->value : std::string();
+        });
+        script.expose("player.thrown", [&](const Args&) -> Value { // body, charge 0..1, how many so far
+            forge::Table t;
+            t.fields["body"] = lastThrow.body;
+            t.fields["charge"] = lastThrow.charge;
+            t.fields["count"] = lastThrow.count;
+            return t;
+        });
+        // ---- Machines that walk (Mobs.hpp).
+        script.expose("mob.add", [&](const Args& a) -> Value { return mobs.add(a[0].text(), a[1].table()); });
+        script.expose("mob.remove", [&](const Args& a) -> Value {
+            if (a.size() == 0) {
+                mobs.clear();
+            } else {
+                mobs.remove(a[0].text());
+            }
+            return {};
+        });
+        script.expose("mob.go", [&](const Args& a) -> Value { return mobs.go(a[0].text(), a[1].vector()), Value(); });
+        script.expose("mob.face", [&](const Args& a) -> Value { // name, yaw in degrees (0 = +z) or nil
+            mobs.face(a[0].text(), a[1].none() ? std::nullopt : std::optional<float>(a[1].number()));
+            return {};
+        });
+        script.expose("mob.shove", [&](const Args& a) -> Value { return mobs.shove(a[0].text(), a[1].vector()), Value(); });
+        script.expose("mob.leap", [&](const Args& a) -> Value { return mobs.leap(a[0].text(), a[1].vector()), Value(); });
+        script.expose("mob.crouch", [&](const Args& a) -> Value { return mobs.crouch(a[0].text(), a[1].number()), Value(); });
+        script.expose("mob.warp", [&](const Args& a) -> Value { return mobs.warp(a[0].text(), a[1].vector(), a[2].number()), Value(); });
+        script.expose("mob.state", [&](const Args& a) -> Value { return mobs.state(a[0].text()); });
+        script.expose("mob.events", [&](const Args&) -> Value { // since the last call
+            forge::Table out;
+            for (const sandbox::Mobs::Event& e : mobs.takeEvents()) {
+                forge::Table t;
+                t.fields = {{"kind", e.kind}, {"mob", e.mob},     {"at", e.at},
+                            {"way", e.way},   {"force", e.force}, {"body", e.body}};
+                if (const auto it = bodyToEntity.find(e.body); it != bodyToEntity.end()) {
+                    t.fields["thing"] = scene.get<Name>(it->second).value;
+                }
+                out.list.emplace_back(std::move(t));
+            }
+            return out;
+        });
+        // A machine comes apart: pieces, each a loose body where its node was.
+        // name, { {node=, model=, half=vec3, density=, name=} ... }, push (world), spin
+        script.expose("mob.burst", [&](const Args& a) -> Value {
+            const auto e = findByName(a[0].text());
+            const auto* c = scene.alive(e) ? scene.tryGet<AnimatorC>(e) : nullptr;
+            forge::Table names;
+            if (c == nullptr) {
+                return names;
+            }
+            const glm::mat4 at = trs(scene.get<TransformC>(e));
+            const glm::vec3 push = a[2].vector();
+            int n = 0;
+            for (const Value& v : a[1].table().list) {
+                const forge::Table& t = v.table();
+                const auto model = modelByName.find(t["model"].text());
+                const int32_t node = c->animator.node(t["node"].text());
+                if (model == modelByName.end() || node < 0) {
+                    continue;
+                }
+                const glm::mat4 where = at * c->animator.nodeTransform(node);
+                forge::BoxDesc desc;
+                desc.halfExtents = t["half"].vector(glm::vec3(0.1f));
+                desc.position = glm::vec3(where * glm::vec4(t["offset"].vector(), 1.0f));
+                desc.type = forge::BodyType::Dynamic;
+                desc.density = t["density"].number(900.0f);
+                desc.restitution = 0.25f;
+                desc.friction = 0.7f;
+                desc.rotation = glm::normalize(glm::quat_cast(
+                    glm::mat3(glm::normalize(glm::vec3(where[0])), glm::normalize(glm::vec3(where[1])),
+                              glm::normalize(glm::vec3(where[2])))));
+                const std::string name = t["name"].text(a[0].text() + " piece " + std::to_string(++n));
+                const auto piece = spawnEntity(name, desc.position, glm::vec3(1.0f), model->second,
+                                               surfaceOf(""), glm::vec3(0.0f), false);
+                const auto body = physics.addBox(desc);
+                scene.emplace<BodyC>(piece, BodyC{body, true, false});
+                bodyToEntity[body.value] = piece;
+                // Everyone flies its own way: out from the middle, and tumbling.
+                const float k = 0.7f + 0.6f * std::fmod(static_cast<float>(n) * 0.618f, 1.0f);
+                const glm::vec3 out = desc.position - glm::vec3(at * glm::vec4(0, 0.4f, 0, 1));
+                physics.setLinearVelocity(body, push * k + out * 3.0f + glm::vec3(0, 1.6f * k, 0));
+                physics.setAngularVelocity(body, glm::vec3(std::sin(n * 2.4f), std::cos(n * 1.7f),
+                                                           std::sin(n * 4.1f)) * (5.0f * k));
+                names.list.emplace_back(name);
+            }
+            return names;
+        });
+        script.expose("anim.knock", [&](const Args& a) -> Value { // entity, node, push (model space)
+            const auto e = findByName(a[0].text());
+            if (auto* c = scene.alive(e) ? scene.tryGet<AnimatorC>(e) : nullptr) {
+                c->animator.knock(c->animator.node(a[1].text()), a[2].vector());
+            }
+            return {};
+        });
+        script.expose("anim.bone", [&](const Args& a) -> Value { // entity, node: where in the world
+            const auto e = findByName(a[0].text());
+            const auto* c = scene.alive(e) ? scene.tryGet<AnimatorC>(e) : nullptr;
+            const int32_t node = c != nullptr ? c->animator.node(a[1].text()) : -1;
+            return node < 0 ? Value()
+                            : Value(glm::vec3(trs(scene.get<TransformC>(e)) *
+                                              c->animator.nodeTransform(node)[3]));
+        });
+        script.expose("physics.sphere", [&](const Args& a) -> Value { // from, dir, radius, far -> distance, or nil
+            const auto hit = physics.sphereCast(a[0].vector(), glm::normalize(a[1].vector()),
+                                                a[2].number(0.2f), a[3].number(1.0f));
+            return hit ? Value(hit->distance) : Value();
+        });
+        script.expose("physics.surface", [&](const Args& a) -> Value { // from, dir, far -> {at, normal, name}
+            const glm::vec3 dir = glm::normalize(a[1].vector());
+            const auto hit = physics.raycastSurface(a[0].vector(), dir, a[2].number(1.0f), a[3].truth(true));
+            if (!hit) {
+                return {};
+            }
+            forge::Table t;
+            t.fields["at"] = a[0].vector() + dir * hit->distance;
+            t.fields["normal"] = hit->normal;
+            const auto it = bodyToEntity.find(hit->body.value);
+            t.fields["name"] = it != bodyToEntity.end() ? scene.get<Name>(it->second).value : std::string();
+            return t;
+        });
         script.onSetPlayerYaw = [&](float yawDeg, float pitchDeg) {
             player.yaw = yawDeg;
             player.pitch = std::clamp(pitchDeg, -89.0f, 89.0f);
@@ -2106,7 +2417,9 @@ int main() {
             // Clamp: a hitch (window drag, breakpoint) must not hand gameplay a
             // multi-second step — timers and springs explode on those.
             const float dtRaw = std::chrono::duration<float>(now - lastTime).count();
-            const float dt = std::min(pacer.smooth(dtRaw, vsynced), 0.1f);
+            const float dtReal = std::min(pacer.smooth(dtRaw, vsynced), 0.1f);
+            const float dt = slow.left > 0.0f ? dtReal * slow.scale : dtReal;
+            slow.left = std::max(slow.left - dtReal, 0.0f);
             lastTime = now;
 
             forge::Camera camera{};
@@ -2124,6 +2437,25 @@ int main() {
                     player.pitch = std::clamp(
                         player.pitch - static_cast<float>(input.mouseDeltaY()) * sens * ySign,
                         -89.0f, 89.0f);
+                }
+                if (simRun && sight.allowed && input.wasKeyPressed(forge::Key::V) && !cinema.shot) {
+                    sight.third = !sight.third;
+                    chase.cut();
+                    unit.warp(glm::radians(player.yaw));
+                }
+                if (simRun && sight.lock) { // the look follows, the mouse can still pull at it
+                    const glm::vec3 to = *sight.lock - physics.characterPosition() -
+                                         glm::vec3(0.0f, 0.65f, 0.0f);
+                    const float level = std::sqrt(to.x * to.x + to.z * to.z);
+                    if (level > 0.3f) {
+                        const float by = 1.0f - std::exp2(-dtReal / 0.07f);
+                        const float yaw = glm::degrees(std::atan2(to.x, -to.z));
+                        const float pitch = std::clamp(
+                            glm::degrees(std::atan2(to.y, level)) - (sight.third ? 7.0f : 0.0f),
+                            -50.0f, 40.0f);
+                        player.yaw += std::remainder(yaw - player.yaw, 360.0f) * by;
+                        player.pitch += (pitch - player.pitch) * by;
+                    }
                 }
                 const float py = glm::radians(player.yaw);
                 const float pp = glm::radians(player.pitch);
@@ -2173,8 +2505,28 @@ int main() {
                         player.jumpBuffer = std::max(player.jumpBuffer - dt, 0.0f);
                     }
                     const auto moveStart = PerfClock::now();
-                    const bool jumpedNow =
-                        physics.moveCharacter(move * speed, player.jumpBuffer > 0.0f, dt, jumpHeld);
+                    // Seen from outside the body needs a moment to get going and to stop; an
+                    // action (forge.body.*) slows the walk and moves us by its own way.
+                    glm::vec3 stride = move * (speed * sight.walk);
+                    if (sight.third) {
+                        const glm::vec3 missing = stride * unit.walk() - sight.pace;
+                        const float far = glm::length(missing);
+                        const float grip = !physics.characterGrounded() ? 14.0f
+                                           : glm::dot(missing, sight.pace) < 0.0f ? 30.0f
+                                                                                 : 21.0f;
+                        sight.pace += far > grip * dt ? missing * (grip * dt / far) : missing;
+                        stride = sight.pace;
+                    } else if (unit.acting()) {
+                        stride *= unit.walk();
+                    } else {
+                        sight.pace = stride;
+                    }
+                    if (sight.third || unit.acting()) {
+                        physics.pushCharacter(unit.push());
+                    }
+                    const bool canJump = !unit.acting() || unit.walk() > 0.5f;
+                    const bool jumpedNow = physics.moveCharacter(
+                        stride, canJump && player.jumpBuffer > 0.0f, dt, jumpHeld);
                     physicsMsFrame += msSince(moveStart);
                     if (jumpedNow) {
                         player.jumpBuffer = 0.0f;
@@ -2186,7 +2538,12 @@ int main() {
                     // landing answers in proportion to the fall: louder thud,
                     // deeper camera dip.
                     const bool grounded = physics.characterGrounded();
+                    sight.landing = 0.0f;
                     if (grounded && !player.wasGrounded) {
+                        sight.landing = player.fallSpeed;
+                        if (player.fallSpeed > 5.0f) {
+                            chase.kick({0.0f, -0.13f * std::min(player.fallSpeed, 16.0f), 0.0f});
+                        }
                         const float hit = std::clamp(player.fallSpeed / 13.0f, 0.0f, 1.0f);
                         if (hit > 0.12f) {
                             audio.play("assets/sounds/land.wav", 0.45f + 0.55f * hit,
@@ -2201,7 +2558,13 @@ int main() {
                     }
                     player.wasGrounded = grounded;
                     const bool stepping = grounded && move != glm::vec3(0.0f);
-                    if (stepping) {
+                    if (sight.third) { // in step with the feet one sees
+                        if (unit.stepsTaken() > 0 && grounded) {
+                            const float jitter =
+                                0.94f + 0.12f * std::fmod(shakeClock * 7.31f, 1.0f);
+                            audio.play("assets/sounds/step.wav", sprint ? 0.9f : 0.65f, jitter);
+                        }
+                    } else if (stepping) {
                         player.stepTimer -= dt * (speed > 5.0f ? 1.5f : 1.0f);
                         if (player.stepTimer <= 0.0f) {
                             // +-6% pitch per step: no machine-gun footsteps.
@@ -2230,6 +2593,34 @@ int main() {
                     player.armLag += (drift - player.armLag) * std::min(dt * 12.0f, 1.0f);
                     cameraShake *= std::exp(-dt * 7.0f);
                     shakeClock += dt;
+
+                    if (sight.third || unit.acting()) {
+                        if (auto* a = scene.alive(unitEntity) ? scene.tryGet<AnimatorC>(unitEntity)
+                                                              : nullptr) {
+                            sandbox::BodyInput in;
+                            in.dt = dt;
+                            in.feet = physics.characterPosition() - glm::vec3(0.0f, 0.9f, 0.0f);
+                            in.velocity = physics.characterVelocity();
+                            if (unit.acting()) { // its own way is no walk
+                                in.velocity -= unit.push();
+                            }
+                            in.grounded = grounded;
+                            in.jumped = jumpedNow;
+                            in.landing = sight.landing;
+                            in.lookYaw = py;
+                            in.lookPitch = pp;
+                            in.faces = sight.aims || sight.faces || sight.lock.has_value() ||
+                                       player.holding;
+                            in.carries = player.holding;
+                            if (player.holding) {
+                                in.carried = glm::vec3(physics.renderTransform(player.held)[3]);
+                            }
+                            unit.update(in, a->animator);
+                            auto& ut = scene.get<TransformC>(unitEntity);
+                            ut.position = in.feet;
+                            ut.eulerDeg = {0.0f, unit.modelYawDeg(), 0.0f};
+                        }
+                    }
                 }
 
                 // Head bob + landing dip + shake: the camera has a body now.
@@ -2247,19 +2638,46 @@ int main() {
                 camera.target = eye + look;
                 camera.fovYDegrees = 60.0f + 5.0f * sprintLean; // sprint opens the lens
                 audio.setListener(eye, right);
+                // Where grabbing, throwing and pointing start: the eye, or in third person the
+                // point on the crosshair's ray that is as far off as the body.
+                glm::vec3 aimFrom = eye;
+                if (sight.third) {
+                    if (simRun) {
+                        chase.update({.dt = dtReal,
+                                      .head = physics.characterPosition() + glm::vec3(0, 0.62f, 0),
+                                      .look = look,
+                                      .velocity = physics.characterVelocity(),
+                                      .sprint = sprintLean,
+                                      .aims = sight.aims || player.holding,
+                                      .fights = sight.fights},
+                                     chaseView);
+                    }
+                    camera.position = chaseView.position;
+                    camera.target = chaseView.position + look;
+                    camera.fovYDegrees = chaseView.fovYDegrees;
+                    if (cameraShake > 0.002f) {
+                        camera.position += right * (std::sin(shakeClock * 71.0f) * 0.02f * cameraShake);
+                        camera.position.y += std::sin(shakeClock * 93.0f + 1.3f) * 0.02f * cameraShake;
+                    }
+                    aimFrom = camera.position + look * chase.boom();
+                }
+                if (auto* um = scene.alive(unitEntity) ? scene.tryGet<MeshRendererC>(unitEntity)
+                                                       : nullptr) {
+                    um->hidden = !sight.third || sight.hideBody || chase.boom() < 0.62f;
+                }
                 if (cinema.shot) {
                     camera.position = cinema.eye;
                     camera.target = cinema.target;
                     camera.fovYDegrees = cinema.fov;
                 }
-                camEye = eye; // script-visible aim ray (forge.player.look)
+                camEye = aimFrom; // script-visible aim ray (forge.player.look)
                 camLook = look;
 
                 // QoL (week 7): light up the crosshair when the glove WOULD
                 // grab — same raycast + dynamic-body test the click uses.
                 aimEntity = forge::ecs::kNullEntity;
                 if (simRun && !player.holding) {
-                    if (const auto hit = physics.raycast(eye, look, 3.5f)) {
+                    if (const auto hit = physics.raycast(aimFrom, look, 3.5f)) {
                         const auto it = bodyToEntity.find(hit->body.value);
                         auto* bc =
                             it != bodyToEntity.end() ? scene.tryGet<BodyC>(it->second) : nullptr;
@@ -2278,7 +2696,7 @@ int main() {
                     if (player.holding) { // charge-press: throw arms on release
                         player.chargePress = true;
                         player.chargeTime = 0.0f;
-                    } else if (const auto hit = physics.raycast(eye, look, 3.5f)) {
+                    } else if (const auto hit = physics.raycast(aimFrom, look, 3.5f)) {
                         const auto it = bodyToEntity.find(hit->body.value);
                         auto* bc =
                             it != bodyToEntity.end() ? scene.tryGet<BodyC>(it->second) : nullptr;
@@ -2317,13 +2735,21 @@ int main() {
                         const float sx = scene.get<TransformC>(itH->second).scale.x;
                         massFactor = std::clamp(0.5f / std::max(sx, 0.01f), 0.55f, 1.0f);
                     }
-                    physics.setLinearVelocity(player.held, look * (player.throwSpeed * massFactor));
+                    glm::vec3 way = look;
+                    if (sight.third) { // to what the crosshair is on, from where the thing is
+                        const auto on = physics.raycast(aimFrom, look, 60.0f, true);
+                        const glm::vec3 at = aimFrom + look * (on ? on->distance : 60.0f);
+                        way = glm::normalize(
+                            at - glm::vec3(physics.bodyTransform(player.held)[3]));
+                    }
+                    physics.setLinearVelocity(player.held, way * (player.throwSpeed * massFactor));
+                    lastThrow = {player.held.value, charge01, ++lastThrow.count};
                     player.holding = false;
                     player.chargePress = false;
                     player.chargeTime = 0.0f;
                     player.throwSpeed = 11.0f; // failsafe: next tap is legacy
                     audio.play("assets/sounds/throw.wav", 0.7f + 0.5f * charge01);
-                    sparks.burst(eye + look * 1.2f, 12 + static_cast<int>(20.0f * charge01));
+                    sparks.burst(sight.third ? glm::vec3(physics.bodyTransform(player.held)[3]) : eye + look * 1.2f, 12 + static_cast<int>(20.0f * charge01));
                     gloveClip = &gloveThrowClip; // viewmodel punches with it
                     gloveClipTime = 0.0f;
                     gloveClipAmp = 0.5f + 1.1f * charge01; // tap nudges, full charge kicks
@@ -2340,7 +2766,10 @@ int main() {
                     // Velocity spring: mass-independent, fights gravity for
                     // free, and held objects PUSH against obstacles instead
                     // of teleporting through them — that is the whole trick.
-                    const glm::vec3 target = eye + look * 1.9f;
+                    const glm::vec3 target =
+                        sight.third ? physics.characterPosition() + glm::vec3(0.0f, 0.42f, 0.0f) +
+                                         right * 0.34f + look * 1.35f
+                                   : eye + look * 1.9f;
                     const glm::vec3 at = glm::vec3(physics.bodyTransform(player.held)[3]);
                     glm::vec3 springVel = (target - at) * 12.0f;
                     const float springLen = glm::length(springVel);
@@ -2422,7 +2851,7 @@ int main() {
                     auto& gt = scene.get<TransformC>(gloveEntity);
                     gt.position = eye + right * off.x + upv * off.y + look * off.z;
                     cinema.on = cinema.shot;
-                    if (cinema.shot) { // nobody holds this camera
+                    if (cinema.shot || sight.third) { // nobody holds this camera
                         gt.position = glm::vec3(0.0f, -1000.0f, 0.0f);
                         cinema.shot = false;
                     }
@@ -2510,6 +2939,26 @@ int main() {
                         gameUi.crosshair(draw, center, 6.0f, IM_COL32(255, 220, 120, 240), 2.5f);
                     } else {
                         gameUi.crosshair(draw, center, 4.0f, IM_COL32(255, 255, 255, 215), 1.4f);
+                    }
+                    if (hull.alpha > 0.01f && !bare) {
+                        hull.shown += (hull.share - hull.shown) * std::min(dtReal * 3.0f, 1.0f);
+                        gameUi.hullArc(draw, center, hull.share, std::max(hull.shown, hull.share),
+                                       hull.alpha);
+                    } else {
+                        hull.shown = hull.share;
+                    }
+                    if (hull.tag && !bare) {
+                        const glm::vec3 to = *hull.tag - camera.position;
+                        const glm::vec3 f = glm::normalize(camera.target - camera.position);
+                        const float depth = glm::dot(to, f);
+                        if (depth > 0.2f) {
+                            const glm::vec3 r = glm::normalize(glm::cross(f, glm::vec3(0, 1, 0)));
+                            const glm::vec3 u = glm::cross(r, f);
+                            const float k = 0.5f * io.DisplaySize.y /
+                                            (std::tan(glm::radians(camera.fovYDegrees) * 0.5f) * depth);
+                            gameUi.lockMark(draw, {center.x + glm::dot(to, r) * k,
+                                                   center.y - glm::dot(to, u) * k});
+                        }
                     }
                     // Per-room objective hint (scene.lua sets it), top-centred.
                     float hintEnd = 48.0f;
@@ -3022,6 +3471,16 @@ int main() {
                         if (!setup) {
                             row("Back", toOptions);
                         }
+                    } else if (menuScreen == MenuScreen::Places) {
+                        // What is being built, open to try out; nothing here is saved.
+                        for (const Value& place : script.call("PLACES").table().list) {
+                            const std::string id = place.table()["id"].text();
+                            row(place.table()["name"].text(), [&, id]() {
+                                startPlaying();
+                                script.call("PLACE_OPEN", {Value(id)});
+                            });
+                        }
+                        back();
                     } else if (gameState == GameState::Title) {
                         if (newest >= 0) {
                             row("Continue",
@@ -3035,6 +3494,7 @@ int main() {
                         }
                         row("New Game", newGame);
                         row("Load Game", [&]() { openMenu(MenuScreen::Load); });
+                        row("Test Places", [&]() { openMenu(MenuScreen::Places); });
                         row("Settings", [&]() { openMenu(MenuScreen::Options); });
                         row("Quit", [&]() { window.requestClose(); });
                     } else if (gameState == GameState::Paused) {
@@ -3427,8 +3887,13 @@ int main() {
             // Skeletal animation advances with the sim (frozen behind menus),
             // after the script had its say this frame.
             if (simRun) {
+                mobs.update(dt, physics.characterPosition() - glm::vec3(0.0f, 0.9f, 0.0f));
                 scene.each<AnimatorC>(
-                    [&](forge::ecs::Entity, AnimatorC& a) { a.animator.update(dt); });
+                    [&](forge::ecs::Entity e, AnimatorC& a) {
+                        if (e != unitEntity) { // the player's own goes with their steps
+                            a.animator.update(dt);
+                        }
+                    });
             }
 
             // (FORGE_RELOAD=0: not in test runs, or an edit meanwhile restarts the scripts)
@@ -3516,7 +3981,7 @@ int main() {
                                          casterReach;
                 scene.each<TransformC, MeshRendererC>([&](forge::ecs::Entity e, TransformC& t,
                                                           MeshRendererC& mr) {
-                    if (mr.model >= models.size()) {
+                    if (mr.hidden || mr.model >= models.size()) {
                         return;
                     }
                     const forge::Model& m = models[mr.model];

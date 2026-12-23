@@ -213,7 +213,7 @@ local LASTS = 0.30
 local function updateBurst(dt, pp)
     burst.cool = burst.cool - dt
     if forge.player.grounded() and burst.t > LASTS then burst.air = false end
-    if forge.input.pressed("c") then C.dash() end
+    if forge.input.pressed("c") and not (COMBAT and COMBAT.owns()) then C.dash() end
     if burst.t <= LASTS then
         burst.t = burst.t + dt
         local k = 1 - 0.35 * burst.t / LASTS

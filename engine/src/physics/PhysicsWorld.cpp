@@ -14,14 +14,18 @@
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -137,7 +141,7 @@ PhysicsWorld::PhysicsWorld() : m_impl(std::make_unique<Impl>()) {
 
     m_impl->system = std::make_unique<JPH::PhysicsSystem>();
     // Capacities sized for the demo era; these are hard caps, revisit at P10.
-    m_impl->system->Init(1024, 0, 1024, 1024, m_impl->broadPhaseLayers, m_impl->objectVsBroadPhase,
+    m_impl->system->Init(16384, 0, 16384, 4096, m_impl->broadPhaseLayers, m_impl->objectVsBroadPhase,
                          m_impl->objectPairFilter);
 
     FORGE_INFO("physics: Jolt up, {} workers, gravity ({:.1f}, {:.1f}, {:.1f})", workers,
@@ -182,7 +186,10 @@ BodyId PhysicsWorld::addBox(const BoxDesc& desc) {
         new JPH::BoxShape(JPH::Vec3(halfExtents.x, halfExtents.y, halfExtents.z), convexRadius);
     shape->SetDensity(desc.density);
     const JPH::Quat rotation =
-        desc.yawDeg != 0.0f
+        desc.rotation ? JPH::Quat(desc.rotation->x, desc.rotation->y, desc.rotation->z,
+                                  desc.rotation->w)
+                            .Normalized()
+        : desc.yawDeg != 0.0f
             ? JPH::Quat::sRotation(JPH::Vec3::sAxisY(), JPH::DegreesToRadians(desc.yawDeg))
             : JPH::Quat::sIdentity();
     JPH::BodyCreationSettings settings(
@@ -392,11 +399,13 @@ void PhysicsWorld::setLinearVelocity(BodyId id, const glm::vec3& velocity) {
 }
 
 namespace {
-// Static + kinematic only: the level, not the loose props in it.
+// Walkers (addWalker) wear this as their user data; everything else has 0.
+constexpr JPH::uint64 kGhostWalker = 0x57414C4Bu;
+// Static + kinematic only: the level, not the loose props in it, nor who walks there.
 class IgnoreDynamicFilter final : public JPH::BodyFilter {
 public:
     [[nodiscard]] bool ShouldCollideLocked(const JPH::Body& body) const override {
-        return !body.IsDynamic();
+        return !body.IsDynamic() && body.GetUserData() != kGhostWalker;
     }
 };
 } // namespace
@@ -416,6 +425,118 @@ std::optional<PhysicsWorld::RaycastHit> PhysicsWorld::raycast(const glm::vec3& o
                           hit.mFraction * maxDistance};
     }
     return std::nullopt;
+}
+
+std::optional<PhysicsWorld::RaycastHit>
+PhysicsWorld::raycastSurface(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+                             bool ignoreDynamic) const {
+    const JPH::RRayCast ray{JPH::RVec3(origin.x, origin.y, origin.z),
+                            JPH::Vec3(direction.x, direction.y, direction.z) * maxDistance};
+    JPH::RayCastResult hit;
+    const IgnoreDynamicFilter staticOnly;
+    const JPH::BodyFilter anyBody;
+    if (!m_impl->system->GetNarrowPhaseQuery().CastRay(
+            ray, hit, {}, {}, ignoreDynamic ? staticOnly : anyBody)) {
+        return std::nullopt;
+    }
+    RaycastHit out{BodyId{hit.mBodyID.GetIndexAndSequenceNumber()}, hit.mFraction * maxDistance};
+    const JPH::BodyLockRead lock(m_impl->system->GetBodyLockInterface(), hit.mBodyID);
+    if (lock.Succeeded()) {
+        const JPH::Vec3 n = lock.GetBody().GetWorldSpaceSurfaceNormal(
+            hit.mSubShapeID2, ray.GetPointOnRay(hit.mFraction));
+        out.normal = {n.GetX(), n.GetY(), n.GetZ()};
+    }
+    return out;
+}
+
+std::optional<PhysicsWorld::RaycastHit>
+PhysicsWorld::sphereCast(const glm::vec3& origin, const glm::vec3& direction, float radius,
+                         float maxDistance, bool ignoreDynamic) const {
+    const JPH::SphereShape ball(radius);
+    const JPH::RShapeCast cast(
+        &ball, JPH::Vec3::sReplicate(1.0f),
+        JPH::RMat44::sTranslation(JPH::RVec3(origin.x, origin.y, origin.z)),
+        JPH::Vec3(direction.x, direction.y, direction.z) * maxDistance);
+    JPH::ShapeCastSettings settings;
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    const IgnoreDynamicFilter staticOnly;
+    const JPH::BodyFilter anyBody;
+    m_impl->system->GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), collector,
+                                                    {}, {}, ignoreDynamic ? staticOnly : anyBody);
+    if (!collector.HadHit()) {
+        return std::nullopt;
+    }
+    const JPH::ShapeCastResult& hit = collector.mHit;
+    RaycastHit out{BodyId{hit.mBodyID2.GetIndexAndSequenceNumber()}, hit.mFraction * maxDistance};
+    const JPH::Vec3 n = -hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY());
+    out.normal = {n.GetX(), n.GetY(), n.GetZ()};
+    return out;
+}
+
+BodyId PhysicsWorld::addWalker(const glm::vec3& center, float radius, float cylinderHalfHeight,
+                               bool ghost) {
+    JPH::BodyCreationSettings settings(new JPH::CapsuleShape(cylinderHalfHeight, radius),
+                                       JPH::RVec3(center.x, center.y, center.z),
+                                       JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic,
+                                       layers::kMoving);
+    settings.mFriction = 0.2f;
+    settings.mUserData = ghost ? kGhostWalker : 0;
+    const JPH::BodyID id = m_impl->system->GetBodyInterface().CreateAndAddBody(
+        settings, JPH::EActivation::Activate);
+    return {id.GetIndexAndSequenceNumber()};
+}
+
+BodyId PhysicsWorld::addHeightField(const std::vector<float>& heights, uint32_t count, float cell,
+                                    const glm::vec3& corner, float friction) {
+    std::vector<float> samples(heights);
+    for (float& h : samples) {
+        if (h <= kNoGround) {
+            h = JPH::HeightFieldShapeConstants::cNoCollisionValue;
+        }
+    }
+    JPH::HeightFieldShapeSettings shape(samples.data(), JPH::Vec3(corner.x, corner.y, corner.z),
+                                        JPH::Vec3(cell, 1.0f, cell), count);
+    shape.mBlockSize = 4;
+    shape.mBitsPerSample = 8; // of a block's own range: millimetres
+    // Edges between nearly level triangles do not trip a sliding foot or crate.
+    shape.mActiveEdgeCosThresholdAngle = 0.985f;
+    const JPH::ShapeSettings::ShapeResult made = shape.Create();
+    if (made.HasError()) {
+        FORGE_ERROR("physics: height field: {}", made.GetError().c_str());
+        return {};
+    }
+    JPH::BodyCreationSettings settings(made.Get(), JPH::RVec3::sZero(), JPH::Quat::sIdentity(),
+                                       JPH::EMotionType::Static, layers::kNonMoving);
+    settings.mFriction = friction;
+    const JPH::BodyID id = m_impl->system->GetBodyInterface().CreateAndAddBody(
+        settings, JPH::EActivation::DontActivate);
+    return {id.GetIndexAndSequenceNumber()};
+}
+
+std::vector<BodyId> PhysicsWorld::fastBodiesNear(const glm::vec3& center, float radius,
+                                                 float speed) const {
+    std::vector<BodyId> out;
+    for (const BodyId id : overlapBox(center, glm::vec3(radius))) {
+        const glm::vec3 v = linearVelocity(id);
+        if (glm::dot(v, v) > speed * speed) {
+            out.push_back(id);
+        }
+    }
+    return out;
+}
+
+float PhysicsWorld::mass(BodyId id) const {
+    const JPH::BodyLockRead lock(m_impl->system->GetBodyLockInterface(), JPH::BodyID(id.value));
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) {
+        return 0.0f;
+    }
+    const float inverse = lock.GetBody().GetMotionProperties()->GetInverseMass();
+    return inverse > 0.0f ? 1.0f / inverse : 0.0f;
+}
+
+void PhysicsWorld::setAngularVelocity(BodyId id, const glm::vec3& w) {
+    m_impl->system->GetBodyInterface().SetAngularVelocity(JPH::BodyID(id.value),
+                                                          JPH::Vec3(w.x, w.y, w.z));
 }
 
 glm::vec3 PhysicsWorld::linearVelocity(BodyId id) const {

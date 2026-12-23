@@ -16,13 +16,13 @@ EXE="$(realpath "${FORGE_EXE:-build/debug/bin/forge_sandbox.exe}")"
 [ -x "$EXE" ] || { echo "gate: no exe at $EXE (run tools/dev/build.bat)"; exit 2; }
 JOBS="${FORGE_GATE_JOBS:-4}"
 SUITES=("$@")
-[ ${#SUITES[@]} -gt 0 ] || SUITES=(all surface spillway mesh ending deaths pack book)
+[ ${#SUITES[@]} -gt 0 ] || SUITES=(all surface spillway mesh ending deaths pack book combat)
 
 # One cache of encoded textures for every run folder (ADR-038).
 export FORGE_TEXCACHE="${FORGE_TEXCACHE:-$(cygpath -am "$ROOT/build/_texcache")}"
 
-declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29 [pack]=38 [book]=22)
-declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120 [ending]=240 [deaths]=200 [pack]=200 [book]=120) # seconds
+declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29 [pack]=38 [book]=22 [combat]=17)
+declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120 [ending]=240 [deaths]=200 [pack]=200 [book]=120 [combat]=120) # seconds
 declare -A PID START ENDED OUTCOME
 
 # Vulkan may list only the integrated GPU on a hybrid laptop with a stale
@@ -91,6 +91,8 @@ while [ ${#queue[@]} -gt 0 ] || [ ${#running[@]} -gt 0 ]; do
         log="$ROOT/build/_run/$s/run.log"
         if grep -aq 'T> DONE' "$log" 2>/dev/null; then
             OUTCOME[$s]=done
+        elif grep -aq 'script onUpdate (hook disabled' "$log" 2>/dev/null; then
+            OUTCOME[$s]="script error" # nothing more will come
         elif ! alive "$s"; then
             OUTCOME[$s]=exited
         elif [ $((SECONDS - START[$s])) -ge "${LIMIT[$s]}" ]; then

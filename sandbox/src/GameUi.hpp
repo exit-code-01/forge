@@ -30,6 +30,11 @@ public:
     // ---- HUD
     void crosshair(ImDrawList* draw, ImVec2 centre, float radius, ImU32 colour,
                    float thickness) const;
+    // How whole the player is: a thin arc round the crosshair, no number. `was`: what was lost
+    // just now fades behind it.
+    void hullArc(ImDrawList* draw, ImVec2 center, float share, float was, float alpha) const;
+    // Four small corners round whom the look is locked on.
+    void lockMark(ImDrawList* draw, ImVec2 at) const;
     // Top centre: the room's objective, in two lines if it is wider than maxWidth;
     // returns where it ends.
     float hint(ImDrawList* draw, float centreX, float y, float maxWidth,
