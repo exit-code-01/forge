@@ -13,7 +13,7 @@ fir_sapling_twigs_alpha_1k.png.
 
 Origin is bottom centre, engine +Y up, engine +Z = Blender -Y. Import scale is 1.
 Hard-surface models and tree trunks use pbr_* / emit_* names (engine material library).
-The terrain names (srf_terr_*, spl_dam_face) are re-shaded from assets/models: normals only, the
+spl_dam_face is re-shaded from assets/models: normals only, the
 collider triangles stay bit-identical.
 """
 import json
@@ -43,6 +43,7 @@ kit.MATS.update({
     "pbr_painted_metal.oxide": ((0.34, 0.11, 0.07), 0.6, 0.15, 1.7, None),
     DAM: ((0.78, 0.77, 0.73), 0.9, 0.0, 2.5, None),
     "pbr_bark": ((0.30, 0.23, 0.17), 0.95, 0.0, 1.0, None),
+    "srf_lamp_blue": ((0.10, 0.28, 1.0), 0.4, 0.0, 1.0, (0.1, 0.35, 1.0)),
     "emit_warm": ((1.0, 0.86, 0.66), 0.4, 0.0, 1.0, (1.0, 0.62, 0.28)),
 })
 
@@ -1903,6 +1904,180 @@ def tower():  # the relay tower over surface.lua's leg, deck and mast boxes: 3.6
     return p.build()
 
 
+def bars(p, items, mat):
+    """Many square bars (a, b, width, height) as one mesh: gratings."""
+    verts, faces = [], []
+    for a, b, w, h in items:
+        a, b = Vector(a), Vector(b)
+        d = (b - a).normalized()
+        u = Vector((-d.y, d.x, 0)) * w / 2
+        k, up = len(verts), Vector((0, 0, h / 2))
+        for q in (a, b):
+            verts += [q - u - up, q + u - up, q + u + up, q - u + up]
+        faces += [(k, k + 1, k + 2, k + 3), (k + 7, k + 6, k + 5, k + 4)]
+        faces += [(k + i, k + 4 + i, k + 4 + (i + 1) % 4, k + (i + 1) % 4) for i in range(4)]
+    return p.mesh(verts, faces, mat)
+
+
+def bridge_section(name, L, half, tip):
+    """One telescoping half of the ravine bridge: a pony truss on either side of a grating deck.
+    Origin: middle of the section, on top of the deck; it runs along x, the free end is +x."""
+    p = Prop(name)
+    n = 5
+    bay = L / n
+    low, high = -0.52, 1.03 if tip else 1.10
+    for s in (-1, 1):
+        y = s * half
+        p.box((0, y, low), (L, 0.11, 0.15), PAINT, 0.012, 1)
+        p.box((0, y, high), (L, 0.10, 0.09), PAINT, 0.016, 2)
+        p.box((0, y, -0.10), (L, 0.07, 0.20), PAINT, 0.008, 1)
+        p.box((0, y - s * 0.045, 0.075), (L, 0.012, 0.15), HAZ, 0.0)  # toe board
+        p.cyl((-L / 2, y - s * 0.03, 0.56), (L / 2, y - s * 0.03, 0.56), 0.018, STEEL, n=8)
+        for i in range(n + 1):
+            x = -L / 2 + min(max(i * bay, 0.06), L - 0.06)
+            p.beam((x, y, low), (x, y, high), 0.075, PAINT, 0.085)
+            for z, h in ((low + 0.05, 0.30), (high - 0.05, 0.24)):
+                p.box((x, y + s * 0.055, z), (0.34 if 0 < i < n else 0.22, 0.014, h), METAL, 0.0)
+                for bx in (-0.10, 0.0, 0.10):
+                    for bz in (-0.07, 0.07):
+                        p.cyl((x + bx * (1 if 0 < i < n else 0.6), y + s * 0.060, z + bz), (x + bx * (1 if 0 < i < n else 0.6), y + s * 0.074, z + bz), 0.014, STEEL, n=6)
+            if i < n:
+                a, b = -L / 2 + i * bay, -L / 2 + (i + 1) * bay
+                p.beam((a, y, low if i % 2 else high), (b, y, high if i % 2 else low), 0.055, PAINT, 0.055)
+    for i in range(n + 1):
+        x = -L / 2 + min(max(i * bay, 0.07), L - 0.07)
+        p.box((x, 0, -0.19), (0.10, 2 * half, 0.15), "pbr_painted_metal.oxide", 0.0)
+        if i < n:
+            a, b = x, x + bay * 0.96
+            p.beam((a, -half, low), (b, half, low), 0.05, METAL, 0.03)
+            p.beam((a, half, low), (b, -half, low), 0.05, METAL, 0.03)
+    for y in (-half * 0.5, 0, half * 0.5):
+        p.box((0, y, -0.075), (L, 0.05, 0.09), "pbr_painted_metal.oxide", 0.0)
+    w = half - 0.10
+    k = int(2 * w / 0.062)
+    items = [((-L / 2, -w + 2 * w * i / k, -0.016), (L / 2, -w + 2 * w * i / k, -0.016), 0.012, 0.032) for i in range(k + 1)]
+    m = int(L / 0.17)
+    items += [((-L / 2 + (i + 0.5) * L / m, -w, -0.008), (-L / 2 + (i + 0.5) * L / m, w, -0.008), 0.010, 0.012) for i in range(m)]
+    bars(p, items, STEEL)
+    if tip:
+        x = L / 2
+        p.box((x - 0.05, 0, -0.17), (0.10, 2 * half + 0.1, 0.34), PAINT, 0.012, 1)
+        p.box((x - 0.16, 0, 0.004), (0.30, 2 * half - 0.12, 0.010), HAZ, 0.0)  # the nose: hazard plate
+        p.box((x + 0.004, 0, -0.10), (0.010, 2 * half, 0.17), HAZ, 0.0)
+        for s in (-1, 1):
+            y = s * half
+            p.cyl((x - 0.02, s * half * 0.62, -0.26), (x + 0.05, s * half * 0.62, -0.26), 0.07, RUBBER, n=16, bevel=0.012, seg=1)
+            p.beam((x - 0.06, y, low), (x - 0.06, y, high + 0.12), 0.11, PAINT)
+            p.box((x - 0.06, y, high + 0.14), (0.15, 0.15, 0.03), DARK, 0.006, 1)
+            p.cyl((x - 0.06, y, high + 0.155), (x - 0.06, y, high + 0.26), 0.045, "srf_lamp_blue", n=14, bevel=0.02, seg=2)
+            p.cyl((x - 0.06, y, high + 0.155), (x - 0.06, y, high + 0.185), 0.058, DARK, n=14)
+    else:
+        for s in (-1, 1):  # the rack the drive pinion runs on, and rollers the tip section rides on
+            p.box((0, s * (half + 0.055), 0.30), (L, 0.035, 0.07), METAL, 0.0)
+            for i in range(3):
+                x = L / 2 - 0.35 - i * 0.55
+                p.cyl((x, s * (half - 0.17), -0.36), (x, s * (half - 0.05), -0.36), 0.075, STEEL, n=16, bevel=0.01, seg=1)
+        p.box((L / 2 - 0.05, 0, 0.005), (0.10, 2 * half - 0.22, 0.012), HAZ, 0.0)
+    return p.build()
+
+
+def bridge_west():
+    """West bank: concrete seat, runway with guide rollers, drive, control mast. Origin: the rim, ground level;
+    the bank lies toward -x, north is +y."""
+    p = Prop("srf_bridge_west")
+    p.box((-0.62, 0, -1.18), (1.56, 3.9, 1.00), DAM, 0.03, 2)
+    for s in (-1, 1):
+        p.box((-0.62, s * 1.72, -0.80), (1.56, 0.50, 1.72), DAM, 0.03, 2)
+        p.box((-4.05, s * 1.72, -0.06), (5.4, 0.42, 0.28), DAM, 0.025, 2)
+        for x in (-6.2, -5.0, -3.8, -2.6, -1.4, -0.3):
+            z = 0.08 if x < -1.35 else 0.06
+            p.box((x, s * 1.72, z + 0.012), (0.34, 0.30, 0.024), METAL, 0.004, 1)
+            p.box((x, s * 1.64, z + 0.13), (0.16, 0.07, 0.24), PAINT, 0.008, 1)
+            p.box((x, s * 1.56, z + 0.245), (0.20, 0.24, 0.03), PAINT, 0.006, 1)
+            p.cyl((x, s * 1.42, z + 0.13), (x, s * 1.42, z + 0.235), 0.075, STEEL, n=18, bevel=0.01, seg=1)
+            for bx in (-0.12, 0.12):
+                p.cyl((x + bx, s * 1.82, z + 0.02), (x + bx, s * 1.82, z + 0.05), 0.018, STEEL, n=6)
+        # buffers at the far end of the runway
+        p.box((-6.66, s * 1.22, 0.28), (0.14, 0.20, 0.80), PAINT, 0.01, 1)
+        p.beam((-7.15, s * 1.22, 0.0), (-6.70, s * 1.22, 0.55), 0.09, PAINT)
+        p.box((-6.66, s * 1.22, 0.60), (0.16, 0.22, 0.14), HAZ, 0.0)
+        p.cyl((-6.60, s * 1.22, 0.40), (-6.46, s * 1.22, 0.40), 0.075, RUBBER, n=16, bevel=0.015, seg=1)
+        for z in (-0.95, -1.35):  # weep holes and stains on the seat's face
+            p.cyl((0.15, s * 0.8, z), (0.175, s * 0.8, z), 0.045, DARK, n=12)
+    p.box((0.165, 0, -0.71), (0.02, 3.4, 0.07), METAL, 0.0)
+    # the drive on the south side
+    p.box((-2.3, -2.42, 0.06), (1.7, 0.95, 0.16), DAM, 0.02, 1)
+    p.box((-2.0, -2.30, 0.42), (0.55, 0.50, 0.58), PAINT, 0.03, 2)
+    p.cyl((-2.32, -2.30, 0.44), (-3.02, -2.30, 0.44), 0.21, OLIVE, n=24, bevel=0.02, seg=2)
+    for i in range(7):
+        p.cyl((-2.42 - i * 0.075, -2.30, 0.44), (-2.45 - i * 0.075, -2.30, 0.44), 0.232, OLIVE, n=24)
+    p.box((-2.7, -2.30, 0.18), (0.55, 0.36, 0.10), METAL, 0.0)
+    p.box((-2.62, -2.30, 0.70), (0.22, 0.22, 0.12), DARK, 0.012, 1)
+    p.cyl((-2.0, -2.05, 0.33), (-2.0, -1.50, 0.33), 0.05, STEEL, n=14)
+    p.box((-2.0, -1.72, 0.33), (0.16, 0.14, 0.30), METAL, 0.01, 1)
+    p.box((-2.0, -1.44, 0.33), (0.36, 0.10, 0.36), "pbr_painted_metal.orange", 0.02, 2)  # pinion guard
+    # the control mast on the north side: cabinet, blue lens, a beacon on top (its lamp is lit by the script)
+    x, y = -0.75, 2.30
+    p.box((x, y, 0.05), (0.55, 0.55, 0.16), DAM, 0.02, 1)
+    p.box((x, y, 1.35), (0.10, 0.10, 2.6), PAINT, 0.01, 1)
+    p.box((x, y - 0.16, 1.25), (0.55, 0.22, 0.80), DARK, 0.018, 2)
+    p.box((x, y - 0.275, 1.25), (0.47, 0.014, 0.70), PAINT, 0.004, 1)
+    p.box((x, y - 0.286, 1.44), (0.26, 0.012, 0.10), "srf_lamp_blue", 0.004, 1)
+    for i, m in enumerate(("pbr_painted_metal.white", ORANGE, DARK)):
+        p.cyl((x - 0.12 + i * 0.12, y - 0.28, 1.20), (x - 0.12 + i * 0.12, y - 0.315, 1.20), 0.026, m, n=14)
+    p.box((x, y - 0.285, 1.00), (0.30, 0.008, 0.12), HAZ, 0.0)
+    p.box((x, y, 2.66), (0.20, 0.20, 0.04), DARK, 0.006, 1)
+    for a in (0.0, 1.57, 3.14, 4.71):
+        p.beam((x + 0.085 * math.cos(a), y + 0.085 * math.sin(a), 2.68), (x + 0.085 * math.cos(a), y + 0.085 * math.sin(a), 2.90), 0.014, STEEL)
+    p.cyl((x, y, 2.90), (x, y, 2.93), 0.11, DARK, n=16)
+    p.cyl((x + 0.02, y - 0.02, 0.10), (x + 0.02, y - 0.10, 0.86), 0.022, RUBBER, n=8)
+    return p.build()
+
+
+def bridge_east():  # near bank: the seat the nose comes down on. Origin: the rim, ground level; the bank is +x
+    p = Prop("srf_bridge_east")
+    p.box((0.62, 0, -0.84), (1.20, 3.9, 1.66), DAM, 0.035, 2)
+    p.box((0.05, 0, -0.62), (0.16, 2.9, 0.16), METAL, 0.01, 1)
+    for y in (-1.1, 0, 1.1):
+        p.box((-0.02, y, -0.80), (0.12, 0.22, 0.30), METAL, 0.01, 1)
+    p.box((0.07, 0, -0.006), (0.16, 3.6, 0.03), HAZ, 0.0)
+    p.box((0.72, 0, -0.004), (1.10, 2.30, 0.016), PLATE, 0.0)
+    for s in (-1, 1):
+        y = s * 1.50
+        p.box((0.32, y, 0.02), (0.30, 0.30, 0.03), METAL, 0.004, 1)
+        p.box((0.32, y, 0.58), (0.13, 0.13, 1.14), PAINT, 0.012, 1)
+        p.box((0.32, y, 0.86), (0.14, 0.14, 0.16), HAZ, 0.0)
+        p.box((0.32, y, 1.165), (0.17, 0.17, 0.03), DARK, 0.006, 1)
+        p.cyl((0.32, y, 1.18), (0.32, y, 1.27), 0.05, "srf_lamp_blue", n=14, bevel=0.02, seg=2)
+        for z in (0.55, 1.05):  # a short guard rail back from the edge
+            p.cyl((0.32, y, z), (1.35, y + s * 0.22, z), 0.022, PAINT, n=10)
+        p.cyl((1.35, y + s * 0.22, 0.0), (1.35, y + s * 0.22, 1.05), 0.026, PAINT, n=10)
+    return p.build()
+
+
+def roots(name, seed):  # tree roots a bank has let go of: they come out of the soil at the origin and hang toward -Y (engine +Z)
+    p, r = Prop(name), random.Random(seed)
+    for k in range(13):
+        x, y, z = r.uniform(-0.65, 0.65), r.uniform(0.10, 0.25), r.uniform(-0.12, 0.10)
+        q, d = Vector((x, y, z)), Vector((r.uniform(-0.5, 0.5), -1.0, r.uniform(-0.1, 0.35))).normalized()
+        thick, n, step = r.uniform(0.012, 0.040) * (1.6 if k < 3 else 1), 11, r.uniform(0.09, 0.17)
+        verts, faces = [], []
+        for i in range(n):
+            rad = thick * (1 - 0.88 * i / (n - 1))
+            side = d.cross(Vector((0, 0, 1)) if abs(d.z) < 0.9 else Vector((1, 0, 0))).normalized()
+            up = side.cross(d)
+            for j in range(5):
+                a = 2 * math.pi * j / 5
+                verts.append(q + side * (math.cos(a) * rad) + up * (math.sin(a) * rad))
+            if i:
+                b = 5 * (i - 1)
+                faces += [(b + j, b + (j + 1) % 5, b + 5 + (j + 1) % 5, b + 5 + j) for j in range(5)]
+            q = q + d * step
+            d = (d + Vector((r.uniform(-0.35, 0.35), r.uniform(-0.12, 0.22), -0.42 + r.uniform(-0.25, 0.25)))).normalized()
+        p.mesh(verts, faces, "pbr_bark")
+    return p.build()
+
+
 HARD = {f.__name__: f for f in (generator, relay_unit, container, shed, module, mast, dish, fence, sign)}
 
 
@@ -1938,13 +2113,16 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
+    "srf_roots_a": hard(lambda: roots("srf_roots_a", 4)), "srf_roots_b": hard(lambda: roots("srf_roots_b", 11)),
+    "srf_bridge_a": hard(lambda: bridge_section("srf_bridge_a", 6.6, 1.25, False)),
+    "srf_bridge_b": hard(lambda: bridge_section("srf_bridge_b", 6.4, 1.10, True)),
+    "srf_bridge_west": hard(bridge_west), "srf_bridge_east": hard(bridge_east),
     "srf_tower": hard(tower), "spl_lamp_post": hard(lamp_post), "spl_railing": hard(railing), "spl_buttress": hard(buttress), "spl_drains": hard(drains),
 }
 
 
-TERRAIN = ("srf_terr_cliffs", "srf_terr_ground", "srf_terr_ramps", "srf_terr_ravine", "srf_terr_outcrops",
-           "srf_terr_tops", "spl_dam_face")
-SMOOTH_ALL = ("srf_terr_ground", "srf_terr_ramps")
+TERRAIN = ("spl_dam_face",)  # (tools/gen_terrain.py shades the valley's srf_terr_* itself)
+SMOOTH_ALL = ()
 
 
 def read_glb(path):

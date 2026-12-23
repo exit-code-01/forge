@@ -215,41 +215,35 @@ local function prop(name, pos, scale, tex, solid, mesh)
     K.box(name, pos, scale, tex, solid, false, mesh)
     count = count + 1
 end
-local GRASS = vec3(0.50, 0.66, 0.34)
-local ROCK = vec3(0.74, 0.66, 0.58)
-local ROCK2 = vec3(0.64, 0.57, 0.50)
-local ROCK3 = vec3(0.56, 0.50, 0.45)
-local DIRT = vec3(0.78, 0.66, 0.50)
+-- The valley's rock is one set of meshes, srf_terr_* (tools/gen_terrain.py), placed by surface_dress.lua;
+-- their triangles carry the player. Behind them stand unseen boxes, so that nothing fast gets through.
+local function back(name, x0, x1, y0, y1, z0, z1)
+    forge.scene.spawn(name, vec3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5), vec3(0.001, 0.001, 0.001),
+                      vec3((x1 - x0) * 0.5, (y1 - y0) * 0.5, (z1 - z0) * 0.5), "metal", false)
+    count = count + 1
+end
 
--- When the platform-top mesh is loaded (tools/gen_tops.py, ADR-032) it is the
--- walking surface of the mesa, lookout, ledge, terrace and ore shelf at their
--- exact heights, and the boxes sink 6 cm under it as backing.
-local function TOPS() return forge.scene.has_model("srf_terr_tops") and -0.06 or 0 end
+local function put(name, pos, model) -- a model to look at, no collider
+    forge.scene.spawn(name, pos, vec3(1, 1, 1), vec3(0, 0, 0), "", false, model)
+    count = count + 1
+end
 
 local function buildGround()
-    -- valley floor, with holes for the ravine (x 366..378) and the lift pit.
-    -- When the ground mesh is loaded (tools/gen_ground.py, ADR-032) IT is the
-    -- floor at y = 0 and these boxes sink 6 cm to become its backing.
-    local gy = forge.scene.has_model("srf_terr_ground") and -0.06 or 0
-    blk("Srf Ground W", 340, 366, -2, gy, -60, 60, "concrete", GRASS)
-    blk("Srf Ground N", 378, 460, -2, gy, -60, 34, "concrete", GRASS)
-    blk("Srf Ground S", 378, 460, -2, gy, 39, 60, "concrete", GRASS)
-    blk("Srf Ground SW", 378, 398.5, -2, gy, 34, 39, "concrete", GRASS)
-    blk("Srf Ground SE", 401.5, 460, -2, gy, 34, 39, "concrete", GRASS)
-    -- the ravine: sheer walls into the dark, a floor far below (visual only)
-    blk("Srf Ravine W", 362, 366, -26, -2, -60, 60, "concrete", ROCK3)
-    blk("Srf Ravine E", 378, 382, -26, -2, -60, 60, "concrete", ROCK3)
-    blk("Srf Ravine Floor", 366, 378, -27, -26, -60, 60, "concrete", vec3(0.2, 0.2, 0.22), false)
-    -- the cliff ring: three stepped tiers per side, none climbable (>= 8 m)
-    local tiers = { { 4, 8, ROCK }, { 8, 14, ROCK2 }, { 14, 21, ROCK3 } }
-    for i, t in ipairs(tiers) do
-        local a, b = 44 + (i - 1) * 4, 44 + i * 4
-        local top, tint = t[2] + (i == 3 and 0 or 0), t[3]
-        blk("Srf Cliff N" .. i, 340 - 12, 460 + 12, -26, top, -b, -a, "concrete", tint)
-        blk("Srf Cliff S" .. i, 340 - 12, 460 + 12, -26, top, a, b, "concrete", tint)
-        blk("Srf Cliff W" .. i, 356 - i * 4, 356 - (i - 1) * 4, -26, top, -a, a, "concrete", tint)
-        blk("Srf Cliff E" .. i, 444 + (i - 1) * 4, 444 + i * 4, -26, top, -a, a, "concrete", tint)
-    end
+    back("Srf Ground W", 340, 361.5, -2, -0.3, -60, 60)
+    back("Srf Ground E", 386, 460, -2, -0.3, -60, 31.6)
+    back("Srf Ground S", 386, 460, -2, -0.3, 41.4, 60)
+    back("Srf Ground SW", 386, 395.6, -2, -0.3, 31.6, 41.4)
+    back("Srf Ground SE", 404.4, 460, -2, -0.3, 31.6, 41.4)
+    -- the head-house floor is built, not grown: exactly level round the lift's pit
+    back("Srf Ground HW", 395.6, 398.5, -2, 0, 31.6, 41.4)
+    back("Srf Ground HE", 401.5, 404.4, -2, 0, 31.6, 41.4)
+    back("Srf Ground HN", 398.5, 401.5, -2, 0, 31.6, 34.0)
+    back("Srf Ground HS", 398.5, 401.5, -2, 0, 39.0, 41.4)
+    back("Srf Cliff N", 340, 460, -2, 14, -56, -50)
+    back("Srf Cliff Bell", 427, 435, -1, 10, -50, -44.4)
+    back("Srf Cliff S", 340, 460, -2, 14, 50, 56)
+    back("Srf Cliff W", 344, 350, -2, 14, -50, 50)
+    back("Srf Cliff E", 450, 456, -2, 14, -50, 50)
 end
 
 local function buildHeadHouse()
@@ -332,27 +326,28 @@ end
 local function buildRavine()
     -- the far rock (mesa) with SPARK's pad on top + a blue beacon you CAN see
     -- (wide top: a ray from the ground that clears the rim passes OVER the pad)
-    blk("Srf Mesa", 356.5, 363.1, -0.5, 4.5 + TOPS(), -33.5, -26.9, "concrete", ROCK)
+    back("Srf Mesa", 357.3, 362.2, -0.5, 4.2, -32.5, -27.8)
     blk("Srf Mesa Beacon", 362.6, 362.85, 4.5, 6.6, -27.4, -27.15, "metal_blue", nil, false)
     forge.scene.setEmissive("Srf Mesa Beacon", vec3(0.25, 0.8, 2.6))
-    prop("Srf Bridge", vec3(359.9, -0.3, -22.0), vec3(12.0, 0.3, 2.4), "metal_blue", true)
-    -- the lookout: 1 m ledges up to a 6 m top, set back 6 m from the edge
-    blk("Srf Lookout", 384.0, 388.0, -0.5, 6.0 + TOPS(), -30.0, -26.0, "concrete", ROCK)
-    for i = 1, 5 do
-        local x0 = 388.0 + (5 - i) * 1.6
-        blk("Srf Lookout L" .. i, x0, x0 + 1.6, -0.5, i * 1.0, -29.6, -26.4, "concrete",
-            i % 2 == 0 and ROCK2 or ROCK)
+    -- the bridge's seats in both banks (tools/blender/build_outdoor.py)
+    put("Srf Bridge West", vec3(366, 0, -22), "srf_bridge_west")
+    put("Srf Bridge East", vec3(378, 0, -22), "srf_bridge_east")
+    back("Srf Bridge Seat W", 364.4, 366.0, -1.6, 0, -24.0, -20.0)
+    back("Srf Bridge Seat E", 378.0, 379.4, -1.6, 0, -24.0, -20.0)
+    for i, z in ipairs({ -23.72, -20.28 }) do
+        back("Srf Bridge Runway " .. i, 359.2, 364.4, -0.2, 0.2, z - 0.24, z + 0.24)
+        back("Srf Bridge Post " .. i, 378.22, 378.42, 0, 1.2, (z > -22 and -20.5 or -23.5) - 0.1, (z > -22 and -20.5 or -23.5) + 0.1)
     end
+    back("Srf Bridge Drive", 362.7, 364.5, 0, 0.9, -19.95, -19.1)
+    back("Srf Bridge Mast", 364.95, 365.55, 0, 2.7, -24.6, -24.05)
+    prop("Srf Bridge", vec3(359.9, -0.3, -22.0), vec3(12.0, 0.3, 2.4), "metal_blue", true)
+    -- the lookout: 1 m ledges up to a 6 m top, set back 6 m from the edge (all in the terrain mesh)
+    back("Srf Lookout", 384.8, 387.4, -0.5, 5.7, -29.3, -26.7)
 end
 
 local function buildLedge()
-    -- terrace B (4.5 m) + 0.3 m stairs from the west
-    blk("Srf Ledge", 418, 444, -0.5, 4.5 + TOPS(), -28, -16, "concrete", ROCK2)
-    for i = 1, 14 do
-        local x0 = 418 - 0.6 * (15 - i)
-        blk("Srf Ledge Step " .. i, x0, x0 + 0.6, -0.5, 0.3 * i, -20, -17.6, "concrete",
-            i % 2 == 0 and DIRT or ROCK)
-    end
+    -- terrace B (4.5 m) and the earth ramp up to it from the west are terrain
+    back("Srf Ledge", 419.2, 444, -0.5, 4.2, -26.8, -17.2)
     -- the shed (door on its west face) and the cell inside
     local W = vec3(0.66, 0.56, 0.48)
     blk("Srf Shed W1", 437.85, 438.15, 4.5, 7.5, -26.0, -23.8, "panel", W)
@@ -370,13 +365,9 @@ local function buildLedge()
 end
 
 local function buildBelt()
-    -- terrace C (2.5 m) + 0.25 m stairs from the west
-    blk("Srf Terrace C", 414, 424, -0.5, 2.5 + TOPS(), 8, 28, "concrete", ROCK)
-    for i = 1, 9 do
-        local x0 = 414 - 0.6 * (10 - i)
-        blk("Srf Terrace Step " .. i, x0, x0 + 0.6, -0.5, 0.25 * i, 22, 24.4, "concrete",
-            i % 2 == 0 and DIRT or ROCK2)
-    end
+    -- terrace C (2.5 m), its ramp and the ore shelf (6 m) are terrain
+    back("Srf Terrace C", 415.2, 423.2, -0.5, 2.2, 9.2, 26.8)
+    back("Srf Ore Shelf", 434.6, 446, -0.5, 5.7, 7.4, 31.6)
     -- the arc yard: electrified floor (red), fenced north and south
     blk("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33, "crust")
     for i, f in ipairs({ { "N", 424, 433, 5.85, 6.15 }, { "S", 424, 433, 32.85, 33.15 },
@@ -384,7 +375,6 @@ local function buildBelt()
         blk("Srf Arc Fence " .. f[1], f[2], f[3], 0, 2.2, f[4], f[5], "sheet_fence")
         blk("Srf Arc Band " .. i, f[2] - 0.02, f[3] + 0.02, 1.72, 2.0, f[4] - 0.02, f[5] + 0.02, "hazard", nil, false)
     end
-    blk("Srf Ore Shelf", 433, 444, -0.5, 6.0 + TOPS(), 6, 33, "concrete", ROCK2)
     -- the belt on its gantry: a hopper tower at the south end, legs east
     blk("Srf Hopper", 424.8, 427.2, 0, 8.44, 29.4, 32.6, "metal_dark")
     prop("Srf Belt", vec3(426.0, 8.47, 25.0), vec3(1.1, 0.06, 12.0), "belt", true)
@@ -775,6 +765,25 @@ local function updateHazards(dt, pp)
                 forge.audio.play_at("assets/sounds/zap.wav", at, 1.0)
                 forge.fx.burst(at, 24, ZAP)
                 forge.log("arc yard: ZAP " .. c.name)
+                K.sendHome(c)
+            end
+        end
+    end
+    -- the ravine: whoever or whatever lands on a slumped bank or a ledge too low to climb out of is brought back
+    m.stuckT = (pp.x > 361 and pp.x < 385 and pp.y < -1.2 and forge.player.grounded()) and (m.stuckT or 0) + dt or 0
+    if m.stuckT > 1.2 then
+        m.stuckT = 0
+        forge.log("ravine: player brought back")
+        K.respawn()
+    end
+    for _, c in ipairs(K.crates) do
+        if c.pos.x > 200 and c.pos.x < 600 and K.drone.carrying ~= c.name and forge.player.holding() ~= c.name then
+            local at = forge.scene.getPosition(c.name)
+            local low = at.x > 361 and at.x < 385 and at.y < -1.7
+            c.lowT = low and (c.lowT or 0) + dt or 0
+            if c.lowT > 1.5 then
+                c.lowT = 0
+                forge.log("ravine: " .. c.name .. " comes home")
                 K.sendHome(c)
             end
         end

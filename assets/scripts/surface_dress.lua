@@ -58,35 +58,17 @@ function SURFACE_DRESS(K)
         end
     end
 
-    -- ---- rock skins (tools/gen_terrain.py): faceted meshes that sit just in
-    -- front of the box terrain and lean back over the cliff tiers, so the
-    -- valley stops reading as slabs. Authored in WORLD space around
-    -- (400, 0, 0): spawn there, scale 1, no yaw. Mesh colliders (ADR-032): the boxes
-    -- stay behind them as backing, and below 2.7 m the skins keep within 0.21 m of them.
-    -- No emissive shade fill any more: the Surface's sky ambient (ADR-033)
-    -- lights their shadowed faces.
-    local skinned = forge.scene.has_model("srf_terr_cliffs")
-    for _, m in ipairs({ "srf_terr_cliffs", "srf_terr_ravine", "srf_terr_outcrops" }) do
-        put(m, 400, 0, 0, 0, 1, "mesh")
+    -- ---- the valley itself (tools/gen_terrain.py): cliffs, floor, ravine, the raised blocks and their ramps.
+    -- Authored in WORLD space around (400, 0, 0): spawn there, scale 1, no yaw. Mesh colliders (ADR-032);
+    -- surface.lua keeps unseen boxes behind them.
+    for _, m in ipairs({ "ground", "ramps", "ravine", "outcrops", "cliffs", "cliffs_e", "cliffs_s", "cliffs_w" }) do
+        put("srf_terr_" .. m, 400, 0, 0, 0, 1, "mesh")
     end
-    -- the valley floor (tools/gen_ground.py): flat at y = 0 where things
-    -- stand, scree banks at the cliff feet, dirt paths between the landmarks.
-    -- surface.lua sinks its ground boxes under it. And the two stair runs as
-    -- walkable ramps (tools/gen_ramps.py) laid over the step boxes.
-    put("srf_terr_ground", 400, 0, 0, 0, 1, "mesh")
-    put("srf_terr_ramps", 400, 0, 0, 0, 1, "mesh")
-    put("srf_terr_tops", 400, 0, 0, 0, 1, "mesh")
-
-    -- ---- cliff faces: one 6 m wall tile per cell on the innermost tier, a
-    -- hand's width proud of the box face (the skins are the colliders now; boxes are backing).
-    -- Only the fallback now: the cliff skin covers the same faces.
-    for i = 0, (skinned and -1 or 14) do
-        local c = 359 + i * 6
-        put("srf_cliff_wall", c, 0, -46.75, 0, 1, nil, 1.36)    -- north, faces +z
-        put("srf_cliff_wall", c, 0, 46.75, 180, 1, nil, 1.36)   -- south, faces -z
-        local z = -42 + i * 6
-        put("srf_cliff_wall", 353.25, 0, z, 90, 1, nil, 1.36)   -- west, faces +x
-        put("srf_cliff_wall", 446.75, 0, z, -90, 1, nil, 1.36)  -- east, faces -x
+    put("srf_stream", 400, 0, 0, 0, 1)
+    -- the height of the ground at a point: the floor rises and falls between the routes
+    local function ground(x, z, from)
+        local _, d = forge.physics.raycast(vec3(x, from or 7.5, z), vec3(0, -1, 0), 30.0, true)
+        return d and (from or 7.5) - d or 0
     end
 
     -- ---- trees (trunk colliders where you can walk up to them)
@@ -103,7 +85,7 @@ function SURFACE_DRESS(K)
         { "srf_tree_dead", 427, 2, 30, 1.0, true }, { "srf_tree_dead", 437, 1.5, 140, 0.9, false },
         { "srf_tree_tall", 395, -18, 0, 1.0, true },
     }) do
-        put(t[1], t[2], 0, t[3], t[4], t[5], t[6] and TRUNK or nil)
+        put(t[1], t[2], ground(t[2], t[3]) - 0.05, t[3], t[4], t[5], t[6] and TRUNK or nil)
     end
 
     -- ---- rocks: mesh colliders (ADR-032), you bump into the rock you see
@@ -176,14 +158,14 @@ function SURFACE_DRESS(K)
 
     -- ---- grass (tools/gen_grass.py): a torn turf edge over the paths, and blade patches near the player
     put("srf_terr_fringe", 400, 0, 0, 0, 1)
-    put("srf_terr_tops_soil", 400, 0, 0, 0, 1)
-    put("srf_terr_tops_turf", 400, 0, 0, 0, 1)
+    put("srf_terr_fringe_soil", 400, 0, 0, 0, 1)
     if forge.include("assets/scripts/surface_grass.lua") and SURFACE_GRASS then
         for model, g in pairs(SURFACE_GRASS) do
+            local blades = model:find("srf_grass_[pdr]") ~= nil -- (roots, ferns and bushes on the ravine's edge are in the list too)
             for i = 1, forge.scene.has_model(model) and #g or 0, 5 do
                 n = n + 1
                 forge.scene.spawn("Grass " .. n, vec3(g[i], g[i + 1], g[i + 2]), vec3(g[i + 4], g[i + 4], g[i + 4]),
-                                  vec3(0, 0, 0), "", false, model, { yaw = g[i + 3], draw_distance = 26, shadow = false })
+                                  vec3(0, 0, 0), "", false, model, { yaw = g[i + 3], draw_distance = blades and 26 or 70, shadow = not blades })
             end
         end
         SURFACE_GRASS = nil
@@ -201,8 +183,8 @@ function SURFACE_DRESS(K)
         for _ = 1, c[4] do
             local a, r = R(0, 6.283), R(0.5, c[3])
             local m = COVER[math.floor(R(1, #COVER + 0.999))]
-            local y = (c[2] < -16 and c[2] > -28 and c[1] > 418) and 4.5 or 0 -- the ledge top
-            put(m, c[1] + math.cos(a) * r, y, c[2] + math.sin(a) * r, R(0, 360), R(0.8, 1.25), nil)
+            local x, z = c[1] + math.cos(a) * r, c[2] + math.sin(a) * r
+            put(m, x, ground(x, z) - 0.03, z, R(0, 360), R(0.8, 1.25), nil)
         end
     end
     local list, skipped = {}, 0
