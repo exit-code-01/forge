@@ -2372,6 +2372,7 @@ forge.include("assets/scripts/story.lua")  -- STORY: waking up, KEEPER's escape
 forge.include("assets/scripts/missions.lua")
 forge.include("assets/scripts/surface.lua")
 forge.include("assets/scripts/spillway.lua")
+forge.include("assets/scripts/ending.lua") -- LOCAL TEST
 FACILITY_DRESS = nil
 forge.include("assets/scripts/facility_dress.lua")
 

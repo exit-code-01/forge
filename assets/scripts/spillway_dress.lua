@@ -162,11 +162,8 @@ function SPILLWAY_DRESS(K)
     for _, x in ipairs({ 809.6, 812.0 }) do put("srf_fence", x, GY, -4.5, 0, 1.0, nil) end
 
     -- ---- the caravan, on the terrace at the dam's far end (y = 9)
-    put("srf_container", 847.0, 9.0, -34.0, 90, 1.0, { 1.75, 1.4, 0.88, 1.4 })
     put("srf_container", 847.0, 9.0, -30.2, 90, 1.0, { 1.75, 1.4, 0.88, 1.4 })
-    put("srf_crate_large", 855.0, 9.0, -35.0, 20, 1.0, { 0.75, 0.38, 0.38, 0.38 })
     put("srf_barrels", 856.5, 9.0, -29.0, 60, 1.0, { 0.82, 0.53, 0.74, 0.53 })
-    put("srf_generator", 853.5, 9.0, -35.5, 270, 0.8, nil)
     put("srf_sign", 843.4, 9.0, -27.6, 200, 1.0, nil)
 
     -- ---- ground cover along the plaza's south edge and the rims (no colliders)
