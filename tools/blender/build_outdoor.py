@@ -1904,35 +1904,75 @@ def tower():  # the relay tower over surface.lua's leg, deck and mast boxes: 3.6
     return p.build()
 
 
-def raft():  # drift logs jammed together: 2.9 x 2.5 m, tops about level with 0.15; origin in its middle
-    p, rng = Prop("spl_raft"), random.Random(5)
-    kit.MATS["pbr_bark"] = (*kit.MATS["pbr_bark"][:3], 2.6, None)  # coarse, long plates of bark on logs this size
-    y = -1.05
-    while y < 1.1:
-        r = rng.uniform(0.13, 0.21)
-        L, yaw, z = rng.uniform(2.3, 3.0), math.radians(rng.uniform(-7, 7)), 0.14 - r + rng.uniform(-0.03, 0.02)
-        x0, bend = rng.uniform(-0.18, 0.18), rng.uniform(-0.05, 0.05)
-        pts = [Vector((x0 + (t - 0.5) * L * math.cos(yaw), y + r + (t - 0.5) * L * math.sin(yaw) + bend * math.sin(t * math.pi), z + 0.02 * math.sin(t * 9 + y))) for t in (0, 0.33, 0.66, 1)]
-        for k, (u, v) in enumerate(zip(pts, pts[1:])):
-            p.cyl(u, v, r * (1.0 - 0.05 * k), "pbr_bark", r2=r * (0.95 - 0.05 * k), n=11)
-        for e, q in ((pts[0], pts[1]), (pts[-1], pts[-2])):  # sawn or broken ends
-            d = (e - q).normalized()
-            p.cyl(e, e + d * 0.012, r * 0.93, "pbr_wood_end", n=11)
-        for _ in range(rng.randint(1, 2)):  # branch stubs
-            t, an = rng.uniform(0.15, 0.85), rng.uniform(0.3, 2.8)
-            c = pts[0].lerp(pts[-1], t)
-            p.cyl(c, c + Vector((rng.uniform(-0.1, 0.1), math.cos(an) * (r + 0.12), abs(math.sin(an)) * (r + 0.16))), 0.035, "pbr_bark", r2=0.018, n=7)
-        y += r * 1.86
-    for x, sag in ((-0.72, 0.10), (0.66, -0.06)):  # two old ropes, a plank and small sticks on top
-        for k in range(9):
-            y0, y1 = -1.08 + k * 0.245, -1.08 + (k + 1) * 0.245
-            p.cyl((x + sag * math.sin(k), y0, 0.165 + 0.012 * (k % 2)), (x + sag * math.sin(k + 1), y1, 0.165 + 0.012 * ((k + 1) % 2)), 0.017, RUBBER, n=6)
-    p.box((0.15, 0.32, 0.178), (1.9, 0.20, 0.035), "pbr_wood_end", 0.006, 1, Matrix.Rotation(math.radians(13), 3, "Z"))
-    for _ in range(9):
-        c, an = Vector((rng.uniform(-1.0, 1.0), rng.uniform(-0.9, 0.9), 0.175)), rng.uniform(0, 3.14)
-        d = Vector((math.cos(an), math.sin(an), rng.uniform(-0.02, 0.05))) * rng.uniform(0.2, 0.45)
-        p.cyl(c - d, c + d, 0.016, "pbr_bark", r2=0.009, n=6)
+def gantry():  # a beam across the gorge (12.8 m, along x) with hoist and hook, and the guide poles under it; y 0 = water line
+    p = Prop("spl_gantry")
+    Z = 5.25
+    p.box((0, 0, Z + 0.20), (12.8, 0.30, 0.045), ORANGE, 0.004, 1)
+    p.box((0, 0, Z - 0.20), (12.8, 0.30, 0.045), ORANGE, 0.004, 1)
+    p.box((0, 0, Z), (12.8, 0.035, 0.38), ORANGE, 0.0)
+    for k in range(13):  # stiffeners
+        p.box((-6.0 + k, 0, Z), (0.03, 0.26, 0.36), ORANGE, 0.0)
+    for s in (-1, 1):  # wall brackets
+        p.box((s * 5.85, 0, Z - 0.45), (0.12, 0.62, 1.30), METAL, 0.01, 1)
+        p.beam((s * 5.8, 0, Z - 1.0), (s * 4.7, 0, Z - 0.24), 0.14, METAL)
+        for y in (-0.22, 0.22):
+            for z in (Z - 0.95, Z - 0.45, Z + 0.05):
+                p.cyl((s * 5.79, y, z), (s * 5.74, y, z), 0.035, STEEL, n=6)
+    p.box((0, 0, Z - 0.34), (0.70, 0.46, 0.26), DARK, 0.03, 2)  # hoist trolley and motor
+    p.cyl((0.35, 0, Z - 0.36), (0.72, 0, Z - 0.36), 0.15, PAINT, n=24, bevel=0.012)
+    p.cyl((-0.35, 0, Z - 0.36), (-0.52, 0, Z - 0.36), 0.18, DARK, n=24, bevel=0.012)
+    for x in (-0.09, 0.09):  # the fall: two strands down to the hook block
+        for k in range(16):
+            z = Z - 0.50 - k * 0.075
+            p.ring((x, 0, z), (1, 0, 0) if k % 2 else (0, 1, 0), 0.030, 0.010, STEEL, 12, 5)
+    zh = 3.42
+    p.box((0, 0, zh + 0.16), (0.34, 0.16, 0.30), ORANGE, 0.03, 2)
+    p.cyl((-0.10, 0, zh + 0.20), (0.10, 0, zh + 0.20), 0.13, METAL, n=22)
+    for k in range(9):  # the hook itself
+        a0, a1 = math.radians(90 - k * 28), math.radians(90 - (k + 1) * 28)
+        c = Vector((0, 0, zh - 0.14))
+        p.cyl(c + Vector((0.115 * math.cos(a0), 0, 0.115 * math.sin(a0))), c + Vector((0.115 * math.cos(a1), 0, 0.115 * math.sin(a1))), 0.036 - 0.002 * k, STEEL, n=10)
+    for s in (-1, 1):  # guide poles, banded near the water
+        p.cyl((s * 1.50, 0, -4.2), (s * 1.50, 0, Z - 0.22), 0.085, STEEL, n=18)
+        for k in range(4):
+            p.cyl((s * 1.50, 0, 0.45 + k * 0.34), (s * 1.50, 0, 0.62 + k * 0.34), 0.089, "pbr_painted_metal.red" if k % 2 else "pbr_painted_metal.white", n=18)
+        p.box((s * 1.50, 0, Z - 0.27), (0.30, 0.30, 0.06), METAL, 0.01, 1)
     return p.build()
+
+
+def dock():  # floating dock 2.6 x 2.2 m, deck at z = 0.15 (the collider is 0.3 thick around 0), sleeves for the guide poles
+    p = Prop("spl_dock")
+    for y in (-0.74, 0.74):  # steel floats
+        p.cyl((-1.24, y, -0.22), (1.24, y, -0.22), 0.27, PAINT, n=26, bevel=0.03, seg=2)
+        for x in (-0.8, 0.0, 0.8):
+            p.ring((x, y, -0.22), (1, 0, 0), 0.272, 0.016, METAL, 28, 6)
+    for x in (-1.1, 0.0, 1.1):
+        p.box((x, 0, 0.02), (0.10, 2.1, 0.10), METAL, 0.01, 1)
+    p.box((0, 0, 0.118), (2.46, 2.06, 0.05), "pbr_diamond_plate", 0.005, 1)
+    for s in (-1, 1):
+        p.box((0, s * 1.06, 0.075), (2.6, 0.08, 0.17), ORANGE, 0.015, 2)
+        p.box((s * 1.26, 0, 0.075), (0.08, 2.04, 0.17), ORANGE, 0.015, 2)
+        p.box((0, s * 0.90, 0.147), (2.30, 0.16, 0.006), HAZ, 0.0)
+        p.cyl((s * 1.50, 0, -0.10), (s * 1.50, 0, 0.17), 0.135, DARK, n=22, bevel=0.01)  # sleeve and its arm
+        p.box((s * 1.36, 0, 0.03), (0.20, 0.34, 0.12), DARK, 0.01, 1)
+        for t in (-1, 1):  # rubber fenders, cleats
+            p.cyl((t * 0.85, s * 1.125, -0.16), (t * 0.85, s * 1.125, 0.12), 0.055, RUBBER, n=14, bevel=0.01)
+            p.box((s * 1.02, t * 0.62, 0.17), (0.07, 0.22, 0.035), STEEL, 0.01, 2)
+    for a in (-1, 1):  # low lifting lugs, flat enough to step over
+        p.beam((a * 0.16, 0, 0.145), (0, 0, 0.215), 0.035, STEEL)
+    p.ring((0, 0, 0.21), (0, 1, 0), 0.05, 0.014, STEEL, 18, 6)
+    return p.build()
+
+
+def striker():  # the plate beside a hook, 1 m across, facing -Y (engine +Z); its rod goes up to the beam. To unit bounds
+    p = Prop("spl_striker")
+    p.cyl((0, -0.02, 0), (0, 0.05, 0), 0.50, "pbr_painted_metal.state", n=40, bevel=0.018, seg=2)
+    p.ring((0, -0.03, 0), (0, 1, 0), 0.47, 0.030, METAL, 40, 8)
+    p.cyl((0, -0.055, 0), (0, -0.02, 0), 0.20, "pbr_painted_metal.white", n=30, bevel=0.008)
+    p.cyl((0, -0.075, 0), (0, -0.05, 0), 0.085, "pbr_painted_metal.state", n=24, bevel=0.006)
+    p.cyl((0, 0.05, 0), (0, 0.12, 0), 0.12, METAL, n=20)
+    p.box((0, 0.10, 0.33), (0.10, 0.045, 0.62), METAL, 0.01, 1)
+    return p.build((1.0, 0.24, 1.0))
 
 
 def tunnel():  # 6 m of rail tunnel along x; inside 3.3 wide, 3.6 high; the rail top is z = 0
@@ -1947,7 +1987,7 @@ def tunnel():  # 6 m of rail tunnel along x; inside 3.3 wide, 3.6 high; the rail
         for u, v in zip(prof, prof[1:]):
             m = (u + v) / 2
             n = Vector((0, -m.y, H - max(m.z, 0.0) if m.z > H else 0)).normalized()
-            p.beam(u + n * 0.05 + Vector((x, 0, 0)), v + n * 0.05 + Vector((x, 0, 0)), 0.16, METAL, 0.10)
+            p.beam(u + n * 0.04 + Vector((x, 0, 0)), v + n * 0.04 + Vector((x, 0, 0)), 0.16, METAL, 0.10)
     for k in range(10):  # sleepers and rails
         p.box((-L / 2 + 0.3 + k * 0.6, 0, -0.19), (0.24, 2.4, 0.12), DAM, 0.012, 1)
     for s in (-1, 1):
@@ -2043,7 +2083,7 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
-    "spl_raft": hard(raft), "spl_tunnel": hard(tunnel), "spl_portal": hard(portal), "spl_railcar": hard(railcar),
+    "spl_gantry": hard(gantry), "spl_dock": hard(dock), "spl_striker": hard(striker), "spl_tunnel": hard(tunnel), "spl_portal": hard(portal), "spl_railcar": hard(railcar),
     "srf_tower": hard(tower), "spl_lamp_post": hard(lamp_post), "spl_railing": hard(railing), "spl_buttress": hard(buttress), "spl_drains": hard(drains),
 }
 

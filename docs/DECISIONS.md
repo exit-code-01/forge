@@ -1769,8 +1769,9 @@ weak ride to the dam were on their list.
   which the location's ambient light and haze count only in part. The turbine hall and the
   new rail tunnel are dark by themselves; the mood no longer changes with the player's
   position.
-- *Colliders apart from looks* for things that change in play: a raft's box snaps into
-  place as before, the drift logs float in after it and bob.
+- The channel puzzle no longer makes rafts out of thin air: three docks hang from beams,
+  each hook has a plate, a thrown crate knocks it open and the dock drops along its guide
+  poles. Body and model move together.
 - *Floors with depth* are meshes (`tools/gen_crust.py`): loose slabs over a glowing bed.
 - The ride to the Spillway is a real one: 110 m of tunnel, then the plaza. The rider may
   look and step around; rails hold them on the car.

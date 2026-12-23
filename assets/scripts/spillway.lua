@@ -17,7 +17,7 @@
 --                      water drops in steps and stepping stones surface; the
 --                      key stands at the far end.
 --   N   THE CURRENT  - a gorge whose water runs for a drop. Crates thrown in
---                      float to the grate and lodge in a row: stepping stones
+--                      knock three hanging docks off their hooks: stepping stones
 --                      leading UPSTREAM to the key. Crates that slip past the
 --                      grate go over the drop and come home.
 --   NE  THE TURBINE HALL - dark. SPARK carries the light (send it ahead, F).
@@ -42,7 +42,9 @@ local FLOW = 2.4 -- the gorge current, m/s toward +z
 local HOLD = 35.0 -- seconds the sluice stays open after the plate is left
 local LV = { 0.0, -0.7, -1.4, -2.8 } -- water level for load 0, 1, 2, 3
 local SLOT_X = 800.0
-local SLOT_Z = { -7.75, -10.6, -13.45 } -- lodge slots, nearest the lip first; each holds a 2.2 m log-jam raft (gaps 0.65 m)
+local SLOT_Z = { -7.75, -10.6, -13.45 } -- the three docks, nearest the lip first: 2.2 m each, gaps of 0.65 m
+local DOCK_UP = 2.55                    -- how high they hang before their hook is knocked open
+local STRIKER_X = { 2.6, -2.6, 2.6 }    -- the orange plates beside the hooks, in turn right and left of the middle
 local MOODY_FAR = 300
 
 local PLATE = vec3(771.0, GY, -2.0)  -- the counterweight (half 1.5)
@@ -62,7 +64,7 @@ local function freshMem()
         here = false, cartLit = nil, arrived = false,
         ride = { phase = "idle", t = 0, x = STATION.x - 12 },
         sl = { level = 0.0, load = 0, latched = false, hold = 0, beepT = 0, opened = 0, plateY = nil },
-        lane = { lodged = {}, foamT = 0, lastN = 0 },
+        lane = { foamT = 0 }, dock = { {}, {}, {} }, -- dock[i]: nil phase = hanging, "fall", "afloat"
         tb = { on = false, conn = 0, omega = 0, spin = 0, connected = false },
         pinned = {}, crownOpen = false, crownT = 0, winT = nil, crank = 0,
         area = nil, visited = {}, hint = nil,
@@ -304,12 +306,13 @@ local function buildCentre()
     waterSlab("Spl Water C", 794, 806, -15.2, -6.0, WY)
     -- the grate (visual: the lodging is script) and the culvert the water comes out of
     prop("Spl Rack", vec3(800, 0.28, -6.65), vec3(12, 1.4, 0.2), "grate", false)
-    for i = 1, 3 do -- a lodged crate drags a raft of drift logs in with it (parked in the floor until then)
-        -- the collider jumps into place; the drift logs you see float in after it (updateRafts)
-        forge.scene.spawn("Spl Jam " .. i, vec3(800.0, -4.5, SLOT_Z[i]), vec3(0.001, 0.001, 0.001), vec3(1.3, 0.15, 1.1),
-                          "metal", false, nil, { kinematic = true })
-        forge.scene.spawn("Spl Raft " .. i, vec3(800.0, -4.5, SLOT_Z[i]), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_raft",
-                          { yaw = i * 180 })
+    for i = 1, 3 do -- three docks hang from beams across the gorge, between guide poles; each hook has a plate to hit
+        local z = SLOT_Z[i]
+        forge.scene.spawn("Spl Gantry " .. i, vec3(SLOT_X, 0, z), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_gantry")
+        forge.scene.spawn("Spl Jam " .. i, vec3(SLOT_X, DOCK_UP, z), vec3(0.001, 0.001, 0.001), vec3(1.3, 0.15, 1.1), "metal", false,
+                          nil, { kinematic = true })
+        forge.scene.spawn("Spl Dock " .. i, vec3(SLOT_X, DOCK_UP, z), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_dock")
+        prop("Spl Striker " .. i, vec3(SLOT_X + STRIKER_X[i], 3.95, z + 0.5), vec3(1.0, 1.0, 0.24), "metal_orange", true, "spl_striker")
     end
     prop("Spl Culvert", vec3(800, 0.5, -15.14), vec3(5.0, 1.0, 0.12), "metal_dark", false)
     prop("Spl Outflow", vec3(800, 0.03, -14.7), vec3(5.6, 0.04, 2.0), "foam", false)
@@ -520,56 +523,87 @@ local function updateProps(dt)
     end
 end
 
--- ---- THE CURRENT: the gorge's lane, crates that float and lodge ------------------------
+-- ---- THE CURRENT: the gorge's lane, crates that float, docks that drop ------------------------
 local LANE = WATERS[2]
 local function laneHolds(p) return inRect(p, LANE.x0, LANE.x1, LANE.z0, LANE.z1) end
 
--- The drift logs of a slot: they come down the current behind the crate, bump into it and
--- stay afloat; let go, they sink away.
-local rafts = { { k = 0 }, { k = 0 }, { k = 0 } } -- k: 0 gone .. 1 in place
-local function updateRafts(dt)
-    local m = M()
-    m.raftT = (m.raftT or 0) + dt
-    for i, r in ipairs(rafts) do
-        local on = false
-        for _, s in pairs(m.lane.lodged) do if s == i then on = true end end
-        local before = r.k
-        r.k = on and math.min(r.k + dt / 0.75, 1.0) or math.max(r.k - dt / 0.9, 0.0)
-        if r.k > 0 or before > 0 then
-            local e = 1 - (1 - r.k) ^ 3
-            local drift, y = on and (1 - e) * -3.4 or 0, on and (1 - e) * -0.45 or (r.k - 1) * 1.4
-            local t = m.raftT + i * 2.1
-            local bump = (on and r.k >= 1) and math.exp(-(m.raftT - (r.hit or -9)) * 3.0) or 0
-            if on and r.k >= 1 and before < 1 then
-                r.hit, bump = m.raftT, 1
-                forge.audio.play_at("assets/sounds/thunk.wav", vec3(SLOT_X, 0, SLOT_Z[i]), 0.6, 0.7)
-                forge.fx.burst(vec3(SLOT_X, 0.1, SLOT_Z[i] + 0.9), 14, vec3(1.3, 1.9, 2.4))
-            end
-            y = y + 0.022 * math.sin(t * 1.7) + 0.07 * bump * math.sin((m.raftT - (r.hit or 0)) * 14)
-            forge.scene.setPosition("Spl Raft " .. i, vec3(SLOT_X, r.k > 0 and y or -4.5, SLOT_Z[i] + drift))
-            forge.scene.setRotation("Spl Raft " .. i, vec3(1.3 * math.sin(t * 1.3) + 5 * bump, i * 180 + (1 - e) * 14, 1.6 * math.sin(t * 0.9)))
-        end
+-- The docks: a hard throw at a plate opens its hook; the dock drops along its guide poles,
+-- splashes down and floats. The body and the model move together, so what you see is what
+-- you stand on (but for a slow bob).
+for i = 1, 3 do
+    K.bells[#K.bells + 1] = { id = "bD" .. i, name = "Spl Striker " .. i, ringSpeed = 6.5,
+        center = vec3(SLOT_X + STRIKER_X[i], 3.95, SLOT_Z[i] + 0.5), half = vec3(0.55, 0.55, 0.30) }
+end
+local function placeDock(i, y, tilt)
+    forge.scene.setPosition("Spl Jam " .. i, vec3(SLOT_X, y, SLOT_Z[i]))
+    forge.scene.setPosition("Spl Dock " .. i, vec3(SLOT_X, y, SLOT_Z[i]))
+    forge.scene.setRotation("Spl Dock " .. i, tilt or vec3(0, 0, 0))
+end
+local function docksDown(quiet) -- all afloat at once (a save with the channel solved)
+    for i = 1, 3 do
+        M().dock[i] = { phase = "afloat", t = 9 }
+        K.state.bells["bD" .. i] = true
+        forge.scene.setTexture("Spl Striker " .. i, "metal_green")
+        placeDock(i, 0.0)
+    end
+    if not quiet then forge.log("dock: all afloat") end
+end
+local function docksUp()
+    for i = 1, 3 do
+        M().dock[i] = {}
+        placeDock(i, DOCK_UP)
     end
 end
-
-local function setJam(slot, on) -- the raft under a lodged crate: walkable, so a 0.7 m crate is not the only footing
-    forge.scene.setPosition("Spl Jam " .. slot, vec3(SLOT_X, on and 0.0 or -4.5, SLOT_Z[slot]))
-end
-local function lodgedCount()
+local function lodgedCount() -- docks afloat
     local n = 0
-    for _ in pairs(M().lane.lodged) do n = n + 1 end
+    for i = 1, 3 do if M().dock[i].phase == "afloat" then n = n + 1 end end
     return n
 end
 Z.lodgedCount = lodgedCount
-local function slotFree(i)
-    for _, s in pairs(M().lane.lodged) do if s == i then return false end end
-    return true
+
+local function updateDocks(dt)
+    local m = M()
+    for i = 1, 3 do
+        local d = m.dock[i]
+        local at = vec3(SLOT_X, 0.0, SLOT_Z[i])
+        if not d.phase then
+            if K.bellRung("bD" .. i) then
+                d.phase, d.y, d.v = "fall", DOCK_UP, 0.0
+                forge.audio.play_at("assets/sounds/clunk.wav", at, 1.0, 0.7)
+                forge.log("dock: " .. i .. " falls")
+            end
+        elseif d.phase == "fall" then
+            d.v = d.v - 9.8 * dt
+            d.y = d.y + d.v * dt
+            if d.y <= 0.0 then
+                d.phase, d.t, d.y = "afloat", 0.0, 0.0
+                forge.audio.play_at("assets/sounds/splash.wav", at, 1.0, 0.75)
+                forge.audio.play_at("assets/sounds/thunk.wav", at, 0.8, 0.6)
+                for k = 0, 7 do -- a ring of spray around it
+                    local a = k * math.pi / 4
+                    forge.fx.burst(vec3(SLOT_X + 1.5 * math.cos(a), 0.1, SLOT_Z[i] + 1.3 * math.sin(a)), 9, vec3(1.4, 2.0, 2.6))
+                end
+                forge.camera.shake(0.18)
+                progress("c")
+                forge.log("dock: " .. i .. " afloat")
+            end
+            placeDock(i, d.y)
+        else
+            d.t = d.t + dt
+            local sway = math.exp(-d.t * 1.3) -- it plunges and rocks, then rides the current
+            local y = -0.34 * sway * math.sin(d.t * 6.0) + 0.016 * math.sin(m.moodT * 1.6 + i * 2)
+            forge.scene.setPosition("Spl Jam " .. i, vec3(SLOT_X, -0.34 * sway * math.sin(d.t * 6.0), SLOT_Z[i]))
+            forge.scene.setPosition("Spl Dock " .. i, vec3(SLOT_X, y, SLOT_Z[i]))
+            forge.scene.setRotation("Spl Dock " .. i, vec3(5.0 * sway * math.sin(d.t * 5.0) + 0.7 * math.sin(m.moodT * 1.1 + i), 0,
+                                                           3.0 * sway * math.cos(d.t * 4.0) + 0.6 * math.sin(m.moodT * 0.8 + i * 2)))
+        end
+    end
 end
 
 local function updateLane(dt, pp)
     local m = M()
     local lane = m.lane
-    -- the player is pushed in the lane: hard in the air, a nudge while standing on a lodged crate
+    -- the player is pushed in the lane: hard in the air, a nudge while standing on a dock
     if laneHolds(pp) and pp.y < 3.2 then
         local standing = forge.player.grounded()
         forge.player.push(vec3(0, 0, standing and 0.7 or 1.4)) -- gentler than the crates' flow: a jump must beat it
@@ -578,48 +612,14 @@ local function updateLane(dt, pp)
         local name = c.name
         local at = forge.scene.getPosition(name)
         local id = forge.scene.bodyId(name)
-        local slot = lane.lodged[name]
-        if slot then
-            -- a lodged crate stays put unless the glove (or SPARK) takes it, or it is knocked far off
-            local tz = SLOT_Z[slot]
-            local dx, dz = at.x - SLOT_X, at.z - tz
-            if held(name) or dx * dx + dz * dz > 1.0 then
-                lane.lodged[name] = nil
-                setJam(slot, false)
-                forge.log("lane: " .. name .. " left slot " .. slot)
-            else
-                forge.scene.setPosition(name, vec3(SLOT_X, 0.0, tz))
-                if id ~= 0 then forge.physics.set_velocity(id, vec3(0, 0, 0)) end
-            end
-        elseif laneHolds(at) and at.y < 0.9 and at.y > -3.0 and not held(name) and id ~= 0 then
-            -- float: hold the crate half-submerged, carry it with the current, funnel it to the middle
+        if laneHolds(at) and at.y < 0.9 and at.y > -3.0 and not held(name) and id ~= 0 then
+            -- a crate that missed: half under, down the current beside the docks, over the drop and home again
             local v = forge.physics.velocity(id)
             local vy = math.max(-2.0, math.min(2.0, (0.0 - at.y) * 6.0))
             local vz = v.z + (FLOW - v.z) * math.min(1.0, 3.0 * dt)
-            local target
-            for i = 1, 3 do if slotFree(i) then target = i break end end
-            -- toward the middle to lodge; with every slot taken, round the row (a crate slips past) and over the drop
-            local tx = target and SLOT_X or (at.x < SLOT_X and 796.4 or 803.6)
-            if target then -- a free slot nearer the lip than a lodged crate: go round the row first
-                for j = 1, 3 do
-                    if not slotFree(j) and SLOT_Z[j] > at.z - 1.5 and SLOT_Z[j] < SLOT_Z[target] + 1.5 then
-                        tx = at.x < SLOT_X and 796.4 or 803.6
-                    end
-                end
-            end
-            local vx = (tx - at.x) * 0.9
-            forge.physics.set_velocity(id, vec3(vx, vy, vz))
-            -- lodge in the first free slot (nearest the lip first)
-            if target and at.z >= SLOT_Z[target] - 0.3 then
-                lane.lodged[name] = target
-                setJam(target, true)
-                forge.scene.setPosition(name, vec3(SLOT_X, 0.0, SLOT_Z[target]))
-                forge.physics.set_velocity(id, vec3(0, 0, 0))
-                forge.audio.play_at("assets/sounds/thunk.wav", at, 0.9, 0.9)
-                splash(vec3(at.x, 0.0, at.z), false)
-                progress("c")
-                forge.log("lane: " .. name .. " lodged in slot " .. target)
-            elseif at.z > -6.9 then -- no slot free, or it slipped through: over the drop
+            local tx = at.x < SLOT_X and 796.6 or 803.4
+            forge.physics.set_velocity(id, vec3((tx - at.x) * 0.9, vy, vz))
+            if at.z > -6.9 then
                 forge.audio.play_at("assets/sounds/splash.wav", at, 0.9, 0.7)
                 forge.fx.burst(at, 24, vec3(1.4, 2.0, 2.6))
                 forge.log("lane: " .. name .. " went over the drop - sent home")
@@ -641,7 +641,6 @@ local function updateLane(dt, pp)
         local z = -14.6 + ((m.flowPhase + (i - 1) * 1.5) % 9.0)
         forge.scene.setPosition("Spl Flow " .. i, vec3(795.8 + ((i - 1) % 3) * 4.2, 0.03, math.min(z, -6.9)))
     end
-    if lane.lastN ~= lodgedCount() then lane.lastN = lodgedCount() end
 end
 
 -- ---- THE SLUICE: a counterweight in proportion to load ------------------------------
@@ -1094,14 +1093,14 @@ local function solved(area) -- the key is seated, or already in someone's hands
 end
 
 local LABEL = {
-    w = "THE SLUICE: the chamber is flooded", c = "THE CURRENT: the water runs for the drop",
+    w = "THE SLUICE: the chamber is flooded", c = "THE CURRENT: three docks still hang from their hooks",
     e = "THE TURBINE HALL: it is dark in there", crest = "The dam crest: the caravan is at the far end",
 }
 local HINTS = { -- [area] = { first (vague), second (plain) }
     w = { "That plate by the chamber is a scale. Listen to the chains.",
           "The sluice wants three weights: your crates, or you and two of them. It holds a while after you step off." },
-    c = { "Whatever floats down there stops at the grate.",
-          "Throw crates upstream. They lodge in a row: jump along them, against the current." },
+    c = { "Three docks hang over the channel. Nobody has let them down in years.",
+          "Hit the orange plate beside a hook with a crate: the dock drops. Then jump along them, against the current." },
     e = { "The hall is dark. Your drone could carry a light for you.",
           "Send SPARK ahead with F. Find the prism and bring it to the violet mark." },
 }
@@ -1190,7 +1189,7 @@ function Z.update(dt, pp)
     end
     updatePins(dt)
     updateLane(dt, pp)
-    updateRafts(dt)
+    updateDocks(dt)
     updateSluice(dt, pp)
     updateTurbine(dt, pp)
     updateProps(dt)
@@ -1287,6 +1286,7 @@ function Z.resume(cp)
         if Missions.isDone("crossing", k.obj) then pinKey(k.name, true) end
     end
     if Missions.isDone("crossing", "turbine") then turbineOn(true) end
+    if Missions.isDone("crossing", "current") then docksDown(true) end
     if Missions.isDone("crossing", "crown") or seatedCount() >= 3 then
         crownUp(true)
         forge.scene.setPosition("Spl Crown", vec3(762.0, 8.6, -6.75))
@@ -1312,8 +1312,6 @@ function Z.resetArea(cp)
     local m = M()
     for _, c in ipairs(PROPS) do
         if c.area == area and not m.pinned[c.name] then
-            m.lane.lodged[c.name] = nil
-            for i = 1, 3 do setJam(i, false) end
             K.sendHome(c)
             n = n + 1
         end
@@ -1325,8 +1323,8 @@ end
 -- resetGame: water up, keys loose, the hall dark, the gate down, the cart dead.
 function Z.reset()
     SPILLWAY_MEM = freshMem()
-    for i = 1, 3 do setJam(i, false) end
     if not SPILLWAY_BUILT then return end
+    docksUp()
     local m = M()
     setLevel("Spl Water W", WY)
     forge.scene.setPosition("Spl Crown", vec3(762.0, 2.6, -6.75))

@@ -1,6 +1,6 @@
 -- tools/dev/test_spillway.lua - the Spillway, played by script (ADR-034).
 -- cp tools/dev/test_spillway.lua build/_start.lua && bash tools/dev/rundev.sh 260
--- WHAT IS REAL: the puzzle logic and the physics. Crates fall, float, lodge and
+-- WHAT IS REAL: the puzzle logic and the physics. Crates fall, float, hit plates and
 -- stand under the player; the plate weighs real bodies; the beam is real
 -- raycasts against the real prism, receiver and walls; water takes the player
 -- by the same feet-below-surface rule; the E verb, the missions and the kit's
@@ -179,32 +179,39 @@ chk("e1 the current pushes the player toward the drop", function() return P().z 
 untilC("e1 deep water returns the player to the centre checkpoint", function()
     return P().z > -6 and P().y > 1.5 end, 6)
 chk("e1 the player lost nothing but a few seconds", function() return DBG.cp() == SPL.CP.c end)
--- throw crates in: they float, lodge in a row
-put("Spl Crate C1", 800.0, 2.4, -13.0)
-untilC("e2 crate 1 floats and lodges at the grate (slot 1)", function() return M().lane.lodged["Spl Crate C1"] == 1 end, 12)
-chk("e2 it floats half-submerged", function() return math.abs(pos("Spl Crate C1").y) < 0.2, fmt(pos("Spl Crate C1")) end)
-put("Spl Crate C2", 799.0, 2.4, -14.2)
-untilC("e2 crate 2 lodges in slot 2", function() return M().lane.lodged["Spl Crate C2"] == 2 end, 14)
-put("Spl Crate C3", 801.0, 2.4, -14.8)
-untilC("e2 crate 3 lodges in slot 3", function() return M().lane.lodged["Spl Crate C3"] == 3 end, 16)
-chk("e2 three stepping stones in a row", function() return SPL.lodgedCount() == 3, SPL.lodgedCount() end)
--- a 4th crate has nowhere to lodge: round the row and over the drop, then home
+-- real bodies at the plates: a soft knock does nothing, a throw opens the hook
+local PLATE_AT = { vec3(802.6, 3.95, -7.25), vec3(797.4, 3.95, -10.1), vec3(802.6, 3.95, -12.95) }
+local function knock(i, crate, speed)
+    act(function()
+        forge.scene.setPosition(crate, vec3(PLATE_AT[i].x, PLATE_AT[i].y + 0.1, PLATE_AT[i].z + 1.6))
+        forge.physics.set_velocity(forge.scene.bodyId(crate), vec3(0, 0.6, -speed))
+    end)
+end
+knock(1, "Spl Crate C1", 4.0); wait(1.5)
+chk("e2 a soft knock leaves dock 1 on its hook", function() return M().dock[1].phase == nil and pos("Spl Dock 1").y > 2.4, fmt(pos("Spl Dock 1")) end)
+knock(1, "Spl Crate C1", 12.0)
+untilC("e2 a throw at its plate drops dock 1", function() return M().dock[1].phase == "afloat" end, 6); wait(3.0)
+chk("e2 it floats at the water line", function() return math.abs(pos("Spl Dock 1").y) < 0.2 and math.abs(pos("Spl Jam 1").y) < 0.1, fmt(pos("Spl Dock 1")) end)
+knock(2, "Spl Crate C2", 12.0)
+untilC("e2 dock 2 drops", function() return M().dock[2].phase == "afloat" end, 6)
+knock(3, "Spl Crate C3", 12.0)
+untilC("e2 dock 3 drops", function() return M().dock[3].phase == "afloat" end, 6); wait(3.0)
+chk("e2 three docks in a row", function() return SPL.lodgedCount() == 3, SPL.lodgedCount() end)
+-- a crate that misses floats past the docks and over the drop, then home
 put("Spl Crate W1", 797.0, 2.4, -14.5)
-untilC("e3 a spare crate goes over the drop and comes home", function()
+untilC("e3 a stray crate goes over the drop and comes home", function()
     return near(pos("Spl Crate W1"), vec3(766.8, 1.36, -4.8)) < 1.0 end, 16)
--- stand on each lodged crate (a real body under a real player)
+-- stand on each dock (a real body under a real player)
 for i, z in ipairs({ -7.75, -10.6, -13.45 }) do
     tp(800.0, 0.35 + 0.97, z, 0); wait(0.8)
-    chk("e4 stands on lodged crate " .. i, function() return P().y > 1.0 and P().y < 1.8 and math.abs(P().z - z) < 1.2, fmt(P()) end)
+    chk("e4 stands on dock " .. i, function() return P().y > 1.0 and P().y < 1.8 and math.abs(P().z - z) < 1.2, fmt(P()) end)
 end
 tp(800.0, 1.95, -17.0, 0); wait(0.6)
 chk("e4 the far platform: key C waits at the upstream end", function()
     return P().y > 1.5 and near(pos("Spl Key C"), vec3(800.0, 2.06, -21.0)) < 0.6, fmt(P()) end)
--- the glove takes a crate off its slot: the slot opens again
-act(function() forge.scene.setPosition("Spl Crate C1", vec3(796.0, 1.5, -4.4)) end)
-untilC("e4 a crate taken away frees its slot", function() return SPL.lodgedCount() == 2 end, 4)
-put("Spl Crate C1", 800.0, 2.4, -13.0)
-untilC("e4 and it lodges again", function() return SPL.lodgedCount() == 3 end, 14)
+act(function() SPL.resetArea(SPL.CP.c) end); wait(0.5)
+chk("e4 R brings the crates back and leaves the docks afloat", function()
+    return SPL.lodgedCount() == 3 and near(pos("Spl Crate C1"), vec3(796.5, 1.36, -4.4)) < 1.0, SPL.lodgedCount() end)
 
 -- ======================= F. THE TURBINE HALL (east) =======================
 tp(825.0, 1.95, -8.5, 0); wait(1.5)

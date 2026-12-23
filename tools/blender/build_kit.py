@@ -94,6 +94,10 @@ class Piece:
         return ob
 
     def box(self, c, s, mat, bevel=0.006, seg=2, rot=None):
+        # Parts often end in the same plane, and two faces in one plane flicker (tools/check_coplanar.py):
+        # each part is a hair larger than the one before, 0 to 3.8 mm.
+        hair = 0.00063 * (len(self.parts) % 7)
+        s = tuple(v + 2 * hair if v > 0 else v for v in s)
         bpy.ops.mesh.primitive_cube_add(size=1)
         ob = bpy.context.active_object
         ob.data.transform(Matrix.Diagonal((*s, 1)))
@@ -265,8 +269,8 @@ def door():
             p.box((x, f * 0.142, 0.62), (0.74, 0.022, 0.84), "pbr_painted_metal.state", 0.010)
             p.box((x, f * 0.140, -0.98), (0.96, 0.018, 0.34), "pbr_hazard", 0.004, 1)
         p.box((0, f * 0.135, -0.02), (2.12, 0.05, 0.12), "pbr_metal.dark", 0.010)
-        p.box((0, f * 0.140, -0.02), (0.34, 0.040, 0.30), "pbr_metal", 0.016, 3)
-        p.box((0, f * 0.157, -0.02), (0.18, 0.006, 0.05), "emit_red", 0.002, 1)
+        p.box((0, f * 0.140, -0.02), (0.34, 0.064, 0.30), "pbr_metal", 0.016, 3)  # stands proud of the crossbar
+        p.box((0, f * 0.173, -0.02), (0.18, 0.006, 0.05), "emit_red", 0.002, 1)
     return p.build((2.2, 0.32, 2.5))
 
 
@@ -372,7 +376,7 @@ def platform():  # real size 2.6 x 2.4 x 0.3
     p.box((0, 0, 0.138), (2.44, 0.14, 0.006), "pbr_hazard", 0.0)
     for x in (-1, 1):
         for y in (-1, 1):
-            p.box((x * 1.21, y * 1.11, 0.0), (0.18, 0.18, 0.302), "pbr_metal.dark", 0.012, 2)
+            p.box((x * 1.218, y * 1.118, 0.0), (0.18, 0.18, 0.312), "pbr_metal.dark", 0.012, 2)
             p.cyl((x * 1.21, y * 1.11, 0.148), (x * 1.21, y * 1.11, 0.150), 0.03, "pbr_metal", n=6)
     return p.build((2.6, 2.4, 0.30))
 
@@ -382,7 +386,7 @@ def pedestal():  # 1 x 1 x 1
     p.box((0, 0, -0.44), (1.0, 1.0, 0.12), "pbr_metal.dark", 0.014, 3)
     p.box((0, 0, 0.0), (0.86, 0.86, 0.80), "pbr_painted_metal", 0.016, 3)
     p.box((0, 0, 0.45), (1.0, 1.0, 0.10), "pbr_metal.dark", 0.014, 3)
-    p.box((0, 0, 0.497), (0.84, 0.84, 0.006), "pbr_diamond_plate", 0.0)
+    p.box((0, 0, 0.500), (0.84, 0.84, 0.008), "pbr_diamond_plate", 0.0)
     for s in (-1, 1):
         for a in (0, 1):
             c = (s * 0.436, 0, 0.0) if a else (0, s * 0.436, 0.0)
