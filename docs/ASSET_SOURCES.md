@@ -142,6 +142,7 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/maps/vault.map, valley.map, dam.map, lands.map (line sheets for the in-game map) | Generated in this repo by `tools/gen_maps.py` from the terrain models and the scripts | our own work (CC0) |
 | assets/models/itm_scrap, itm_wire, itm_glass, itm_plan, itm_heart_legs, itm_heart_legs_glow, itm_case, itm_case_lid, itm_pack, itm_pack_lamp, tube_lock, tube_lock_eye (GLB: things to pick up, the transport case, the lock on a glass tube) | Modelled in this repo by `tools/blender/build_items.py`; surfaces from the material library | our own work (CC0) |
 | assets/models/unit_strider, strider_legs (GLB: the spare body with its second pair of legs, and the legs alone) | Modelled and rigged in this repo by `tools/gen_unit.py --strider` | our own work (CC0) |
+| assets/models/unit_body, unit_body_strider (GLB: the third-person body with its clips) | Modelled, rigged and animated in this repo by `tools/blender/build_body.py` (body from `tools/gen_unit.py` and `glove.glb`; all motion written by script) | our own work (CC0) |
 
 Licences to avoid:
 - CC-BY-NC, CC-BY-ND, "free for personal use", and "non-commercial only". These block later release or sale.
