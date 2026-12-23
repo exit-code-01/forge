@@ -16,6 +16,7 @@
 
 #include "VulkanCommon.hpp"
 
+#include "assets/TextureCook.hpp"
 #include "forge/renderer/Renderer.hpp" // TextureKind
 
 #include <cstdint>
@@ -33,6 +34,11 @@ public:
     // any Vulkan failure.
     VulkanTexture(const VulkanDevice& device, VkCommandPool pool, uint32_t width, uint32_t height,
                   std::span<const uint8_t> rgba, TextureKind kind, float alphaCutoff);
+    // Block-compressed levels (cooked, not Rgba8), already copied into
+    // `staging` from offset 0. Only records the upload into `cmd`: submit it,
+    // and keep `staging` alive until it has run.
+    VulkanTexture(const VulkanDevice& device, const assets::CookedTexture& cooked, TextureKind kind,
+                  VkCommandBuffer cmd, VkBuffer staging);
     ~VulkanTexture();
 
     VulkanTexture(const VulkanTexture&) = delete;
@@ -44,6 +50,10 @@ public:
     [[nodiscard]] VkDeviceSize bytes() const { return m_bytes; } // GPU memory, all levels
 
 private:
+    // m_mipLevels levels of `format`, its memory and its view.
+    void create(const VulkanDevice& device, uint32_t width, uint32_t height, VkFormat format,
+                VkImageUsageFlags usage);
+
     VkDevice m_device = VK_NULL_HANDLE; // borrowed
     VkImage m_image = VK_NULL_HANDLE;
     VkDeviceMemory m_memory = VK_NULL_HANDLE;

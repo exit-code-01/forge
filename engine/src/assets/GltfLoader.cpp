@@ -156,7 +156,7 @@ private:
                 if (bytes == nullptr) {
                     throw std::runtime_error("image buffer view has no data");
                 }
-                m_out.images.push_back(loadImageFromMemory(bytes, image->buffer_view->size, label));
+                m_out.images.push_back(openImageFromMemory(bytes, image->buffer_view->size, label));
                 m_out.imageSources.emplace_back();
             } else if (image->uri != nullptr && std::strncmp(image->uri, "data:", 5) == 0) {
                 const char* comma = std::strchr(image->uri, ',');
@@ -178,7 +178,7 @@ private:
                 }
                 try {
                     m_out.images.push_back(
-                        loadImageFromMemory(static_cast<const uint8_t*>(decoded), size, label));
+                        openImageFromMemory(static_cast<const uint8_t*>(decoded), size, label));
                     m_out.imageSources.emplace_back();
                 } catch (...) {
                     std::free(decoded);
@@ -189,7 +189,7 @@ private:
                 std::string uri = image->uri;
                 uri.resize(cgltf_decode_uri(uri.data()));
                 const std::string file = (m_dir / uri).lexically_normal().string();
-                m_out.images.push_back(loadImage(file));
+                m_out.images.push_back(openImage(file));
                 m_out.imageSources.push_back(file);
             } else {
                 throw std::runtime_error("image has neither data nor uri");
@@ -293,10 +293,12 @@ private:
     // channel of the roughness/metallic map, where such a file has garbage.
     // Returns the image to use, a new one with R copied in when needed.
     int32_t mergeOcclusion(int32_t occlusion, int32_t roughMetal, MaterialData& material) {
-        const ImageData& source = m_out.images[static_cast<size_t>(occlusion)];
+        ImageData source = m_out.images[static_cast<size_t>(occlusion)];
+        decodeImage(source, m_path); // the file's own images stay as they are
         ImageData merged;
         if (roughMetal >= 0) {
             merged = m_out.images[static_cast<size_t>(roughMetal)];
+            decodeImage(merged, m_path);
             if (merged.width != source.width || merged.height != source.height) {
                 FORGE_WARN("model {}: material '{}': occlusion and roughness maps differ in size; "
                            "occlusion ignored",

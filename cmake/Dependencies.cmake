@@ -239,3 +239,25 @@ FetchContent_Declare(miniaudio
 FetchContent_MakeAvailable(miniaudio)
 add_library(miniaudio INTERFACE)
 target_include_directories(miniaudio SYSTEM INTERFACE ${miniaudio_SOURCE_DIR})
+
+# ---- bc7enc (ADR-038, R4) — consumed by: engine/src/assets/TextureCook.cpp
+# The BC7 block encoder from bc7enc_rdo (MIT or public domain, see the end of
+# bc7enc.cpp; only that file and its header are compiled: the repo's ISPC and
+# LodePNG parts carry other licences and are not used). No release tags: pinned
+# to the master commit resolved on 2026-12-23. BC5 comes from stb_dxt.h.
+FetchContent_Declare(bc7enc
+    GIT_REPOSITORY https://github.com/richgel999/bc7enc_rdo.git
+    GIT_TAG        b9438627eef73a1157e84201b6fa6eb2ffd6d9f0
+    SOURCE_SUBDIR  cmake-subdir-intentionally-unused
+)
+FetchContent_MakeAvailable(bc7enc)
+# One TU of our own around both encoders: warnings off for them alone, and
+# optimized in Debug builds too (encoding every texture unoptimized takes
+# minutes).
+add_library(block_encoders STATIC ${CMAKE_CURRENT_LIST_DIR}/BlockEncoders.cpp)
+target_include_directories(block_encoders SYSTEM PUBLIC ${bc7enc_SOURCE_DIR} ${stb_SOURCE_DIR})
+if(MSVC)
+    target_compile_options(block_encoders PRIVATE /w)
+else()
+    target_compile_options(block_encoders PRIVATE -w -O2)
+endif()

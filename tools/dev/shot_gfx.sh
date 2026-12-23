@@ -14,6 +14,7 @@ EXE="$(realpath "${FORGE_EXE:-build/release/bin/forge_sandbox.exe}")"
 D="$ROOT/build/_run/shot"
 ASSETS="$(realpath "${FORGE_SHOT_ASSETS:-assets}")"
 export FORGE_TITLE="${FORGE_TITLE:-Forge shots}"
+export FORGE_TEXCACHE="${FORGE_TEXCACHE:-$(cygpath -am "$ROOT/build/_texcache")}" # as gate.sh
 mkdir -p "$D/build" "$OUT"
 rm -rf "$D/build/_saves" "$OUT"/*.png
 link() { MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$@" >/dev/null 2>&1; }

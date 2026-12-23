@@ -30,6 +30,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -75,6 +77,42 @@ ImageData loadImageFromMemory(const uint8_t* bytes, size_t size, const std::stri
     FORGE_INFO("image decoded: {} ({}x{}, {} source channels)", name, width, height,
                sourceChannels);
     return out;
+}
+
+namespace {
+
+ImageData openBytes(std::vector<uint8_t> bytes, const std::string& name) {
+    int width = 0;
+    int height = 0;
+    int sourceChannels = 0;
+    if (bytes.empty() || stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width,
+                                               &height, &sourceChannels) == 0) {
+        throw std::runtime_error("image import failed: " + name + " (not a readable PNG or JPEG)");
+    }
+    ImageData out;
+    out.width = static_cast<uint32_t>(width);
+    out.height = static_cast<uint32_t>(height);
+    out.file = std::move(bytes);
+    return out;
+}
+
+} // namespace
+
+ImageData openImage(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),
+                               std::istreambuf_iterator<char>());
+    return openBytes(std::move(bytes), path);
+}
+
+ImageData openImageFromMemory(const uint8_t* bytes, size_t size, const std::string& name) {
+    return openBytes(std::vector<uint8_t>(bytes, bytes + size), name);
+}
+
+void decodeImage(ImageData& image, const std::string& name) {
+    if (!image.file.empty()) {
+        image = loadImageFromMemory(image.file.data(), image.file.size(), name);
+    }
 }
 
 ImageData halveImage(const ImageData& image, TextureKind kind) {

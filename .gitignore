@@ -37,3 +37,6 @@ dist/
 
 # Vulkan pipeline cache written beside settings.ini (ADR-038)
 /pipeline_cache.bin
+
+# Block-compressed textures, encoded on first start (ADR-038)
+/cache/

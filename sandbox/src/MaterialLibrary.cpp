@@ -167,15 +167,9 @@ forge::TextureHandle MaterialLibrary::map(const std::string& file, forge::Textur
     }
     forge::TextureHandle texture = fallback;
     try {
-        forge::assets::ImageData image = forge::assets::loadImage(m_folder + "/" + file);
-        if (m_half) {
-            const float coverage = cutout ? forge::assets::alphaCoverage(image, alphaCutoff) : 0.0f;
-            image = forge::assets::halveImage(image, kind);
-            if (cutout) {
-                forge::assets::restoreAlphaCoverage(image, alphaCutoff, coverage);
-            }
-        }
-        texture = m_renderer.addTexture(image.width, image.height, image.rgba, kind, alphaCutoff);
+        const std::string path = m_folder + "/" + file;
+        texture = m_renderer.addImageTexture(forge::assets::openImage(path), path, kind,
+                                             alphaCutoff, m_half);
     } catch (const std::exception& e) {
         FORGE_WARN("materials: map skipped: {}", e.what());
     }

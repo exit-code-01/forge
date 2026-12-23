@@ -31,6 +31,7 @@ LIBS = [
     ("Vulkan-Headers", "Apache-2.0 / MIT", "https://github.com/KhronosGroup/Vulkan-Headers", "vulkan_headers-src", ["LICENSE.md", "LICENSE.txt"]),
     ("Jolt Physics", "MIT", "https://github.com/jrouwe/JoltPhysics", "joltphysics-src", ["LICENSE"]),
     ("stb", "MIT / public domain", "https://github.com/nothings/stb", "stb-src", ["LICENSE"]),
+    ("bc7enc (bc7enc.cpp)", "MIT / public domain", "https://github.com/richgel999/bc7enc_rdo", "bc7enc-src", ["LICENSE"]),
     ("cgltf", "MIT", "https://github.com/jkuhlmann/cgltf", "cgltf-src", ["LICENSE"]),
     ("Assimp", "BSD-3-Clause", "https://github.com/assimp/assimp", "assimp-src", ["LICENSE"]),
     ("Lua", "MIT", "https://github.com/lua/lua", "lua-src", ["lua.h"]),

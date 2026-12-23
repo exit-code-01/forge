@@ -7,6 +7,7 @@
 #include "VulkanSwapchain.hpp"
 #include "VulkanTexture.hpp"
 
+#include "assets/TextureCook.hpp"
 #include "forge/core/Log.hpp"
 #include "forge/platform/Window.hpp"
 #include "forge/renderer/Renderer.hpp"
@@ -31,6 +32,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -379,6 +381,18 @@ struct Renderer::Impl {
         uint32_t material = 0; // its implicit material: this texture, default surface
     };
     std::vector<TextureEntry> textures;
+    // addImageTexture hands images to the cooker's threads; the entry has no
+    // texture (its slot shows texture 0) until finishTextures.
+    struct PendingTexture {
+        uint32_t handle = 0;
+        TextureKind kind = TextureKind::Color;
+        float alphaCutoff = 0.5f;
+        std::future<assets::CookedTexture> job;
+    };
+    std::vector<PendingTexture> pendingTextures;
+    std::unique_ptr<assets::TextureCooker> cooker; // made on first use
+    std::string textureCachePath;
+    bool blockCompression = false;
 
     // Directional shadow map (ADR-014): persistent, NOT tied to the swapchain.
     // One layer per cascade (ADR-033): the array view is sampled, the
@@ -542,6 +556,9 @@ struct Renderer::Impl {
     void createImageSemaphores();
     [[nodiscard]] bool recreateSwapchain();
     void writeTextureSlots(uint32_t first, uint32_t count) const;
+    [[nodiscard]] bool tableFull();
+    uint32_t addTextureEntry(std::unique_ptr<VulkanTexture> texture);
+    void finishTextures();
     void writeMaterial(uint32_t index, const GpuMaterial& material, bool doubleSided);
     void buildMeshEntry(std::span<const Vertex> vertices, std::span<const uint32_t> indices,
                         std::span<const SkinVertex> skin, MeshEntry& out) const;
@@ -840,7 +857,8 @@ void Renderer::Impl::writeTextureSlots(uint32_t first, uint32_t count) const {
     std::vector<VkDescriptorImageInfo> infos(count);
     for (uint32_t i = 0; i < count; ++i) {
         const size_t slot = first + i;
-        const TextureEntry& entry = textures[slot < textures.size() ? slot : 0];
+        const bool ready = slot < textures.size() && textures[slot].texture != nullptr;
+        const TextureEntry& entry = textures[ready ? slot : 0];
         infos[i] = {materialSampler, entry.texture->view(),
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
@@ -2432,6 +2450,25 @@ void Renderer::Impl::savePipelineCache() const {
     FORGE_INFO("pipeline cache: saved {} bytes to {}", size, pipelineCachePath);
 }
 
+namespace {
+
+// Block-compressed textures need the feature and the three formats used.
+bool supportsBlockTextures(const VulkanDevice& device) {
+    constexpr VkFormatFeatureFlags kNeeded = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                             VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    bool all = device.caps().textureCompressionBC;
+    for (const VkFormat format :
+         {VK_FORMAT_BC7_SRGB_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK}) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(device.physical(), format, &properties);
+        all = all && (properties.optimalTilingFeatures & kNeeded) == kNeeded;
+    }
+    return all;
+}
+
+} // namespace
+
 Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig& config)
     : m_impl(std::make_unique<Impl>(window, context)) {
     // GLFW picks the right platform surface extension (win32/xlib/wayland/…)
@@ -2446,6 +2483,9 @@ Renderer::Renderer(Window& window, VulkanContext& context, const RendererConfig&
     m_impl->clampSettings();
     m_impl->pipelineCachePath = config.pipelineCachePath;
     m_impl->loadPipelineCache();
+    m_impl->textureCachePath = config.textureCachePath;
+    m_impl->blockCompression = config.compressTextures && supportsBlockTextures(*m_impl->device);
+    FORGE_INFO("textures: {}", m_impl->blockCompression ? "BC7/BC5" : "RGBA8");
 
     const VkExtent2D extent = framebufferExtent(window);
     m_impl->swapchain = std::make_unique<VulkanSwapchain>(*m_impl->device, m_impl->surface,
@@ -2525,6 +2565,7 @@ Renderer::~Renderer() {
     const VkDevice dev = m_impl->device ? m_impl->device->device() : VK_NULL_HANDLE;
     if (dev != VK_NULL_HANDLE) {
         m_impl->device->waitIdle(); // never destroy what the GPU still reads
+        m_impl->cooker.reset();
         for (const VkSemaphore s : m_impl->renderFinished) {
             vkDestroySemaphore(dev, s, nullptr);
         }
@@ -2664,33 +2705,45 @@ void Renderer::updateMesh(MeshHandle handle, std::span<const Vertex> vertices,
                indices.size());
 }
 
-TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
-                                   TextureKind kind, float alphaCutoff) {
-    Impl& impl = *m_impl;
-    // Full table: degrade, never throw (a model pack must not kill a frame).
-    // Handles 0 and 1 are created in the constructor, so the fallback exists.
-    if (impl.textures.size() >= kMaxTextures) {
-        if (!impl.textureCapWarned) {
-            impl.textureCapWarned = true;
-            FORGE_WARN("texture table full ({} textures): further textures draw as white",
-                       kMaxTextures);
-        }
-        return whiteTexture();
+// Full table: degrade, never throw (a model pack must not kill a frame).
+// Handles 0 and 1 are created in the constructor, so the fallback exists.
+bool Renderer::Impl::tableFull() {
+    if (textures.size() < kMaxTextures) {
+        return false;
     }
-    Impl::TextureEntry entry;
-    entry.texture = std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height,
-                                                    rgba, kind, alphaCutoff);
-    const auto handle = static_cast<uint32_t>(impl.textures.size());
-    // The implicit material: this texture as authored, with the surface every
-    // draw had before materials existed (ADR-033's defaults).
+    if (!textureCapWarned) {
+        textureCapWarned = true;
+        FORGE_WARN("texture table full ({} textures): further textures draw as white",
+                   kMaxTextures);
+    }
+    return true;
+}
+
+// The next handle, with its implicit material: this texture as authored, with
+// the surface every draw had before materials existed (ADR-033's defaults).
+uint32_t Renderer::Impl::addTextureEntry(std::unique_ptr<VulkanTexture> texture) {
+    const auto handle = static_cast<uint32_t>(textures.size());
     GpuMaterial material;
     material.params =
         glm::vec4(DrawItem::kDefaultRoughness, DrawItem::kDefaultMetallic, 1.0f, 0.0f);
-    constexpr uint32_t kWhite = whiteTexture().value;
+    constexpr uint32_t kWhite = Renderer::whiteTexture().value;
     material.tex = glm::uvec4(handle, kWhite, kWhite, kWhite);
-    entry.material = impl.materialCount;
-    impl.writeMaterial(entry.material, material, false);
-    impl.textures.push_back(std::move(entry));
+    TextureEntry entry;
+    entry.texture = std::move(texture);
+    entry.material = materialCount;
+    writeMaterial(entry.material, material, false);
+    textures.push_back(std::move(entry));
+    return handle;
+}
+
+TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
+                                   TextureKind kind, float alphaCutoff) {
+    Impl& impl = *m_impl;
+    if (impl.tableFull()) {
+        return whiteTexture();
+    }
+    const uint32_t handle = impl.addTextureEntry(std::make_unique<VulkanTexture>(
+        *impl.device, impl.commandPool, width, height, rgba, kind, alphaCutoff));
     // The upload above ended in a queue wait, so no frame is using the set.
     // Texture 0 fills the whole array: see writeTextureSlots.
     impl.writeTextureSlots(handle, handle == 0 ? kMaxTextures : 1u);
@@ -2698,7 +2751,109 @@ TextureHandle Renderer::addTexture(uint32_t width, uint32_t height, std::span<co
     return {handle};
 }
 
+TextureHandle Renderer::addImageTexture(assets::ImageData image, std::string name, TextureKind kind,
+                                        float alphaCutoff, bool halve) {
+    Impl& impl = *m_impl;
+    if (impl.tableFull()) {
+        return whiteTexture();
+    }
+    assets::CookOptions options;
+    options.kind = kind;
+    options.alphaCutoff = alphaCutoff;
+    options.halve = halve;
+    options.compress = impl.blockCompression;
+    options.cacheDir = impl.textureCachePath;
+    if (!impl.blockCompression) { // RGBA8, made and uploaded here
+        try {
+            const assets::CookedTexture cooked =
+                assets::cookTexture(std::move(image), name, options);
+            return addTexture(cooked.width, cooked.height, cooked.data, kind, alphaCutoff);
+        } catch (const std::exception& e) {
+            FORGE_WARN("texture {}: {}", name, e.what());
+            return kind == TextureKind::Normal ? flatNormalTexture() : whiteTexture();
+        }
+    }
+    if (!impl.cooker) {
+        impl.cooker = std::make_unique<assets::TextureCooker>();
+    }
+    const uint32_t handle = impl.addTextureEntry(nullptr);
+    impl.pendingTextures.push_back(
+        {handle, kind, alphaCutoff,
+         impl.cooker->submit(std::move(image), std::move(name), std::move(options))});
+    return {handle};
+}
+
+// Waits for the cooked textures and uploads them, many to a submit.
+void Renderer::Impl::finishTextures() {
+    if (pendingTextures.empty()) {
+        return;
+    }
+    constexpr size_t kStagingPerSubmit = size_t{32} << 20;
+    const auto start = std::chrono::steady_clock::now();
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    std::vector<GpuBuffer> staging;
+    size_t staged = 0;
+    const auto submit = [&] {
+        if (cmd != VK_NULL_HANDLE) {
+            endOneShot(*device, commandPool, cmd);
+            cmd = VK_NULL_HANDLE;
+            staging.clear();
+            staged = 0;
+        }
+    };
+    uint32_t cached = 0;
+    uint64_t bytes = 0;
+    for (PendingTexture& pending : pendingTextures) {
+        std::unique_ptr<VulkanTexture>& texture = textures[pending.handle].texture;
+        assets::CookedTexture cooked;
+        try {
+            cooked = pending.job.get();
+        } catch (const std::exception& e) {
+            FORGE_WARN("texture[{}]: {}", pending.handle, e.what());
+            const bool normal = pending.kind == TextureKind::Normal;
+            const std::array<uint8_t, 4> texel = normal
+                                                     ? std::array<uint8_t, 4>{128, 128, 255, 255}
+                                                     : std::array<uint8_t, 4>{255, 255, 255, 255};
+            texture = std::make_unique<VulkanTexture>(*device, commandPool, 1, 1, texel,
+                                                      pending.kind, 0.0f);
+            continue;
+        }
+        cached += cooked.fromCache ? 1u : 0u;
+        if (cooked.format == assets::TexelFormat::Rgba8) { // small: the plain path
+            texture =
+                std::make_unique<VulkanTexture>(*device, commandPool, cooked.width, cooked.height,
+                                                cooked.data, pending.kind, pending.alphaCutoff);
+        } else {
+            if (cmd == VK_NULL_HANDLE) {
+                cmd = beginOneShot(*device, commandPool);
+            }
+            GpuBuffer& buffer = staging.emplace_back(
+                *device, cooked.data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            buffer.writeBytes(cooked.data.data(), cooked.data.size());
+            texture = std::make_unique<VulkanTexture>(*device, cooked, pending.kind, cmd,
+                                                      buffer.handle());
+            staged += cooked.data.size();
+            if (staged >= kStagingPerSubmit) {
+                submit();
+            }
+        }
+        bytes += texture->bytes();
+    }
+    submit();
+    device->waitIdle(); // frames in flight read the set
+    for (const PendingTexture& pending : pendingTextures) {
+        writeTextureSlots(pending.handle, 1);
+    }
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+    FORGE_INFO("textures: {} loaded ({} from the cache), {:.1f} MiB, waited {:.2f} s",
+               pendingTextures.size(), cached, static_cast<double>(bytes) / (1024.0 * 1024.0),
+               took.count());
+    pendingTextures.clear();
+}
+
 uint64_t Renderer::textureBytes() const {
+    m_impl->finishTextures();
     uint64_t total = 0;
     for (const Impl::TextureEntry& entry : m_impl->textures) {
         total += entry.texture->bytes();
@@ -2771,6 +2926,7 @@ void Renderer::updateMaterial(MaterialHandle handle, const MaterialDesc& desc) {
 void Renderer::updateTexture(TextureHandle handle, uint32_t width, uint32_t height,
                              std::span<const uint8_t> rgba, TextureKind kind, float alphaCutoff) {
     Impl& impl = *m_impl;
+    impl.finishTextures(); // a pending one must not land on top of this
     Impl::TextureEntry& entry = impl.textures.at(handle.value);
     impl.device->waitIdle(); // the old image may be mid-sample on the GPU
     entry.texture = std::make_unique<VulkanTexture>(*impl.device, impl.commandPool, width, height,
@@ -2784,6 +2940,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
                          std::span<const glm::mat4> joints) {
     Impl& impl = *m_impl;
     const VkDevice dev = impl.device->device();
+    impl.finishTextures(); // nothing to do after the first frame
 
     // Minimized: zero-sized framebuffer, nothing to render into.
     const VkExtent2D extent = framebufferExtent(impl.window);

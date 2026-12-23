@@ -16,7 +16,7 @@ Binding rules: CLAUDE.md. Channel: docs/COLLAB_LOG.md.
 Vulkan SDK 1.3+ (LunarG): not needed to build (volk loads the loader at runtime, headers are fetched), but needed for `glslc` (shader edits, lane C1) and the validation layer (the gate requires it).
 Confirm with `glslc --version` and `echo %VULKAN_SDK%`.
 
-**Dependencies**: all fetched by CMake `FetchContent` from GitHub, pinned (cmake/Dependencies.cmake): GLFW, GLM, Vulkan-Headers, volk, JoltPhysics, stb, cgltf, assimp, Lua. Nothing is vendored, so the **first configure needs network access and takes a while** (assimp and Jolt are big). Later configures are offline.
+**Dependencies**: all fetched by CMake `FetchContent` from GitHub, pinned (cmake/Dependencies.cmake): GLFW, GLM, Vulkan-Headers, volk, JoltPhysics, stb, cgltf, assimp, Lua, bc7enc. Nothing is vendored, so the **first configure needs network access and takes a while** (assimp and Jolt are big). Later configures are offline.
 SPIR-V (`engine/shaders/*.spv`) is checked in and embedded by pure CMake (ADR-011), so building needs no shader compiler.
 
 **Commands** (in an "x64 Native Tools" prompt, or after calling `vcvars64.bat`; presets use Ninja):
