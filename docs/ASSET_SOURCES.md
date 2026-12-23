@@ -150,6 +150,7 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/models/wood_ring (GLB: the painted steel ring the hook takes, 768 triangles) | Modelled in this repo by `tools/blender/build_ring.py` | our own work (CC0) |
 | assets/models/foe_*.glb (KEEPER's foresters: rigged machines with clips, and their loose pieces); assets/scripts/foe_parts.lua | Modelled, rigged and animated by script in this repo (`tools/blender/build_foes.py` and `foe_*.py`) | our own work (CC0) |
 | assets/models/wood_* (GLB: firs, beech, dead tree, sapling, fern, bramble, grass, litter, rocks, stump, log, root plate; levels `_l1`, `_far`), assets/textures/pbr/pbr_wood_leaves, _far, _bark_*, _props_* | Generated in this repo by `tools/blender/build_wood.py` (modelled and rendered by script); bark graded from pbr_bark and rocks from pbr_rock (ambientCG, CC0) | our own work (CC0) |
+| assets/models/wood_hall*, wood furniture, wood_lamp*, wood_fuse, wood_gate*, wood_mill, wood_deck, wood_flume, wood_glasshouse*, wood_potting, wood_soil, wood_mast, wood_boot, wood_lookout, wood_basket, wood_ballast, wood_fallen (GLB: the places of the Hollow Wood), assets/textures/pbr/pbr_wp_brick.jpg | Generated in this repo by `tools/blender/build_wood_places.py` (modelled by script; lettering in Blender's built-in font; surfaces from the material library) | our own work (CC0) |
 
 Licences to avoid:
 - CC-BY-NC, CC-BY-ND, "free for personal use", and "non-commercial only". These block later release or sale.
