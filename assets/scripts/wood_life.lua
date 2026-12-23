@@ -130,7 +130,7 @@ local function updateGuide(dt, pp)
         local bob = 0.18 * math.sin(m.clock * 1.7) + 0.08 * math.sin(m.clock * 4.1)
         local at = vec3(a.x, a.y + bob, a.z)
         forge.scene.setPosition("Wood Guide", at)
-        forge.scene.setEmissive("Wood Guide", AMBER * (0.9 * guide.shown))
+        forge.scene.setEmissive("Wood Guide", AMBER * (0.42 * guide.shown))
         forge.render.light("wood_guide", at, AMBER * (0.75 * guide.shown * (0.9 + 0.1 * math.sin(m.clock * 9))), 11)
     elseif guide.on then forge.scene.setPosition("Wood Guide", vec3(0, -80, 0)) forge.render.clear_light("wood_guide") end
     guide.on = guide.shown > 0.02
@@ -377,6 +377,9 @@ local function quests()
     QUESTS.define({ id = "wood_seed", land = "wood", person = "till", title = "How little?", why = "A felling machine holds a seedling, very carefully. It does not know how to put it down.",
         steps = { { id = "soil", text = "Good soil, from where things were grown", place = { P.moth.x, P.moth.z }, done = function() return M().soil == 1 end },
                   { id = "dig", text = "Stay near while it digs", place = { P.till.x, P.till.z }, done = function() return M().till >= 3 end } } })
+    QUESTS.define({ id = "wood_tapes", land = "wood", title = "The winter of the lamps", why = "Somebody spoke onto tapes, here, when the lamps came.",
+        steps = { { id = "t", text = "Tapes", count = { have = W.tapes, of = 3 }, done = function() return W.tapes() == 3 end },
+                  { id = "boat", text = "The boat by the lake", place = { P.cabin_lake.x + 17, P.cabin_lake.z - 2 }, hidden = function() return W.tapes() < 3 end, done = function() return M().got.boat == true end } } })
     QUESTS.PEOPLE.define({ id = "bram", name = "Bram", met = function() return M().talk.bram ~= nil or (ENDING and ENDING.mem().line > 0) end,
         lines = function() return W.lineWhole() and "At the end of the line. The wheel turns." or M().talk.bram and "At the end of the line, with one hand on the brake." or "Runs the cable line at the dam." end, home = function() return W.home("bram") end })
     QUESTS.PEOPLE.define({ id = "wren", name = "Wren", met = function() return M().talk.wren ~= nil or Missions.status("signal") > 0 end,
@@ -406,7 +409,7 @@ function W.dress()
         put("Wood Fuse " .. l.id, "wood_fuse", f, {}, "srf_junction")
         Interact.add({ id = "fuse_" .. l.id, pos = f + vec3(0, 1.0, 0), radius = 2.4, prompt = "E  Pull the fuse", enabled = function() return LAND.id() == "wood" and not M().lamps[l.id] and not FOES.fighting() end, use = function() W.pull(l.id) end })
     end
-    put("Wood Guide", "end_spark", vec3(0, -80, 0), { shadow = false, size = vec3(1.6, 1.6, 1.6) })
+    put("Wood Guide", "end_spark", vec3(0, -80, 0), { shadow = false, size = vec3(0.62, 0.62, 0.62) })
     for i = 1, TRAIL do put("Wood Trail " .. i, "end_spark", vec3(0, -80, 0), { shadow = false, size = vec3(0.55, 0.55, 0.55) }) end
     -- the end of the line
     local yaw = 180
@@ -414,6 +417,9 @@ function W.dress()
     put("Wood Wheel", "end_wheel", off(S, 1.52, 6.5, 5.9), { yaw = yaw })
     put("Wood Hall", "wood_hall", off(S, 0, -5), { collider = "mesh" })
     put("Wood Hall Glass", "wood_hall_glass", off(S, 0, -5), { shadow = false })
+    if forge.nav and forge.scene.has_model("wood_hall") then
+        for _, w in ipairs(W.HALL) do forge.nav.block_box(S.x + w[1], S.z - 5 + w[2], w[3], w[4], 0) end
+    end
     for _, q in ipairs({ { "Wood Stove", "wood_stove", -4.9, -7.4, 0.12, -90 }, { "Wood Chair", "wood_chair", -3.2, -6.9, 0.12, 73 }, { "Wood Chest", "wood_chest", 3.0, -8.7, 0.12, 180 },
                          { "Wood Board", "wood_board", -2.7, -9.3, 0.12, 180 }, { "Wood Relief", "wood_relief", -2.0, -1.8, 0.12, 0 }, { "Wood Sign End", "wood_sign", 4.0, -13.0, 0, 0 } }) do
         put(q[1], q[2], off(S, q[3], q[4], q[5]), { yaw = q[6] })
@@ -483,11 +489,27 @@ function W.dress()
     end
     forge.nav.finish()
     COMBAT.onPulse = W.pulsed
+    -- three tapes somebody spoke in the winter of the lamps; together they name a place
+    for i, q in ipairs(W.TAPES) do
+        local at = off(q[1], q[2], q[3], q[4])
+        put("Wood Tape " .. i, "wood_cassette", M().got["tape" .. i] and vec3(0, -80, 0) or at, { shadow = false, draw_distance = 40 }, "itm_plan")
+        q.pos = at
+        Interact.add({ id = "tape_" .. i, pos = at + vec3(0, 0.2, 0), radius = 2.2, prompt = "E  A tape", enabled = function() return LAND.id() == "wood" and not M().got["tape" .. i] end, use = function() W.tape(i) end })
+    end
+    W.boat = off(P.cabin_lake, 17, -2)
+    put("Wood Boat", "spl_boat", W.boat, { yaw = 115, collider = "mesh" })
+    Interact.add({ id = "w_boat", pos = W.boat + vec3(0, 0.7, 0), radius = 3.0, prompt = "E  Under the bench", enabled = function() return LAND.id() == "wood" and W.tapes() == 3 and not M().got.boat end, use = function()
+        M().got.boat = true sound("grab", 0.8, 0.9)
+        for _, d in ipairs({ { "glass", 2 }, { "scrap", 4 }, { "wire", 3 } }) do W.drop(d[1], d[2], W.boat + vec3(1.6 * math.random() - 0.8, 0, -1.8)) end
+        forge.hud.toast("Somebody meant to come back for this", 4.0) VAULT.autosave() end })
     -- rings for the hook: up to things one sees from elsewhere
     for _, r in ipairs({ { P.lookout, 0, 0, 5.6, 0, 1.0, 5.2 }, { P.mill, 10.2, 0, 5.4, 6, 0, 5.4 }, { P.moth, 4.8, 0, 3.8, 2.2, 0, 3.6 }, { P.station, -6.4, -5, 4.6, -3, -5, 5.0 } }) do
         HOOK.ring({ at = off(r[1], r[2], r[3], r[4]), land = off(r[1], r[5], r[6], r[7] + 0.95) })
     end
 end
+-- the hall's walls round its two doors: x, z from its middle, half widths
+W.HALL = { { -3.8, -4.5, 2.2, 0.3 }, { 3.8, -4.5, 2.2, 0.3 }, { -2.1, 4.5, 3.9, 0.3 }, { 5.1, 4.5, 0.9, 0.3 }, { -6, 0, 0.3, 4.5 }, { 6, 0, 0.3, 4.5 } }
+W.TAPES = { { P.mill, -3.5, 2.5, 0.9 }, { P.moth, -2.0, 1.0, 0.95 }, { P.lookout, 0.4, 0.2, 5.25 } }
 W.SPOTS = { -- kind, how many, x, z, a plan with it
     { "scrap", 2, P.mill.x + 9, P.mill.z + 6 }, { "wire", 2, P.mill.x - 8, P.mill.z - 7 }, { "scrap", 3, P.mill.x - 14, P.mill.z + 9 }, { "glass", 1, P.nursery.x + 12, P.nursery.z + 14 }, { "glass", 1, P.nursery.x - 14, P.nursery.z + 9 },
     { "wire", 1, P.nursery.x + 20, P.nursery.z - 9 }, { "scrap", 2, P.lookout.x + 2, P.lookout.z - 3, "lantern" }, { "wire", 2, P.hollow.x - 9, P.hollow.z + 6 }, { "scrap", 2, P.hollow.x + 11, P.hollow.z + 5 }, { "scrap", 1, P.boot.x + 7, P.boot.z - 5 },
@@ -503,6 +525,15 @@ function W.pulsed(at, way)
     sound("impact_hard", 1, 0.5) sound("lift_groan", 0.8, 1.2)
     if forge.scene.exists("Wood Trunk Col") then forge.scene.destroy("Wood Trunk Col") end
     if M().stones >= 3 then W.say("hb.lake") end
+    VAULT.autosave()
+end
+function W.tapes() local n = 0 for i = 1, 3 do if M().got["tape" .. i] then n = n + 1 end end return n end
+function W.tape(i)
+    M().got["tape" .. i] = true
+    forge.scene.setPosition("Wood Tape " .. i, vec3(0, -80, 0))
+    sound("charge_click", 0.8, 0.8)
+    W.say("ft." .. i)
+    QUESTS.begin("wood_tapes")
     VAULT.autosave()
 end
 function W.unplug()
@@ -606,7 +637,7 @@ end
 
 -- ---- coming, going, keeping -------------------------------------------------------------------------------------------------------------------------
 W.CP = nil
-VAULT.checkpoints[#VAULT.checkpoints + 1] = { z = -1e9, pos = vec3(S.x + 2, S.y + 1.0, S.z - 11), area = "wood" }
+VAULT.checkpoints[#VAULT.checkpoints + 1] = { z = -1e9, pos = vec3(S.x + 1, S.y + 1.0, S.z - 15.5), area = "wood" }
 W.CP = #VAULT.checkpoints
 function W.enter()
     VAULT.setCp(W.CP, true)
@@ -629,8 +660,8 @@ function W.resume()
 end
 function W.arrive() -- out of the cabin: the picture comes back, and one stands on Bram's platform
     W.build()
-    forge.player.teleport(W.stand(VAULT.checkpoints[W.CP].pos))
-    forge.player.set_yaw(0, 0)
+    forge.player.teleport(off(S, -0.5, -2.6, 1.05)) -- up from the platform, in at the hall's south door
+    forge.player.set_yaw(0, -2)
     forge.view.set("third")
     W.fade = 1.0
     PACK.mem().map = true

@@ -248,3 +248,7 @@ ht.3 | It wants light. I know where light is. I have made a lot of it.
 ht.4 | They come when I stand still. They think I am broken. Would you stay near?
 ht.5 | It is standing. By itself. Look.
 ht.page | I had a book of bridges. Each had a dotted line.
+@ TAPE 0
+ft.1 | Day nine. The saws stopped by themselves at noon. Everybody laughed. Then the machines turned their heads. All of them, to the same side.
+ft.2 | There are lamps along the paths now. Nobody ordered lamps. The children like them. I have told them not to follow one home.
+ft.3 | You can count them from up here. They light up one by one, right down to the lake. I have put a few things in the old boat. If you find this, do not take the path.

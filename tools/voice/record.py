@@ -152,7 +152,21 @@ def till(k, text, _):
     return hall(np.tanh(1.2 * y), 0.55, 0.12, 2600)
 
 
-VOICES = {"KEEPER": keeper, "WREN": wren, "BRAM": bram, "TILL": till}
+def tape(k, text, _):
+    """A woman at a kitchen table, on a cassette that has lain in the damp for thirty years."""
+    x = trim(np.asarray(k.create(text, voice="bf_isabella", speed=0.90, lang="en-gb")[0], np.float64))
+    t = np.arange(len(x)) / SR
+    wow = 0.0016 * np.sin(2 * np.pi * 0.7 * t) + 0.0004 * np.sin(2 * np.pi * 6.1 * t)  # seconds the motor is early or late
+    x = np.interp(t + wow, t, x)
+    y = np.tanh(2.2 * band(x, 260, 3400))
+    drop = 1 - 0.55 * (low(np.abs(rng.standard_normal(len(x))), 2.2) > 0.86)  # the coating has come off here and there
+    y = y * low(drop, 40)
+    pad = int(0.35 * SR)
+    y = np.concatenate([np.zeros(pad), y, np.zeros(pad)])
+    return y + 0.020 * band(rng.standard_normal(len(y)), 900, 7000) + 0.006 * np.sin(2 * np.pi * 50 * np.arange(len(y)) / SR)
+
+
+VOICES = {"TAPE": tape, "KEEPER": keeper, "WREN": wren, "BRAM": bram, "TILL": till}
 
 
 def read_lines():

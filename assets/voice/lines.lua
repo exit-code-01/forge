@@ -209,4 +209,7 @@ VOICE_LINES = {
   ["ht.4"] = { s = "TILL", d = 5.52, t = "They come when I stand still. They think I am broken. Would you stay near?" },
   ["ht.5"] = { s = "TILL", d = 3.39, t = "It is standing. By itself. Look." },
   ["ht.page"] = { s = "TILL", d = 4.5, t = "I had a book of bridges. Each had a dotted line." },
+  ["ft.1"] = { s = "TAPE", d = 8.29, t = "Day nine. The saws stopped by themselves at noon. Everybody laughed. Then the machines turned their heads. All of them, to the same side." },
+  ["ft.2"] = { s = "TAPE", d = 7.8, t = "There are lamps along the paths now. Nobody ordered lamps. The children like them. I have told them not to follow one home." },
+  ["ft.3"] = { s = "TAPE", d = 9.73, t = "You can count them from up here. They light up one by one, right down to the lake. I have put a few things in the old boat. If you find this, do not take the path." },
 }
