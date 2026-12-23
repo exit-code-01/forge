@@ -111,6 +111,26 @@ if forge.scene.has_model("foe_lopper") then
     act(function() FOES.clear() end)
 end
 
+-- the sower and the feller
+if forge.scene.has_model("foe_feller") then
+    local function front(id, kind, z, yaw) FOES.clear() COMBAT.reset() forge.player.teleport(vec3(O.x, 1.0, O.z + 2)) forge.player.set_yaw(0, 0) FOES.spawn(kind, id, at(0, z), { roam = 0, yaw = yaw or 0 }) FOES.get(id).wait = 99 end
+    act(function() front("s1", "sower", -7) FOES.wake(FOES.get("s1"), true) FOES.get("s1").wait = 0.1 end)
+    untilC("a sower's stakes find one who stands still", function() return COMBAT.mem().hull < 100 end, 5)
+    act(function() front("f1", "feller", 0.1) end) wait(0.6)
+    act(function() mem.r = FOES.damage("f1", 14, { dir = vec3(0, 0, -1), kind = "strike" }) end)
+    chk("a feller's plate takes most of a blow", function() return mem.r == "plate" and math.abs(FOES.get("f1").hull - (180 - 3.5)) < 0.1, FOES.get("f1").hull end)
+    act(function() front("f1", "feller", -0.4) key("lmb", true) end) wait(1.1) act(function() key("lmb", false) end)
+    untilC("the pulse opens it", function() local f = FOES.get("f1") return f and (f.open or 0) > 0 and f.hull < 165 end, 1.0)
+    act(function() mem.h = FOES.get("f1").hull FOES.damage("f1", 14, { dir = vec3(0, 0, -1), kind = "strike" }) end)
+    chk("then blows count", function() return math.abs(mem.h - FOES.get("f1").hull - 14) < 0.1, mem.h - FOES.get("f1").hull end)
+    act(function() front("f2", "feller", 0.2, 180) end) wait(0.4) act(function() mem.h = 180 FOES.damage("f2", 14, { dir = vec3(0, 0, -1), kind = "strike" }) end)
+    chk("from behind they count twice", function() return math.abs(180 - FOES.get("f2").hull - 28) < 0.1, 180 - FOES.get("f2").hull end)
+    act(function() front("f3", "feller", -1.6) FOES.wake(FOES.get("f3"), true) FOES.get("f3").wait = 0.2 end)
+    untilC("its sweep reaches one", function() return COMBAT.mem().hull < 100 end, 7)
+    chk("and leaves a way to live", function() return COMBAT.mem().hull >= 60, COMBAT.mem().hull end)
+    act(function() FOES.clear() COMBAT.reset() end) wait(1.2)
+end
+
 -- the pulse, the views
 act(function() forge.player.teleport(vec3(O.x, 1.0, O.z + 6)) key("lmb", true) end)
 wait(1.0)

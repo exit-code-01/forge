@@ -15,7 +15,7 @@ C.TUNE = {
     slide = 1.3,           -- how far the wind-up carries one to them
     buffer = 0.18,         -- a press this early still counts
     dodge = { safe = 0.28, wait = 0.75, way = 1.0, strider = 1.8 },
-    guard = { catch = 0.20, rearm = 0.35, share = 0.25, walk = 0.45 },
+    guard = { catch = 0.24, stake = 0.32, rearm = 0.35, share = 0.25, walk = 0.45 },
     hull = 100, mend = 14, calm = 6.0,
     repair = { hull = 35, secs = 0.9 },
     lock = { near = 18.0, far = 24.0 },
@@ -244,7 +244,7 @@ function C.take(dmg, from, how)
     local facing = dot(d, vec3(math.sin(y), 0, -math.cos(y))) > 0.3 or dot(d, lookFlat()) > 0.5
     quiet = 0.0
     if guard and facing and not how.unblockable then
-        if guardT < T.guard.catch then
+        if guardT < (how.stake and T.guard.stake or T.guard.catch) then -- (one sees a stake later than a machine)
             sound("snap", 0.9, 1.3) sound("clunk", 0.8, 1.4)
             forge.body.play({ clip = "Catch", over = true, fade = 0.04 })
             forge.fx.burst(forge.body.bone("grip.R") or from, 24, vec3(2.5, 6, 12))
