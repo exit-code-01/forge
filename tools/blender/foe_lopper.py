@@ -174,12 +174,13 @@ def legs(b, J):
         b.chips(mid + out * 0.0375, out, u1 * 0.085, side.cross(u1) * 0.036, 4, 0.009)
         # its ram lies on the outer side of the bend, pushing on a horn behind the knee
         horn = knee + pole * 0.066 - u1 * 0.012
-        b.ram(hip + pole * 0.075 + u1 * 0.03, horn, 0.022, body_bone=up, rod_bone=lo)
+        b.ram(hip + pole * 0.075 + u1 * 0.03, horn, 0.022)  # all of it rides the thigh
         b.tube([hip + side * 0.05, hip.lerp(knee, 0.3) - pole * 0.055, hip.lerp(knee, 0.75) - pole * 0.05,
                 knee - pole * 0.035], 0.009, RUBBER)
         b.on(up)
         # shin
         b.pin(knee, side, 0.047, 0.076, BLACK)
+        b.cyl(knee - side * 0.013, knee + side * 0.013, 0.072, IRON, n=12)  # the cam the ram bears on
         b.hull([knee + side * i * 0.022 + q for i in (-1, 1) for q in
                 (pole * 0.022, pole * 0.074 - u1 * 0.012, u2 * 0.07 + pole * 0.012, u2 * 0.02 - pole * 0.02)], IRON, 0.005)
         b.beam(knee, knee.lerp(ank, 0.60), side, 0.052, 0.064, OLIVE, w2=0.046, d2=0.052)
