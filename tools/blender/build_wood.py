@@ -381,7 +381,7 @@ def grass_tile(seed, s):
             continue
         height = s * rng.uniform(0.35, 0.97)
         lean = rng.uniform(-0.45, 0.45) + (x - s / 2) / s * 0.7
-        col = rng.choice(((0.048, 0.082, 0.020), (0.065, 0.095, 0.022), (0.036, 0.060, 0.020), (0.15, 0.105, 0.032), (0.21, 0.16, 0.060)))
+        col = rng.choice(((0.072, 0.115, 0.028), (0.095, 0.130, 0.030), (0.055, 0.085, 0.028), (0.21, 0.150, 0.045), (0.29, 0.22, 0.080)))
         col = t.shade(col, 0.2)
         pts = [V((x + lean * height * (k / 5) ** 2 * 0.6, height * (k / 5) * (1 - 0.18 * abs(lean) * (k / 5) ** 2))) for k in range(6)]
         pts = [V((min(max(p.x, 8), s - 8), p.y)) for p in pts]
@@ -1001,10 +1001,10 @@ def sapling():
     tube(bark, [V((0.11, 0.02, -0.25)), V((0.095, 0.02, 0.92))], [0.028, 0.026], 6, "grey", cap=True)
     tube(bark, [V((0.095, 0.02, 0.70)), V((0.0, 0.0, 0.74))], [0.006, 0.006], 3, "splint")
     normal = lambda p: tuple((V((p.x * 2, p.y * 2, 0.8))).normalized())
-    for i in range(20):
-        z = 0.42 + 0.8 * i / 20
+    for i in range(46):
+        z = 0.32 + 0.9 * i / 46
         az = i * 2.4 + rng.uniform(-0.4, 0.4)
-        L = (0.32 - 0.16 * i / 20) * rng.uniform(0.8, 1.2)
+        L = (0.36 - 0.20 * i / 46) * rng.uniform(0.8, 1.2)
         out = V((math.cos(az), math.sin(az), 0))
         side = V((-out.y, out.x, 0)) * L * 0.42
         a = along_path(spine, [-0.15, 0.35, 0.8, 1.22], min(z, 1.2))
@@ -1052,7 +1052,7 @@ def fern():
             a = rise - bend * ((s + 0.5) / segs) * 1.05
             p = p + (out * math.cos(a) + UP * math.sin(a)) * (L / segs)
             p.z = max(p.z, 0.06)
-        strip(leaf, rows, "fern_b" if brown else "fern_g", up_normal(0.9))
+        strip(leaf, rows, "fern_b" if brown else "fern_g", up_normal(0.4))
     return m
 
 
@@ -1069,8 +1069,8 @@ def bramble():
         L, H = rng.uniform(0.5, 0.95), rng.uniform(0.5, 0.95)
         arc = lambda t: base + out * L * t + UP * H * math.sin(math.pi * (0.08 + 0.72 * t))
         for k in range(3):
-            c = arc(0.28 + 0.3 * k)
-            d = (arc(0.33 + 0.3 * k) - arc(0.23 + 0.3 * k)).normalized()
+            c = arc(0.12 + 0.36 * k)
+            d = (arc(0.17 + 0.36 * k) - arc(0.07 + 0.36 * k)).normalized()
             x = d * rng.uniform(0.15, 0.20)
             y = (side * math.cos(k * 2.0 + i) + UP * math.sin(k * 2.0 + i)).normalized() * 0.15
             strip(leaf, [[c - x * 1.0 - y, c - x * 1.0 + y], [c + x - y, c + x + y]], "bramble", n)
@@ -1100,7 +1100,7 @@ def grass():
             lean = V((-x.y, x.x, 0)) * rng.uniform(-0.12, 0.12)
             w, h = 0.17 * size, 0.36 * size
             rows = [[c - x * w, c - x * w + UP * h + lean], [c + x * w, c + x * w + UP * h + lean]]
-            strip(leaf, rows, "grass", up_normal(0.7, c), u0=0.08, u1=0.92)
+            strip(leaf, rows, "grass", up_normal(0.15, c), u0=0.08, u1=0.92)
     return m
 
 
@@ -1371,7 +1371,7 @@ def paint(kind, p, n, rock, moss_amount):
             col = col + rock[iv, iu] * w[:, axis:axis + 1]
         lum = col.mean(1)
         mot = noise3(p, 3.0, 5)
-        col = mix(np.array((0.040, 0.038, 0.032)), np.array((0.125, 0.115, 0.095)), smooth(0.3, 0.7, mot))
+        col = mix(np.array((0.060, 0.057, 0.048)), np.array((0.175, 0.160, 0.130)), smooth(0.3, 0.7, mot))
         col = col * np.clip(lum / lum.mean(), 0.5, 1.6)[:, None] ** 0.55
         col = mix(col, np.array((0.19, 0.22, 0.165)), smooth(0.66, 0.73, noise3(p, 6.5, 9, 5)) * 0.8)
         height = lum / lum.mean() * 0.6 + noise3(p, 9, 3) * 0.6
