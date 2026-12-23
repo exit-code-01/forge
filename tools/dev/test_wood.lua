@@ -111,12 +111,42 @@ chk("and there is a way through it now", function()
     return p ~= nil and #p > 0, p and #p
 end)
 
+-- three tapes name a place
+act(function() W.tape(1) W.tape(2) end) wait(0.3)
+chk("two tapes tell nothing of the boat", function() return QUESTS.state("wood_tapes") == "open" and W.tapes() == 2 end)
+act(function() W.tape(3) go(W.boat, 0, -2.0) forge.player.set_yaw(180, -10) end) wait(0.7)
+chk("the third one does", function() return Interact.cur ~= nil and Interact.cur.id == "w_boat", Interact.cur and Interact.cur.id end)
+act(function() Interact.press() end) wait(0.4)
+chk("something was put by there", function() return M().got.boat == true and QUESTS.state("wood_tapes") == "done", QUESTS.state("wood_tapes") end)
+
 -- the drum legs
 act(function() local m = PACK.mem() m.plans.drum, m.hearts.winch, m.made.drum, m.legs = true, true, true, "drum" noFoes() local r = HOOK.rings[1] go(r.at, 0, 9) forge.player.set_yaw(0, 24) end) wait(0.8)
 chk("a ring in sight can be hooked", function() local t = HOOK.target() return t == HOOK.rings[1], t and t.name end)
 act(function() mem.y = forge.player.position().y mem.ok = HOOK.throw() end)
 untilC("the hook pulls one up", function() return mem.ok and forge.player.position().y > mem.y + 3 end, 3)
 untilC("and lets go", function() return not HOOK.pulling() end, 3)
+
+-- the machine in the yard
+if BOSS.there() then
+    local C = D.places.yard
+    act(function() M().gate, M().pins, M().harvester = true, 3, false BOSS.reset() COMBAT.reset() go(C, 6, 14) end) wait(0.5)
+    untilC("it wakes when one comes near", function() return BOSS.state() == "idle" end, 6)
+    -- one stands before the middle cradle and steps aside at the whistle
+    act(function() local c = BOSS.cradles[2].at forge.player.teleport(W.stand(vec3(c.x, 0, c.z - 2.4))) end)
+    untilC("a whistle, and the lane is fixed", function() return BOSS.state() == "locked" end, 12)
+    act(function() local c = BOSS.cradles[2].at forge.player.teleport(W.stand(vec3(c.x + 3.4, 0, c.z - 1.0))) end)
+    untilC("the trunk stays in the cradle", function() forge.player.set_yaw(-90, 0) return Interact.cur ~= nil and Interact.cur.id == "cradle_2" end, 4)
+    act(function() Interact.press() end)
+    untilC("it flies back, and a pin breaks", function() return M().pins == 2 end, 3)
+    chk("stepping aside one was not hurt", function() return COMBAT.mem().hull == 100, COMBAT.mem().hull end)
+    untilC("then a chain sweeps the ground", function() return BOSS.state() == "sweep" end, 8)
+    untilC("whoever stays on it is hit", function() return COMBAT.mem().hull < 100 end, 4)
+    act(function() COMBAT.reset() M().pins = 1 BOSS.reset() M().pins = 1 end) wait(4.0)
+    act(function() BOSS.fly(1) end)
+    untilC("the last pin ends it", function() return M().harvester == true end, 9)
+    chk("and the save keeps it", function() local t = W.save() return t:find("harvester:true") ~= nil end)
+    act(function() COMBAT.reset() end)
+end
 
 -- dying, saving
 act(function() go(D.places.mill, 0, 6) PACK.mem().have.scrap = 4 end) wait(0.6)

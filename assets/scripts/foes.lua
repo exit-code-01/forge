@@ -17,21 +17,21 @@ F.KIND = {
         name = "LOPPER", model = "foe_lopper", hull = 40, weight = 0.8,
         mob = { radius = 0.42, height = 0.80, grip = 22, turn = 420, step_time = 0.17, step_lift = 0.13, step_reach = 0.24, body = "body",
                 legs = { "FL", "FR", "BL", "BR" }, groups = { 0, 1, 1, 0 } },
-        walk = 1.3, run = 5.2, ring = { 3.6, 5.2 }, sight = 16, bite = 15,
+        walk = 1.3, run = 5.2, ring = { 3.6, 5.2 }, sight = 17, bite = 15,
         drops = { scrap = 1, wire = 0.35 },
     },
     sower = {
         name = "SOWER", model = "foe_sower", hull = 55, weight = 1.1,
         mob = { radius = 0.50, height = 1.60, grip = 12, turn = 260, step_time = 0.24, step_lift = 0.16, step_reach = 0.34, body = "body",
                 legs = { "A", "B", "C" }, groups = { 0, 1, 2 } },
-        walk = 1.1, run = 3.6, ring = { 8.0, 13.0 }, sight = 20, stake = 10,
+        walk = 1.1, run = 3.6, ring = { 8.0, 13.0 }, sight = 23, stake = 10,
         drops = { scrap = 1, glass = 0.5 },
     },
     feller = {
         name = "FELLER", model = "foe_feller", hull = 180, weight = 4.0, plate = true,
         mob = { radius = 0.80, height = 2.50, grip = 7, turn = 150, step_time = 0.46, step_lift = 0.26, step_reach = 0.52, body = "body", bob = 2.2,
                 legs = { "L", "R" }, groups = { 0, 1 } },
-        walk = 1.2, run = 2.4, ring = { 2.6, 3.4 }, sight = 16, sweep = 24, slam = 36,
+        walk = 1.2, run = 2.4, ring = { 2.6, 3.4 }, sight = 19, sweep = 24, slam = 36,
         drops = { scrap = 3, wire = 1, glass = 0.5 },
     },
 }
@@ -449,7 +449,7 @@ function F.update(dt, pp)
     -- running is heard
     local speed = forge.player.velocity():length()
     F.runT = (F.runT or 0) - dt
-    if speed > 5.4 and F.runT <= 0 then F.runT = 0.4 noises[#noises + 1] = { at = pp, reach = 10 } end
+    if speed > 1.0 and F.runT <= 0 then F.runT = 0.4 noises[#noises + 1] = { at = pp, reach = speed > 5.4 and 13 or speed > 3.0 and 6 or 3 } end
     if COMBAT.quiet() < 0.1 then noises[#noises + 1] = { at = pp, reach = 22 } end
 
     for id, f in pairs(F.list) do
@@ -487,13 +487,17 @@ function F.update(dt, pp)
             if s == "idle" then
                 f.wait = f.wait - dt
                 if f.goal then
-                    if go(f, f.goal, f.k.walk) < 0.5 or f.t > 9 then f.goal = nil stand(f) f.wait = rand(1.5, 5) f.t = 0 end
+                    faceTo(f, nil)
+                    if go(f, f.goal, f.k.walk) < 0.5 or f.t > 9 then f.goal = nil stand(f) f.wait = rand(2.5, 7) f.t, f.scan = 0, 0.6 end
                 elseif f.wait <= 0 and f.roam > 0 then
                     local a = rand(0, 2 * math.pi)
                     local p = f.home + vec3(math.sin(a), 0, math.cos(a)) * rand(1, f.roam)
                     if forge.nav and forge.nav.ready then p = forge.nav.nearest(p, f.radius, 3) end
                     f.goal, f.t = p, 0
                     if not p then f.wait = 1 end
+                else -- it stands and looks about, never long in one direction
+                    f.scan = (f.scan or 1) - dt
+                    if f.scan <= 0 then f.scan = rand(1.4, 3.0) forge.mob.face(f.name, f.yaw + rand(50, 150) * (math.random() < 0.5 and 1 or -1)) end
                 end
             elseif s == "notice" then
                 stand(f) faceTo(f, pp)
