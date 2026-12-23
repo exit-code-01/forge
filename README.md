@@ -61,6 +61,7 @@ There is no combat. The trigger finger is for playing catch.
   normal, roughness, metal and occlusion maps, box and triplanar projection, cut-out foliage
 - Texture tiling hidden procedurally: patches of each texture are shuffled and blended in the shader
 - Cascaded sun shadows, ambient occlusion (GTAO), HDR with bloom and ACES tone mapping, panorama skies, fog
+- Temporal anti-aliasing with motion vectors; on weaker chips, FXAA and a smaller, sharpened picture
 - Textures compressed to BC7 and BC5 on first start and cached on disk
 - Low, Medium and High settings, chosen automatically for the graphics chip
 
@@ -77,10 +78,10 @@ Graphics-chip time per frame at 1920x1080, release build, measured on one laptop
 
 | | Room 1 | Room 17 | Surface | Spillway |
 |---|---|---|---|---|
-| NVIDIA RTX 3050 Laptop, High | 6.6 ms | 5.8 ms | 6.3 ms | 5.2 ms |
-| AMD integrated graphics, Low | 12.9 ms | 11.6 ms | 12.1 ms | 9.9 ms |
+| NVIDIA RTX 3050 Laptop, High | 5.5 ms | 5.4 ms | 5.7 ms | 5.4 ms |
+| AMD integrated graphics, Low | 8.5 ms | 7.2 ms | 7.9 ms | 6.3 ms |
 
-60 frames per second allows 16.7 ms. The game needs about 190 MB of texture memory on High and starts in
+60 frames per second allows 16.7 ms, and both hold it. The game needs about 190 MB of texture memory on High and starts in
 about five seconds, after a first start that compresses the textures.
 
 ---
@@ -154,7 +155,6 @@ VAULT can be played from the first room to the end of the Spillway. This is the 
 branch, where the original low-poly look is being replaced with a realistic one.
 
 Known limits today:
-- There is no anti-aliasing yet, so thin edges shimmer. It is being worked on.
 - Glass is drawn solid instead of see-through.
 - Only the sun casts shadows; lamps light a room without them.
 - Metal and water reflect the sky's colours, not the room around them.
