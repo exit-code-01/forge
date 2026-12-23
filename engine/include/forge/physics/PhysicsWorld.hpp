@@ -145,7 +145,12 @@ public:
     // jump fire up to ~0.1 s after walking off a ledge). The character rides
     // moving ground (kinematic platforms) and takes the one-frame external
     // velocity set by pushCharacter (conveyors, fans).
-    bool moveCharacter(const glm::vec3& horizontalVelocity, bool jump, float dtSeconds);
+    // horizontalVelocity is what the player asks for; the body gets there
+    // within a few frames on the ground and slowly in the air, where it keeps
+    // its momentum (and that of the platform it left). jumpHeld: letting go on
+    // the way up makes a lower jump.
+    bool moveCharacter(const glm::vec3& horizontalVelocity, bool jump, float dtSeconds,
+                       bool jumpHeld = true);
     // Extra velocity applied on the NEXT moveCharacter only (re-push per frame).
     void pushCharacter(const glm::vec3& velocity);
     [[nodiscard]] glm::vec3 characterVelocity() const;

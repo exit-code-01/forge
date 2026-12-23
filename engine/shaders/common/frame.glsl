@@ -1,7 +1,8 @@
 // common/frame.glsl - per-frame data (set 0, binding 0): the ONE GLSL copy of
 // FrameUbo in Renderer.cpp (std140). Keep the two in step.
 
-const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights
+const int kMaxPointLights = 16; // must match Renderer::kMaxPointLights (and fit a half uint)
+const int kMaxShadeBoxes = 4;    // must match Renderer::kMaxShadeBoxes
 const int kCascades = 3;        // must match kShadowCascades in Renderer.cpp
 
 layout(set = 0, binding = 0) uniform FrameData {
@@ -13,7 +14,7 @@ layout(set = 0, binding = 0) uniform FrameData {
     vec4 fogColor;       // rgb: linear fog color, a: density per meter (0 = off)
     vec4 ambientSky;     // rgb: irradiance-ish tint for normals pointing up
     vec4 ambientGround;  // rgb: same, for normals pointing down
-    vec4 counts;         // x: number of active point lights
+    vec4 counts;         // x: number of active point lights, y: of shade boxes
     vec4 pointPosRadius[kMaxPointLights]; // xyz: world position, w: radius
     vec4 pointColor[kMaxPointLights];     // rgb * HDR intensity
     // Sky (ADR-030), read by sky.frag.
@@ -31,5 +32,8 @@ layout(set = 0, binding = 0) uniform FrameData {
     // Temporal anti-aliasing (R8). viewProj and invViewProj include the jitter.
     mat4 prevViewProj;   // world -> clip in the last frame, without its jitter
     vec4 jitter;         // xy: how far this frame's picture is shifted, in pixels
+    // Rooms the open sky does not reach (ADR-038), read by mesh.frag.
+    vec4 shadeMin[kMaxShadeBoxes]; // xyz: world corner, w: share of the ambient light inside
+    vec4 shadeMax[kMaxShadeBoxes]; // xyz: world corner, w: metres over which it fades outside
 }
 frame;

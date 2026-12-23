@@ -23,7 +23,7 @@ layout(location = 2) out vec2 vUv;
 layout(location = 3) out vec4 vWorldTangent;
 layout(location = 4) out vec3 vProjPos;    // box projection: metres, object axes
 layout(location = 5) out vec3 vProjNormal; // ...and the normal in those axes
-layout(location = 6) flat out uint vInstance;
+layout(location = 6) flat out uint vInstance; // low half: the item, high half: its point lights
 layout(location = 7) flat out vec4 vEmissive; // the instance's, as in common/draw.glsl
 layout(location = 8) flat out vec4 vTint;
 layout(location = 9) flat out uint vMaterial; // ids.w in the top two bits
@@ -47,7 +47,7 @@ void main() {
     vProjPos = inPosition;
     vProjNormal = inNormal;
     vUv = inUv;
-    vInstance = id;
+    vInstance = id | (instances[id].ids.w & 0xFFFF0000u);
     vEmissive = instances[id].emissive;
     vTint = instances[id].tint;
     vMaterial = instances[id].ids.x | (instances[id].ids.w << 30);

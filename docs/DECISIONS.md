@@ -1750,3 +1750,89 @@ the same.
 
 **Consequences.** The same seven minutes: heap at most 2 MB, worst frame 18 ms, no freeze.
 The bug is older than the graphics upgrade (vec3 has been a usertype since ADR-018).
+
+### After the first full play-through by hand
+
+**Context.** A player finished the game from Room 16 on. Jittery motion, a turbine hall
+that turned the whole world dark, rafts that popped up as boxes, a flat lava floor and a
+weak ride to the dam were on their list.
+
+**Decision.**
+- *Even frames* (`sandbox/src/FramePacer.*`): under FIFO the loop could settle into long
+  and short frames in turn (29 ms, 4 ms) after any hiccup and stay there for minutes: 60
+  fps on average, but input and motion were sampled unevenly. A frame now starts no
+  sooner than 92 % of a refresh after the last one, and gameplay gets the mean of the
+  last eight frame times. `perf:` counts `uneven` frames. With a hiccup forced every 3 s:
+  220 to 233 uneven frames and two bad stretches per run before, 47 and none after.
+  `FORGE_PACE=0` switches it off.
+- *Shade boxes* (`Renderer::setShadeBoxes`, `forge.render.shade_box`): up to four boxes in
+  which the location's ambient light and haze count only in part. The turbine hall and the
+  new rail tunnel are dark by themselves; the mood no longer changes with the player's
+  position.
+- The channel puzzle no longer makes rafts out of thin air: three docks hang from beams,
+  each hook has a plate, a thrown crate knocks it open and the dock drops along its guide
+  poles. Body and model move together.
+- *Floors with depth* are meshes (`tools/gen_crust.py`): loose slabs over a glowing bed.
+- The ride to the Spillway is a real one: 110 m of tunnel, then the plaza. The rider may
+  look and step around; rails hold them on the car.
+
+**Consequences.** The ride takes about 14 s instead of 5. Any crate counts on the sluice
+plate now, not only the three beside it.
+
+### The jump
+
+Asked for after the first play-through. The old jump was one fixed arc under 9.81 m/s^2:
+1.12 s in the air, no way to jump lower, full speed and full stop within a frame.
+- Same height as before (1.55 m: the levels' ledges are built for it), 0.84 s long: gravity
+  15 on the way up, 21 on the way down, 30 while rising with the button let go (a tap: 1 m).
+  A walking jump covers 3.8 m (was 5.0), a sprinting one 5.9 m (was 7.8).
+- The stride has inertia: 60 m/s^2 on the ground, 22 steering in the air, 7 with no input.
+  A jump keeps the speed of the platform it leaves.
+- The arc uses the mean speed of each step, so the height no longer depends on frame rate.
+- Two old faults: the ceiling check read Jolt's velocity, which is only ever what we asked
+  for, so it never fired and the player hung under door frames (it now measures the distance
+  covered); and stick-to-floor worked in the air and could snap the player down 0.5 m.
+- The camera dips on a spring instead of dropping in one frame; the glove trails in the air.
+- `forge.player.drive(direction, jump_held, sprint)` walks for one frame as the keys would;
+  Lua coroutines are on. `tools/dev/test_jump.lua` (17 checks, not part of the gate) uses
+  both and crosses the Spillway's docks on foot.
+
+### R12, first part: see-through surfaces
+
+**Context.** glTF `alphaMode` BLEND was ignored, and the glass panes of the puzzles were solid
+teal slabs: what stood behind them, which is the puzzle, could not be seen.
+
+**Decision.**
+- `MaterialDesc::opacity` (`opacity` in materials.ini, BLEND in glTF: the factor's alpha times the
+  map's) below 1 makes a material see-through. Such items are drawn after everything opaque,
+  farthest first, tested against the depth and leaving it alone. With `doubleSided` the far side
+  of each is drawn before its near side.
+- The shader's colour is premultiplied (`kBlend`, a specialization constant of `mesh.frag`): the
+  opacity scales only the matte part. Highlights and mirrored ambient light stay whole and take
+  the place of as much light from behind, more toward grazing angles. A map's alpha near 0 means
+  that nothing is there at all. Fog lies only on the share a pane covers.
+- `MaterialDesc::rim` (`rim`, metres): a more solid band along the edges of a see-through box,
+  worked out from its size, so a stretched pane has an even rim. The players must see a pane
+  before they throw at it; a clear one shows nothing else head-on.
+- They stay out of the shadow maps, the prepass, the ambient occlusion and the motion pass.
+- Temporal anti-aliasing knows only how the surface behind a pane moves. The blending multiplies
+  the scene's alpha by what the pane lets through, so `taa.comp` learns how much of a pixel is
+  what the depth says, and trusts its history less there while the picture moves. Standing still
+  nothing changes. (The alpha was 0 for sparks and 1 for all else; those keep their meaning.)
+- Panes are lit in a cheaper way (`lightPane`): one tap of the sun's shadow, a light's highlight
+  only where it shows, and nothing at all for the open part of the far side.
+- An item knows which point lights reach it (16 bits beside its flags, set by the CPU for what is
+  in view), and a fragment looks at those alone. A see-through item gets the four strongest: what
+  they add to a faint surface is small, and they were most of its cost. For opaque surfaces it
+  saves little in rooms, where nearly every lamp reaches everything.
+- `[glass]` in materials.ini, with a map of dust, wipes and scratches made by
+  `tools/pbr/make_glass.py`.
+
+**Consequences.** The battery, the bell and the plate behind the panes can be seen. A red door
+behind a pane goes from (146, 34, 36) to (139, 49, 50) on screen. Two panes that cross would sort
+wrongly; the levels have none. Water stays opaque: it covers much of the Spillway's screen, and
+would lose its ambient occlusion and the prepass's saving. Nothing is refracted.
+
+GPU ms of the pass at 1920x1080 (RTX 3050 Laptop, High): 0.22 in R7 and 0.20 in R11 with the pane
+at a normal distance, 0.35 in R14 (an 8 m pane across half the screen), 0.32 in R17, and 1.0 with
+the nose to a pane that fills the screen, of which 0.22 is the blending of its two sides alone.

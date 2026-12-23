@@ -30,7 +30,7 @@ filled from the ADR log so the ledger is complete.
 | 13   | Shadows in every room | Directional shadow frustum follows the camera (before, only the area near the origin was shadowed) | — |
 | 13   | Kinematic bodies (moving platforms) | `BodyType::Kinematic` + `PhysicsWorld::moveKinematic`: platforms sweep to a target with real velocity and carry riders; `overlapBox` ignores them. Closes the kinematic platform gap | — |
 | 13   | Spawn-time body options | `BoxDesc` gains friction, density, lockRotation; `forge.scene.spawn` takes an options table (kinematic, lockRotation, friction, density, restitution) | — |
-| 13   | Character on moving ground, forgiving jumps | Rides moving ground; coyote time 0.1 s and buffered jumps 0.12 s (host side); `pushCharacter` for conveyors; `forge.player.push/velocity/grounded/holding/drop` | — |
+| 13   | Character on moving ground, forgiving jumps | Rides moving ground; coyote time 0.1 s and buffered jumps 0.12 s (host side); `pushCharacter` for conveyors; `forge.player.push/velocity/grounded/holding/drop/drive`; tap or hold for height, momentum in the air (ADR-038) | — |
 | 13   | Distance-attenuated, panned one-shots | `Audio::play` takes a pitch; `Audio::playAt` + `setListener`; `forge.audio.play` pitch arg and `forge.audio.play_at` | — |
 | 13   | Feel and HUD feedback from script | `forge.camera.shake`; `forge.hud.toast` and `forge.hud.set_stat`; `forge.fx.burst` colour arg | — |
 | 13   | Persisted numbers and script ergonomics | `forge.game.save/load` store numbers in settings.ini; name-to-entity index; `scene.exists/bodyName/bodyId`; vec3 `+`, `-`, `*` and `:length()` | — |
@@ -72,9 +72,9 @@ filled from the ADR log so the ledger is complete.
 
 ## Open (filed, not scheduled)
 
-- **Alpha modes** (week 14) — PARTLY CLOSED by ADR-038: MASK (alpha test) and
-  `doubleSided` are imported, and `alpha_cutoff` / `double_sided` work in
-  materials.ini. BLEND still draws opaque: it needs a sorted transparent pass.
+- **Alpha modes** (week 14) — CLOSED by ADR-038: MASK (alpha test), BLEND (a
+  sorted pass after the opaque scene) and `doubleSided` are imported;
+  `alpha_cutoff`, `opacity` and `double_sided` work in materials.ini.
 - **Vertex colours** (week 14) — COLOR_0 (glTF) is ignored; colour-only kits
   would need it multiplied into the tint. Not yet costed.
 - **Animation fidelity and events** (week 14) — CUBICSPLINE keys are

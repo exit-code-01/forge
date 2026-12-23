@@ -46,6 +46,7 @@ kit.MATS.update({
     "srf_lamp_blue": ((0.10, 0.28, 1.0), 0.4, 0.0, 1.0, (0.1, 0.35, 1.0)),
     "srf_daylight": ((0.85, 0.92, 1.0), 0.6, 0.0, 1.0, (0.8, 0.9, 1.0)),
     "emit_warm": ((1.0, 0.86, 0.66), 0.4, 0.0, 1.0, (1.0, 0.62, 0.28)),
+    "pbr_wood_end": ((0.42, 0.33, 0.24), 0.9, 0.0, 0.6, None),
 })
 
 # target sizes in Blender axes (x, depth, height): old bounds x import.ini scale
@@ -1905,6 +1906,150 @@ def tower():  # the relay tower over surface.lua's leg, deck and mast boxes: 3.6
     return p.build()
 
 
+def gantry():  # a beam across the gorge (12.8 m, along x) with hoist and hook, and the guide poles under it; y 0 = water line
+    p = Prop("spl_gantry")
+    Z = 5.25
+    p.box((0, 0, Z + 0.20), (12.8, 0.30, 0.045), ORANGE, 0.004, 1)
+    p.box((0, 0, Z - 0.20), (12.8, 0.30, 0.045), ORANGE, 0.004, 1)
+    p.box((0, 0, Z), (12.8, 0.035, 0.38), ORANGE, 0.0)
+    for k in range(13):  # stiffeners
+        p.box((-6.0 + k, 0, Z), (0.03, 0.26, 0.36), ORANGE, 0.0)
+    for s in (-1, 1):  # wall brackets
+        p.box((s * 5.85, 0, Z - 0.45), (0.12, 0.62, 1.30), METAL, 0.01, 1)
+        p.beam((s * 5.8, 0, Z - 1.0), (s * 4.7, 0, Z - 0.24), 0.14, METAL)
+        for y in (-0.22, 0.22):
+            for z in (Z - 0.95, Z - 0.45, Z + 0.05):
+                p.cyl((s * 5.79, y, z), (s * 5.74, y, z), 0.035, STEEL, n=6)
+    p.box((0, 0, Z - 0.34), (0.70, 0.46, 0.26), DARK, 0.03, 2)  # hoist trolley and motor
+    p.cyl((0.35, 0, Z - 0.36), (0.72, 0, Z - 0.36), 0.15, PAINT, n=24, bevel=0.012)
+    p.cyl((-0.35, 0, Z - 0.36), (-0.52, 0, Z - 0.36), 0.18, DARK, n=24, bevel=0.012)
+    for x in (-0.09, 0.09):  # the fall: two strands down to the hook block
+        for k in range(21):
+            z = Z - 0.50 - k * 0.075
+            p.ring((x, 0, z), (1, 0, 0) if k % 2 else (0, 1, 0), 0.030, 0.010, STEEL, 12, 5)
+    zh = 2.96  # the open hook holds the dock's ring at 2.76
+    p.box((0, 0, zh + 0.16), (0.34, 0.16, 0.30), ORANGE, 0.03, 2)
+    p.cyl((-0.10, 0, zh + 0.20), (0.10, 0, zh + 0.20), 0.13, METAL, n=22)
+    for k in range(9):  # the hook itself
+        a0, a1 = math.radians(90 - k * 28), math.radians(90 - (k + 1) * 28)
+        c = Vector((0, 0, zh - 0.14))
+        p.cyl(c + Vector((0.115 * math.cos(a0), 0, 0.115 * math.sin(a0))), c + Vector((0.115 * math.cos(a1), 0, 0.115 * math.sin(a1))), 0.036 - 0.002 * k, STEEL, n=10)
+    for s in (-1, 1):  # guide poles, banded near the water
+        p.cyl((s * 1.50, 0, -4.2), (s * 1.50, 0, Z - 0.22), 0.085, STEEL, n=18)
+        for k in range(4):
+            p.cyl((s * 1.50, 0, 0.45 + k * 0.34), (s * 1.50, 0, 0.62 + k * 0.34), 0.089, "pbr_painted_metal.red" if k % 2 else "pbr_painted_metal.white", n=18)
+        p.box((s * 1.50, 0, Z - 0.27), (0.30, 0.30, 0.06), METAL, 0.01, 1)
+    return p.build()
+
+
+def dock():  # floating dock 2.6 x 2.2 m, deck at z = 0.15 (the collider is 0.3 thick around 0), sleeves for the guide poles
+    p = Prop("spl_dock")
+    for y in (-0.74, 0.74):  # steel floats
+        p.cyl((-1.24, y, -0.22), (1.24, y, -0.22), 0.27, PAINT, n=26, bevel=0.03, seg=2)
+        for x in (-0.8, 0.0, 0.8):
+            p.ring((x, y, -0.22), (1, 0, 0), 0.272, 0.016, METAL, 28, 6)
+    for x in (-1.1, 0.0, 1.1):
+        p.box((x, 0, 0.02), (0.10, 2.1, 0.10), METAL, 0.01, 1)
+    p.box((0, 0, 0.118), (2.46, 2.06, 0.05), "pbr_diamond_plate", 0.005, 1)
+    for s in (-1, 1):
+        p.box((0, s * 1.06, 0.075), (2.6, 0.08, 0.17), ORANGE, 0.015, 2)
+        p.box((s * 1.26, 0, 0.075), (0.08, 2.04, 0.17), ORANGE, 0.015, 2)
+        p.box((0, s * 0.90, 0.147), (2.30, 0.16, 0.006), HAZ, 0.0)
+        p.cyl((s * 1.50, 0, -0.10), (s * 1.50, 0, 0.17), 0.135, DARK, n=22, bevel=0.01)  # sleeve and its arm
+        p.box((s * 1.36, 0, 0.03), (0.20, 0.34, 0.12), DARK, 0.01, 1)
+        for t in (-1, 1):  # rubber fenders, cleats
+            p.cyl((t * 0.85, s * 1.125, -0.16), (t * 0.85, s * 1.125, 0.12), 0.055, RUBBER, n=14, bevel=0.01)
+            p.box((s * 1.02, t * 0.62, 0.17), (0.07, 0.22, 0.035), STEEL, 0.01, 2)
+    for a in (-1, 1):  # low lifting lugs, flat enough to step over
+        p.beam((a * 0.16, 0, 0.145), (0, 0, 0.215), 0.035, STEEL)
+    p.ring((0, 0, 0.21), (0, 1, 0), 0.05, 0.014, STEEL, 18, 6)
+    return p.build()
+
+
+def striker():  # the plate beside a hook, 1 m across, facing -Y (engine +Z); its rod goes up to the beam. To unit bounds
+    p = Prop("spl_striker")
+    p.cyl((0, -0.02, 0), (0, 0.05, 0), 0.50, "pbr_painted_metal.state", n=40, bevel=0.018, seg=2)
+    p.ring((0, -0.03, 0), (0, 1, 0), 0.47, 0.030, METAL, 40, 8)
+    p.cyl((0, -0.055, 0), (0, -0.02, 0), 0.20, "pbr_painted_metal.white", n=30, bevel=0.008)
+    p.cyl((0, -0.075, 0), (0, -0.05, 0), 0.085, "pbr_painted_metal.state", n=24, bevel=0.006)
+    p.cyl((0, 0.05, 0), (0, 0.12, 0), 0.12, METAL, n=20)
+    p.box((0, 0.10, 0.33), (0.10, 0.045, 0.62), METAL, 0.01, 1)
+    return p.build((1.0, 0.24, 1.0))
+
+
+def tunnel():  # 6 m of rail tunnel along x; inside 3.3 wide, 3.6 high; the rail top is z = 0
+    p = Prop("spl_tunnel")
+    R, W, H, L = 1.65, 1.65, 1.95, 6.0
+    prof = [Vector((0, -W, -0.32)), Vector((0, -W, H))] + [Vector((0, -R * math.cos(math.pi * k / 12), H + R * math.sin(math.pi * k / 12))) for k in range(1, 12)] + [Vector((0, W, H)), Vector((0, W, -0.32))]
+    ex = Vector((L / 2, 0, 0))
+    for u, v in zip(prof, prof[1:]):
+        p.mesh([u - ex, v - ex, v + ex, u + ex], [(0, 1, 2, 3)], DAM)
+    p.mesh([Vector((-L / 2, -W, -0.24)), Vector((L / 2, -W, -0.24)), Vector((L / 2, W, -0.24)), Vector((-L / 2, W, -0.24))], [(0, 1, 2, 3)], DAM)
+    for x in (-L / 2 + 0.25, L / 2 - 2.75):  # steel ribs every 3 m
+        for u, v in zip(prof, prof[1:]):
+            m = (u + v) / 2
+            n = Vector((0, -m.y, H - max(m.z, 0.0) if m.z > H else 0)).normalized()
+            p.beam(u + n * 0.04 + Vector((x, 0, 0)), v + n * 0.04 + Vector((x, 0, 0)), 0.16, METAL, 0.10)
+    for k in range(10):  # sleepers and rails
+        p.box((-L / 2 + 0.3 + k * 0.6, 0, -0.19), (0.24, 2.4, 0.12), DAM, 0.012, 1)
+    for s in (-1, 1):
+        p.box((0, s * 1.0, -0.035), (L, 0.07, 0.07), STEEL, 0.0)
+        p.box((0, s * 1.0, -0.11), (L, 0.13, 0.03), METAL, 0.0)
+    for z, r in ((1.35, 0.035), (1.48, 0.022), (1.56, 0.022), (2.35, 0.065)):  # cables, a pipe
+        p.cyl((-L / 2, W - 0.10, z), (L / 2, W - 0.10, z), r, RUBBER if r < 0.05 else ORANGE, n=10)
+    for x in (-1.6, 1.6):
+        p.box((x, W - 0.05, 1.6), (0.06, 0.10, 0.62), METAL, 0.0)
+    p.box((0, -W + 0.09, 2.15), (0.95, 0.12, 0.20), DARK, 0.02, 2)  # the lamp: one per segment, left side
+    p.box((0, -W + 0.155, 2.15), (0.82, 0.02, 0.12), "emit_warm", 0.004, 1)
+    return p.build()
+
+
+def portal():  # the tunnel's mouth in a rock face; the face is x = 0, the opening looks toward +x
+    p = Prop("spl_portal")
+    for s in (-1, 1):
+        p.box((0.25, s * 2.02, 1.05), (1.3, 0.72, 3.5), DAM, 0.06, 2)
+        p.box((0.92, s * 2.02, 2.95), (0.05, 0.46, 0.40), HAZ, 0.0)
+        p.box((0.30, s * 2.02, 2.92), (1.5, 0.90, 0.26), DAM, 0.05, 2)
+    for k in range(13):  # arch stones
+        a = math.pi * k / 12
+        p.box((0.22, -2.02 * math.cos(a), 1.95 + 1.0 + 1.35 * math.sin(a)), (1.25, 0.62, 0.62), DAM, 0.05, 2, Matrix.Rotation(-(a - math.pi / 2), 3, "X"))
+    p.box((0.22, 0, 4.80), (1.35, 5.4, 0.42), DAM, 0.06, 2)
+    p.box((0.88, 0, 4.36), (0.05, 1.5, 0.34), PAINT, 0.01, 1)
+    p.box((0.91, 0, 4.36), (0.02, 1.36, 0.22), DARK, 0.0)
+    for s in (-1, 1):
+        p.box((0.98, s * 1.35, 3.6), (0.20, 0.26, 0.20), DARK, 0.03, 2)
+        p.box((1.085, s * 1.35, 3.6), (0.02, 0.18, 0.12), "emit_warm", 0.0)
+    return p.build()
+
+
+def railcar():  # work car along x, 3.4 x 2.6 m deck at z = 0.15 (the collider box is 0.3 thick around 0)
+    p = Prop("spl_railcar")
+    p.box((0, 0, 0.0), (3.4, 2.5, 0.16), METAL, 0.02, 2)
+    p.box((0, 0, 0.125), (3.3, 2.4, 0.05), "pbr_diamond_plate", 0.006, 1)
+    for s in (-1, 1):
+        p.box((0, s * 1.25, 0.05), (3.44, 0.10, 0.24), "pbr_painted_metal.orange", 0.02, 2)
+        p.box((s * 1.70, 0, 0.05), (0.10, 2.5, 0.24), HAZ, 0.0)
+        p.box((s * 1.82, 0, -0.02), (0.18, 0.5, 0.16), DARK, 0.03, 2)
+        for x in (-1.05, 1.05):
+            p.cyl((x, s * 1.04, -0.20), (x, s * 0.94, -0.20), 0.20, STEEL, n=28, bevel=0.012)
+            p.cyl((x, s * 0.94, -0.20), (x, s * 0.90, -0.20), 0.235, STEEL, n=28)
+            p.box((x, s * 1.12, -0.13), (0.34, 0.08, 0.20), DARK, 0.02, 2)
+        for x in (-1.55, -0.52, 0.52, 1.55):  # side rails
+            p.cyl((x, s * 1.18, 0.15), (x, s * 1.18, 1.12), 0.024, "pbr_painted_metal.orange", n=10)
+        for z in (0.62, 1.12):
+            p.cyl((-1.55, s * 1.18, z), (1.55, s * 1.18, z), 0.024, "pbr_painted_metal.orange", n=10)
+    for y in (-1.04, 1.04):
+        p.cyl((y, -1.04, -0.20), (y, 1.04, -0.20), 0.045, METAL, n=12)
+    p.box((1.38, 0, 0.62), (0.36, 1.1, 0.94), PAINT, 0.05, 3)  # the driver's desk, a head lamp in front
+    p.box((1.30, 0, 1.12), (0.44, 1.14, 0.06), DARK, 0.015, 2)
+    for k in range(4):
+        p.cyl((1.22, -0.36 + k * 0.24, 1.15), (1.22, -0.36 + k * 0.24, 1.18), 0.03, "emit_amber" if k == 1 else STEEL, n=12)
+    p.cyl((1.56, 0, 0.72), (1.66, 0, 0.72), 0.17, DARK, n=28, bevel=0.01)
+    p.cyl((1.655, 0, 0.72), (1.67, 0, 0.72), 0.14, "emit_warm", n=28)
+    p.box((-1.30, 0.62, 0.42), (0.52, 0.8, 0.52), OLIVE, 0.03, 2)
+    return p.build()
+
+
 def bars(p, items, mat):
     """Many square bars (a, b, width, height) as one mesh: gratings."""
     verts, faces = [], []
@@ -2314,6 +2459,7 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
+    "spl_gantry": hard(gantry), "spl_dock": hard(dock), "spl_striker": hard(striker), "spl_tunnel": hard(tunnel), "spl_portal": hard(portal), "spl_railcar": hard(railcar),
     "srf_shaft": hard(lift_shaft), "srf_sheave": hard(sheave), "srf_counterweight": hard(counterweight), "srf_yard_door": hard(yard_door),
     "srf_lamp_lens": hard(lamp_lens), "srf_pole": hard(pole), "srf_feeder": hard(feeder), "srf_bench_frame": hard(bench_frame),
     "srf_roots_a": hard(lambda: roots("srf_roots_a", 4)), "srf_roots_b": hard(lambda: roots("srf_roots_b", 11)),

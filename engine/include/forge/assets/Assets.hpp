@@ -105,13 +105,15 @@ struct MaterialData {
     float normalScale = 1.0f;
     float occlusionStrength = 0.0f; // 0 when the file has no occlusion map
     // true = use roughness/metallic above. Set for materials with a normal,
-    // occlusion or metallic-roughness map or an alphaCutoff, or by
+    // occlusion or metallic-roughness map, an alphaCutoff or an opacity, or by
     // ImportOptions::pbr. Most
     // packs export placeholder factors, so others keep the engine's defaults.
     bool pbr = false;
     // glTF alphaMode MASK: holes where the base colour's alpha (map times
-    // baseColor.a) is below this. 0 = no holes (OPAQUE; BLEND draws opaque).
+    // baseColor.a) is below this. 0 = no holes.
     float alphaCutoff = 0.0f;
+    // glTF alphaMode BLEND: baseColor.a, times the base colour map's alpha. 1 = opaque.
+    float opacity = 1.0f;
     bool doubleSided = false;
 };
 

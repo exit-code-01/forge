@@ -625,7 +625,9 @@ local function buildCarousel()
     xDoor("Door 16", -249.4)
     box("R16 Floor S", vec3(X, -1.0, -233.7), vec3(12, 2.0, 4.6), "floor", true)
     box("R16 Floor N", vec3(X, -1.0, -247.7), vec3(12, 2.0, 3.4), "floor", true)
-    box("R16 Pit Floor", vec3(X, -1.8, -241.0), vec3(12, 0.4, 10.0), "crust", true)
+    -- (the floor itself is only a collider; loose slabs over a molten bed lie on it)
+    forge.scene.spawn("R16 Pit Floor", vec3(X, -1.8, -241.0), vec3(0.001, 0.001, 0.001), vec3(6, 0.2, 5.0), "metal", false)
+    forge.scene.spawn("R16 Crust", vec3(X, -1.52, -241.0), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "kit_crust_pit")
     box("R16 Rim S", vec3(X, 0.03, -235.85), vec3(11.2, 0.06, 0.3), "hazard", true)
     box("R16 Rim N", vec3(X, 0.03, -246.15), vec3(11.2, 0.06, 0.3), "hazard", true)
     -- four decorative tesla coils on the pit floor (tops above floor level)
@@ -1931,9 +1933,14 @@ local function updatePit(dt, pp)
         pit.glow = (pit.glow or 0) + dt
         for i, z in ipairs({ -238.4, -243.6 }) do
             local g = 1.0 + 0.16 * math.sin(pit.glow * 2.3 + i * 2.1) + 0.10 * math.sin(pit.glow * 7.1 + i)
-            forge.render.light("pit16_" .. i, vec3(-3.0, -1.0, z), vec3(5.2 * g, 1.7 * g, 0.35 * g), 8.5)
+            forge.render.light("pit16_" .. i, vec3(-3.0, -1.0, z), vec3(13.0 * g, 4.2 * g, 0.8 * g), 9.5)
         end
         pit.lit = true
+        pit.ember = (pit.ember or 0) - dt
+        if pit.ember <= 0 then -- embers rise from the cracks
+            pit.ember = 0.09 + math.random() * 0.12
+            forge.fx.burst(vec3(-8.6 + math.random() * 11.2, -1.35, -245.6 + math.random() * 9.2), 2, vec3(7.0, 2.6, 0.5))
+        end
     elseif pit.lit then
         pit.lit = false
         for i = 1, 2 do forge.render.clear_light("pit16_" .. i) end

@@ -214,6 +214,7 @@ enum GpuZone : uint32_t {
     kZonePrepass, // depth of the scene, before it is shaded
     kZoneAo,      // ambient occlusion from that depth
     kZoneScene,
+    kZoneBlended,      // see-through surfaces, on top of the scene
     kZoneAntiAliasing, // temporal only; FXAA counts as composite
     kZoneBloom,
     kZoneComposite,
@@ -323,6 +324,20 @@ public:
     void setAmbient(glm::vec3 sky, glm::vec3 ground, float weight = 1.0f);
     void resetAmbient();
 
+    // Rooms that the open sky does not reach, where the location's ambient
+    // light (and its haze) counts only by `ambient` (0 = black, 1 = as
+    // outside). It fades back to full over `fade` metres past the walls, so
+    // light spills in at a doorway. World-aligned; the first kMaxShadeBoxes
+    // are used. Persists until changed.
+    struct ShadeBox {
+        glm::vec3 min{0.0f};
+        glm::vec3 max{0.0f};
+        float ambient = 1.0f;
+        float fade = 1.0f;
+    };
+    static constexpr size_t kMaxShadeBoxes = 4;
+    void setShadeBoxes(std::span<const ShadeBox> boxes);
+
     // Joint palette capacity per frame (ADR-030): 2048 matrices = 32
     // characters of 64 joints. Extra matrices are dropped; a draw whose slice
     // does not fit falls back to its bind pose.
@@ -348,7 +363,8 @@ public:
         float gpuMs = -1.0f;
         // Per-pass GPU time, indexed by GpuZone, from the same frame as gpuMs;
         // -1 = not measured.
-        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+        std::array<float, kZoneCount> zoneMs{-1.0f, -1.0f, -1.0f, -1.0f,
+                                             -1.0f, -1.0f, -1.0f, -1.0f};
         uint32_t items = 0;         // DrawItems handed in
         uint32_t drawn = 0;         // ...that survived the camera frustum
         uint32_t sceneBatches = 0;  // instanced draw calls those took (ADR-038)
@@ -417,6 +433,16 @@ struct MaterialDesc {
     // places and blend, so big surfaces show no grid. For irregular textures
     // (rock, soil, grass, plaster), not for ones with a pattern.
     bool noRepeat = false;
+    // Below 1: see-through. The matte part of the surface covers this share of what
+    // is behind it (times the base colour map's alpha); highlights and mirrored light
+    // stay whole, more of them toward grazing angles, as on glass. Drawn after
+    // everything opaque, farthest first; casts no shadow and stands outside ambient
+    // occlusion. With doubleSided its far side shows through the near one. Replaces
+    // the alphaCutoff.
+    float opacity = 1.0f;
+    // See-through boxes (the unit cube, stretched): a more solid band this many
+    // metres wide along every edge, so that a clear pane can be seen. 0 = none.
+    float rim = 0.0f;
 };
 
 } // namespace forge

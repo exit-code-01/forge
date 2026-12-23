@@ -4,6 +4,7 @@
 // OPTIONAL: no Vulkan means warn and keep running windowed.
 // Window must precede VulkanContext: the surface extensions come from GLFW.
 
+#include "FramePacer.hpp"
 #include "GameUi.hpp"
 #include "MaterialLibrary.hpp"
 
@@ -53,6 +54,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -1091,10 +1093,19 @@ int main() {
             float jumpBuffer = 0.0f;
             float bobPhase = 0.0f;
             float bobAmp = 0.0f;
-            float landDip = 0.0f;
+            float landDip = 0.0f; // the knees: a spring the landing pushes down
+            float landDipSpeed = 0.0f;
+            float armLag = 0.0f; // the glove trails behind the body in the air
             float fallSpeed = 0.0f;
             float stuckTime = 0.0f; // held crate wedged far from the glove
         } player;
+        struct ScriptedWalk { // forge.player.drive: stands in for the keys for a frame
+            glm::vec3 direction{0.0f};
+            bool jumpHeld = false;
+            bool jumpWasHeld = false;
+            bool sprint = false;
+            bool active = false;
+        } scripted;
         float cameraShake = 0.0f; // decays; scripts add via forge.camera.shake
         float shakeClock = 0.0f;
         forge::ecs::Entity aimEntity = forge::ecs::kNullEntity; // glove target glow
@@ -1107,6 +1118,7 @@ int main() {
         std::vector<std::pair<std::string, std::string>> stats;
         // Local lights by id; the nearest kMaxPointLights reach the renderer.
         std::unordered_map<std::string, forge::PointLight> lights;
+        std::map<std::string, forge::Renderer::ShadeBox> shadeBoxes;
         // The player's aim ray, script-visible via forge.player.look().
         glm::vec3 camEye{0.0f, 1.65f, 5.0f};
         glm::vec3 camLook{0.0f, 0.0f, -1.0f};
@@ -1395,6 +1407,12 @@ int main() {
         script.onPushPlayer = [&](glm::vec3 velocity) { physics.pushCharacter(velocity); };
         script.onPlayerVelocity = [&]() { return physics.characterVelocity(); };
         script.onPlayerGrounded = [&]() { return physics.characterGrounded(); };
+        script.onDrivePlayer = [&](glm::vec3 direction, bool jumpHeld, bool sprint) {
+            scripted.direction = {direction.x, 0.0f, direction.z};
+            scripted.jumpHeld = jumpHeld;
+            scripted.sprint = sprint;
+            scripted.active = true;
+        };
         script.onPlayerHolding = [&]() {
             if (!player.holding) {
                 return std::string();
@@ -1447,6 +1465,17 @@ int main() {
         script.onSetAmbient = [&](glm::vec3 sky, glm::vec3 ground, float weight) { // ADR-033
             if (renderer) {
                 renderer->setAmbient(sky, ground, weight);
+            }
+        };
+        script.onShadeBox = [&](const std::string& id, glm::vec3 min, glm::vec3 max, float ambient,
+                                float fade) {
+            shadeBoxes[id] = {min, max, ambient, fade};
+            if (renderer) {
+                std::vector<forge::Renderer::ShadeBox> list;
+                for (const auto& [key, box] : shadeBoxes) {
+                    list.push_back(box);
+                }
+                renderer->setShadeBoxes(list);
             }
         };
         script.onSetExposure = [&](float exposure) {
@@ -1710,6 +1739,8 @@ int main() {
         // FORGE_PERFLOG=1 also logs a line every 2 s (the harness reads it).
         struct PerfWindow {
             int frames = 0;
+            int uneven = 0; // frames over 5 ms longer or shorter than the one before
+            float lastMs = 0;
             float frameMs = 0, maxMs = 0, scriptMs = 0, physicsMs = 0, buildMs = 0, renderMs = 0,
                   waitMs = 0, gpuMs = 0;
             std::array<float, forge::kZoneCount> zoneMs{}; // ADR-038
@@ -1732,8 +1763,18 @@ int main() {
         std::vector<forge::PointLight> frameLights;
         auto& input = window.input();
         auto capDeadline = lastTime; // ADR-037 menu/unfocused pacing (end of loop)
+        sandbox::FramePacer pacer;
+        int refreshHz = window.refreshRate();
+        const bool pace = std::string(envOr("FORGE_PACE", "1")) != "0"; // 0: to compare
         while (!window.shouldClose()) {
             const auto frameStart = PerfClock::now();
+            // Even frames under vsync (ADR-038): wait BEFORE the mouse is read.
+            const bool vsynced =
+                pace && renderer && std::string_view(renderer->presentModeName()) == "FIFO";
+            if (frameNumber % 64 == 1) {
+                refreshHz = window.refreshRate(); // it may have moved to another monitor
+            }
+            pacer.waitTurn(vsynced, refreshHz);
             window.pollEvents();
             // ---- Focus (ADR-035). Losing focus mid-play (alt-tab, the Win
             // key, a click on another monitor) pauses: the cursor is free
@@ -1827,7 +1868,7 @@ int main() {
             // Clamp: a hitch (window drag, breakpoint) must not hand gameplay a
             // multi-second step — timers and springs explode on those.
             const float dtRaw = std::chrono::duration<float>(now - lastTime).count();
-            const float dt = std::min(dtRaw, 0.1f);
+            const float dt = std::min(pacer.smooth(dtRaw, vsynced), 0.1f);
             lastTime = now;
 
             forge::Camera camera{};
@@ -1869,23 +1910,37 @@ int main() {
                     if (input.isKeyDown(forge::Key::A)) {
                         move -= right;
                     }
+                    bool sprint = input.isKeyDown(forge::Key::LeftShift);
+                    bool jumpHeld = input.isKeyDown(forge::Key::Space);
+                    bool jumpPressed = input.wasKeyPressed(forge::Key::Space);
+                    if (scripted.active) {
+                        move = scripted.direction;
+                        sprint = scripted.sprint;
+                        jumpHeld = scripted.jumpHeld;
+                        jumpPressed = jumpHeld && !scripted.jumpWasHeld;
+                        scripted.active = false;
+                        scripted.jumpWasHeld = jumpHeld;
+                    } else {
+                        scripted.jumpWasHeld = false;
+                    }
                     if (move != glm::vec3(0.0f)) {
                         move = glm::normalize(move);
                     }
-                    const float speed = input.isKeyDown(forge::Key::LeftShift) ? 7.0f : 4.5f;
+                    const float speed = sprint ? 7.0f : 4.5f;
                     // Jump buffering: a press up to 0.12 s early still fires on
                     // touchdown; coyote time (in PhysicsWorld) covers late ones.
-                    if (input.wasKeyPressed(forge::Key::Space)) {
+                    if (jumpPressed) {
                         player.jumpBuffer = 0.12f;
                     } else {
                         player.jumpBuffer = std::max(player.jumpBuffer - dt, 0.0f);
                     }
                     const auto moveStart = PerfClock::now();
                     const bool jumpedNow =
-                        physics.moveCharacter(move * speed, player.jumpBuffer > 0.0f, dt);
+                        physics.moveCharacter(move * speed, player.jumpBuffer > 0.0f, dt, jumpHeld);
                     physicsMsFrame += msSince(moveStart);
                     if (jumpedNow) {
                         player.jumpBuffer = 0.0f;
+                        player.landDipSpeed += 0.8f; // push off
                         audio.play("assets/sounds/jump.wav");
                     }
 
@@ -1894,11 +1949,11 @@ int main() {
                     // deeper camera dip.
                     const bool grounded = physics.characterGrounded();
                     if (grounded && !player.wasGrounded) {
-                        const float hit = std::clamp(player.fallSpeed / 9.0f, 0.0f, 1.0f);
+                        const float hit = std::clamp(player.fallSpeed / 13.0f, 0.0f, 1.0f);
                         if (hit > 0.12f) {
                             audio.play("assets/sounds/land.wav", 0.45f + 0.55f * hit,
                                        1.1f - 0.25f * hit);
-                            player.landDip = std::max(player.landDip, 0.16f * hit);
+                            player.landDipSpeed += 4.2f * hit;
                         }
                     }
                     if (!grounded) {
@@ -1923,7 +1978,18 @@ int main() {
                     }
                     const float blend = std::min(dt * 9.0f, 1.0f);
                     player.bobAmp += ((stepping ? 1.0f : 0.0f) - player.bobAmp) * blend;
-                    player.landDip *= std::exp(-dt * 9.0f);
+                    // The dip bends over ~0.05 s and straightens over ~0.3 s.
+                    for (float left = dt; left > 0.0f; left -= 1.0f / 240.0f) {
+                        const float h = std::min(left, 1.0f / 240.0f);
+                        player.landDipSpeed -=
+                            (220.0f * player.landDip + 24.0f * player.landDipSpeed) * h;
+                        player.landDip += player.landDipSpeed * h;
+                    }
+                    const float drift =
+                        grounded
+                            ? 0.0f
+                            : std::clamp(-0.006f * physics.characterVelocity().y, -0.045f, 0.06f);
+                    player.armLag += (drift - player.armLag) * std::min(dt * 12.0f, 1.0f);
                     cameraShake *= std::exp(-dt * 7.0f);
                     shakeClock += dt;
                 }
@@ -2090,6 +2156,7 @@ int main() {
                     sprintLean +=
                         ((sprinting ? 1.0f : 0.0f) - sprintLean) * std::min(dt * 8.0f, 1.0f);
                     off.y -= 0.05f * sprintLean;
+                    off.y += player.armLag - 0.45f * player.landDip;
                     // Charge pose (week 12): wrist coils back with the charge;
                     // at full power the glove trembles — the kinesthetic tell
                     // that pairs with the audio plateau + click.
@@ -2114,9 +2181,10 @@ int main() {
                     // Resting pose leans a few degrees in and down — a hand at
                     // ease, not a rifle sight. Clip curves add on top; charge
                     // cocks the wrist up, sprint rolls the forearm in.
-                    gt.eulerDeg = glm::vec3(player.pitch - 4.0f + 9.0f * charge01,
-                                            -player.yaw - 10.0f, 8.0f * sprintLean) +
-                                  clipEuler;
+                    gt.eulerDeg =
+                        glm::vec3(player.pitch - 4.0f + 9.0f * charge01 + 70.0f * player.armLag,
+                                  -player.yaw - 10.0f, 8.0f * sprintLean) +
+                        clipEuler;
                 }
             } else {
                 // ---- Editor orbit camera (unchanged from P7).
@@ -2270,12 +2338,12 @@ int main() {
                         return static_cast<double>(w.zoneMs[z] / n);
                     };
                     std::snprintf(lines[3], sizeof(lines[3]),
-                                  "gpu  sh %.2f  pre %.2f  ao %.2f  sc %.2f  aa %.2f  bl %.2f  co "
-                                  "%.2f",
+                                  "gpu  sh %.2f  pre %.2f  ao %.2f  sc %.2f  gl %.2f  aa %.2f  "
+                                  "bl %.2f  co %.2f",
                                   zone(forge::kZoneShadow), zone(forge::kZonePrepass),
                                   zone(forge::kZoneAo), zone(forge::kZoneScene),
-                                  zone(forge::kZoneAntiAliasing), zone(forge::kZoneBloom),
-                                  zone(forge::kZoneComposite));
+                                  zone(forge::kZoneBlended), zone(forge::kZoneAntiAliasing),
+                                  zone(forge::kZoneBloom), zone(forge::kZoneComposite));
                     float width = 0.0f;
                     for (const char* l : lines) {
                         width = std::max(width, ImGui::CalcTextSize(l).x);
@@ -3088,6 +3156,8 @@ int main() {
                     ++w->frames;
                     w->frameMs += frameMs;
                     w->maxMs = std::max(w->maxMs, frameMs);
+                    w->uneven += w->lastMs > 0 && std::abs(frameMs - w->lastMs) > 5.0f ? 1 : 0;
+                    w->lastMs = frameMs;
                     w->scriptMs += scriptMsFrame;
                     w->physicsMs += physicsMsFrame;
                     w->buildMs += buildMsFrame;
@@ -3118,22 +3188,22 @@ int main() {
                     const PerfWindow& w = perfLogAcc;
                     const float n = static_cast<float>(std::max(w.frames, 1));
                     const glm::vec3 eye = camera.position;
-                    FORGE_INFO("perf: {:.2f} ms avg, {:.2f} max, {} frames | script {:.2f} "
-                               "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
-                               "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} aa {:.2f} bl "
-                               "{:.2f} co "
-                               "{:.2f}) | items {} "
-                               "drawn {} in {} shadow {} in {} {} | at "
-                               "({:.0f} {:.0f} {:.0f})",
-                               w.frameMs / n, w.maxMs, w.frames, w.scriptMs / n, w.physicsMs / n,
-                               w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
-                               w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZonePrepass] / n,
-                               w.zoneMs[forge::kZoneAo] / n, w.zoneMs[forge::kZoneScene] / n,
-                               w.zoneMs[forge::kZoneAntiAliasing] / n,
-                               w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
-                               rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u,
-                               rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u,
-                               renderer ? renderer->presentModeName() : "-", eye.x, eye.y, eye.z);
+                    FORGE_INFO(
+                        "perf: {:.2f} ms avg, {:.2f} max, {} frames, {} uneven | script {:.2f} "
+                        "physics {:.2f} build {:.2f} render {:.2f} (wait {:.2f}) gpu "
+                        "{:.2f} (sh {:.2f} pre {:.2f} ao {:.2f} sc {:.2f} gl {:.2f} aa "
+                        "{:.2f} bl {:.2f} co {:.2f}) | items {} "
+                        "drawn {} in {} shadow {} in {} {} | at "
+                        "({:.0f} {:.0f} {:.0f})",
+                        w.frameMs / n, w.maxMs, w.frames, w.uneven, w.scriptMs / n, w.physicsMs / n,
+                        w.buildMs / n, w.renderMs / n, w.waitMs / n, w.gpuMs / n,
+                        w.zoneMs[forge::kZoneShadow] / n, w.zoneMs[forge::kZonePrepass] / n,
+                        w.zoneMs[forge::kZoneAo] / n, w.zoneMs[forge::kZoneScene] / n,
+                        w.zoneMs[forge::kZoneBlended] / n, w.zoneMs[forge::kZoneAntiAliasing] / n,
+                        w.zoneMs[forge::kZoneBloom] / n, w.zoneMs[forge::kZoneComposite] / n,
+                        rs ? rs->items : 0u, rs ? rs->drawn : 0u, rs ? rs->sceneBatches : 0u,
+                        rs ? rs->shadowDraws : 0u, rs ? rs->shadowBatches : 0u,
+                        renderer ? renderer->presentModeName() : "-", eye.x, eye.y, eye.z);
                     perfLogAcc = PerfWindow{};
                     perfLogClock = 0.0f;
                 }

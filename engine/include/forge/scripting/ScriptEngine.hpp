@@ -162,6 +162,8 @@ public:
     std::function<void(glm::vec3 velocity)> onPushPlayer;
     std::function<glm::vec3()> onPlayerVelocity;
     std::function<bool()> onPlayerGrounded;
+    // One frame of walking input in place of the keys (tests, cutscenes).
+    std::function<void(glm::vec3 direction, bool jumpHeld, bool sprint)> onDrivePlayer;
     std::function<std::string()> onPlayerHolding; // entity name or ""
     std::function<void()> onPlayerDrop;
     // Local lights by id (the host picks the nearest N each frame), fog,
@@ -176,6 +178,11 @@ public:
     // forge.render.set_ambient (ADR-033): hemisphere ambient, linear HDR;
     // weight 0 = the renderer's key-derived default (what no args sends).
     std::function<void(glm::vec3 sky, glm::vec3 ground, float weight)> onSetAmbient;
+    // forge.render.shade_box(id, min, max, ambient [, fade]) (ADR-038): a room the
+    // location's ambient light reaches only by `ambient` (0..1).
+    std::function<void(const std::string& id, glm::vec3 min, glm::vec3 max, float ambient,
+                       float fade)>
+        onShadeBox;
     // HUD: transient toasts ("DATA CORE 3/8") and named stat lines the host
     // shows on the pause/win screens. Camera shake for impacts.
     std::function<void(const std::string& text, float seconds)> onToast;

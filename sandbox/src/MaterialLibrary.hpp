@@ -21,8 +21,13 @@
 //   emissive = r g b       linear HDR light; above 1 it blooms. Left out, a
 //                          [model:] section keeps the glow the file gives it
 //   alpha_cutoff = 0.5     holes where base's alpha (a PNG) is below this
+//   opacity = 0.2          see-through: how much of the background the surface's
+//                          matte part hides (times base's alpha); its highlights
+//                          stay whole. Casts no shadow. 1 = opaque (default)
+//   rim = 0.03             see-through boxes: metres of a more solid band along
+//                          the edges, so that a clear pane can be seen
 //   double_sided = 1       drawn from behind too. Left out, a [model:] section
-//                          keeps the file's cutoff and sides
+//                          keeps the file's cutoff, opacity and sides
 //   macro = 0..1           soft patches of light and dark over the base colour, to
 //                          hide its repeats on terrain, cliffs and big walls
 //                          (default 0 = none; the average brightness stays)
@@ -88,9 +93,10 @@ private:
         float macro = 0.0f;
         float macroTile = 17.0f;
         bool noRepeat = false;
+        float rim = 0.0f;
         glm::vec3 tint{1.0f};
         std::optional<glm::vec3> emissive;
-        std::optional<float> roughness, metallic, occlusion, alphaCutoff;
+        std::optional<float> roughness, metallic, occlusion, alphaCutoff, opacity;
         std::optional<bool> doubleSided;
     };
     void set(Section& section, const std::string& where, const std::string& key,

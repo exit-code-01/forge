@@ -60,6 +60,8 @@ public:
     // position/size from before. The renderer follows the framebuffer size.
     void setFullscreen(bool fullscreen);
     [[nodiscard]] bool isFullscreen() const;
+    // Of the monitor the window mostly covers, in Hz; 0 if unknown.
+    [[nodiscard]] int refreshRate() const;
 
     // Focus + minimise, tracked by GLFW callbacks (main thread). A minimised
     // window has a 0x0 framebuffer: skip rendering and waitEvents() instead

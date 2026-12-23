@@ -183,6 +183,12 @@ bool Window::isCursorCaptured() const {
     return glfwGetInputMode(m_handle, GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
 }
 
+int Window::refreshRate() const {
+    GLFWmonitor* monitor = monitorUnder(m_handle);
+    const GLFWvidmode* mode = monitor != nullptr ? glfwGetVideoMode(monitor) : nullptr;
+    return mode != nullptr ? mode->refreshRate : 0;
+}
+
 void Window::setFullscreen(bool fullscreen) {
     if (fullscreen == isFullscreen()) {
         return;

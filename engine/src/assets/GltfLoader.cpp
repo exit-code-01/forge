@@ -250,7 +250,7 @@ private:
     }
 
     // Everything beyond base colour (ADR-038): normal, occlusion, roughness,
-    // metallic, emissive, alpha test, sidedness.
+    // metallic, emissive, alpha test, opacity, sidedness.
     void readSurface(const cgltf_material& source, MaterialData& material) {
         material.normalImage = mapImage(source.normal_texture, material, "normal");
         if (material.normalImage >= 0) {
@@ -281,12 +281,15 @@ private:
         material.emissive = strength * glm::make_vec3(source.emissive_factor);
         if (source.alpha_mode == cgltf_alpha_mode_mask) {
             material.alphaCutoff = source.alpha_cutoff;
+        } else if (source.alpha_mode == cgltf_alpha_mode_blend) {
+            // (A hair below 1: only its map says where it is see-through.)
+            material.opacity = std::min(material.baseColor.a, 0.999f);
         }
         material.doubleSided = source.double_sided != 0;
-        // (A cut-out is a leaf or a grille: the engine's default sheen, made
-        // for painted boxes, would look wrong on it.)
+        // (A cut-out is a leaf or a grille, a blended one mostly glass: the engine's
+        // default sheen, made for painted boxes, would look wrong on them.)
         material.pbr = m_options.pbr || material.normalImage >= 0 || material.ormImage >= 0 ||
-                       material.alphaCutoff > 0.0f;
+                       material.alphaCutoff > 0.0f || material.opacity < 1.0f;
     }
 
     // glTF lets occlusion be a separate image; the engine reads it from the R

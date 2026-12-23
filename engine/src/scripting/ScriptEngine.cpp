@@ -60,7 +60,8 @@ struct ScriptEngine::Impl {
 
 ScriptEngine::ScriptEngine() : m_impl(std::make_unique<Impl>()) {
     sol::state& lua = m_impl->lua;
-    lua.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table);
+    lua.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table,
+                       sol::lib::coroutine);
 
     // vec3: scripts speak the same math the engine does.
     lua.new_usertype<glm::vec3>(
@@ -355,6 +356,14 @@ void ScriptEngine::bindScene() {
     });
     playerTable.set_function(
         "velocity", [this]() { return onPlayerVelocity ? onPlayerVelocity() : glm::vec3(0.0f); });
+    // drive(direction, jump_held, sprint): walks for one frame as the keys would;
+    // call it every frame. The jump fires when jump_held turns true.
+    playerTable.set_function("drive", [this](const glm::vec3& direction, sol::optional<bool> jump,
+                                             sol::optional<bool> sprint) {
+        if (onDrivePlayer) {
+            onDrivePlayer(direction, jump.value_or(false), sprint.value_or(false));
+        }
+    });
     playerTable.set_function("grounded",
                              [this]() { return onPlayerGrounded ? onPlayerGrounded() : true; });
     // holding() -> entity name, or nil when the glove is empty.
@@ -466,6 +475,13 @@ void ScriptEngine::bindScene() {
     // to sky). weight 0..1 blends from the renderer's key-derived default
     // (0) to these colours (1, the default) for cross-fades. No arguments
     // restores the default.
+    renderTable.set_function("shade_box", [this](const std::string& id, const glm::vec3& min,
+                                                 const glm::vec3& max, float ambient,
+                                                 sol::optional<float> fade) {
+        if (onShadeBox) {
+            onShadeBox(id, min, max, ambient, fade.value_or(1.0f));
+        }
+    });
     renderTable.set_function("set_ambient", [this](sol::optional<glm::vec3> sky,
                                                    sol::optional<glm::vec3> ground,
                                                    sol::optional<float> weight) {
