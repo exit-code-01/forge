@@ -12,6 +12,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <optional>
 #include <tuple>
@@ -46,6 +47,58 @@ std::optional<Key> nameToKey(const std::string& name) {
 
 void logScriptError(const char* context, const sol::error& err) {
     FORGE_ERROR("script {}: {}", context, err.what());
+}
+
+// Readers for the book's tables: a missing or mistyped field is just empty.
+std::string text(const sol::table& t, const char* key) {
+    const sol::object o = t[key];
+    if (o.get_type() == sol::type::string) {
+        return o.as<std::string>();
+    }
+    if (o.get_type() == sol::type::number) {
+        const double v = o.as<double>();
+        return v == std::floor(v) ? std::to_string(static_cast<long long>(v)) : std::to_string(v);
+    }
+    return {};
+}
+float number(const sol::object& o) {
+    return o.get_type() == sol::type::number ? static_cast<float>(o.as<double>()) : 0.0f;
+}
+bool truth(const sol::object& o) {
+    return o.get_type() == sol::type::boolean && o.as<bool>();
+}
+template <class Fn> void each(const sol::table& t, const char* key, Fn&& fn) {
+    const sol::object o = t[key];
+    if (o.get_type() != sol::type::table) {
+        return;
+    }
+    const sol::table list = o.as<sol::table>();
+    for (std::size_t i = 1; i <= list.size(); ++i) {
+        const sol::object item = list[i];
+        fn(item);
+    }
+}
+std::vector<BookView::Count> counts(const sol::table& t, const char* key) {
+    std::vector<BookView::Count> out;
+    each(t, key, [&](const sol::object& o) {
+        if (o.get_type() == sol::type::table) {
+            const sol::table c = o.as<sol::table>();
+            const sol::object name = c[1];
+            out.push_back({name.get_type() == sol::type::string ? name.as<std::string>() : "",
+                           static_cast<int>(number(c[2])), static_cast<int>(number(c[3]))});
+        }
+    });
+    return out;
+}
+// BOOK[name], if BOOK is a table and that is a function.
+sol::protected_function bookFunction(sol::state& lua, const char* name) {
+    const sol::object book = lua["BOOK"];
+    if (book.get_type() != sol::type::table) {
+        return {};
+    }
+    const sol::object fn = book.as<sol::table>()[name];
+    return fn.get_type() == sol::type::function ? fn.as<sol::protected_function>()
+                                                : sol::protected_function{};
 }
 
 } // namespace
@@ -604,6 +657,20 @@ void ScriptEngine::bindScene() {
             onSay(speaker, text, seconds.value_or(3.5f), voiced.value_or(false));
         }
     });
+    // The book: a script opens it (at a capsule); the other two are for tests.
+    hudTable.set_function("open_book", [this](const std::string& page) {
+        if (onOpenBook) {
+            onOpenBook(page);
+        }
+    });
+    hudTable.set_function("book_key", [this](const std::string& key) {
+        if (onBookKey) {
+            onBookKey(key);
+        }
+    });
+    hudTable.set_function("book_state", [this]() {
+        return onBookState ? onBookState() : std::string{};
+    });
     hudTable.set_function("set_bars", [this](float amount) {
         if (onSetBars) {
             onSetBars(amount);
@@ -778,6 +845,121 @@ void ScriptEngine::update(float dtSeconds) {
     if (!result.valid()) {
         logScriptError("onUpdate (hook disabled until next reload)", result.get<sol::error>());
         m_impl->updateBroken = true;
+    }
+}
+
+bool ScriptEngine::bookMay() {
+    const sol::protected_function may = bookFunction(m_impl->lua, "may");
+    if (!may.valid()) {
+        return false;
+    }
+    const sol::protected_function_result result = may();
+    if (!result.valid()) {
+        logScriptError("BOOK.may", result.get<sol::error>());
+        return false;
+    }
+    const sol::object value = result;
+    return value.valid() && value.get_type() != sol::type::lua_nil &&
+           !(value.get_type() == sol::type::boolean && !value.as<bool>());
+}
+
+std::optional<BookView> ScriptEngine::bookView(const std::string& page) {
+    const sol::protected_function view = bookFunction(m_impl->lua, "view");
+    if (!view.valid()) {
+        FORGE_ERROR("script BOOK.view: not a function");
+        return std::nullopt;
+    }
+    const sol::protected_function_result result = view(page);
+    if (!result.valid()) {
+        logScriptError("BOOK.view", result.get<sol::error>());
+        return std::nullopt;
+    }
+    if (result.get_type() != sol::type::table) {
+        FORGE_ERROR("script BOOK.view('{}'): no table", page);
+        return std::nullopt;
+    }
+    const sol::table t = result;
+    BookView v;
+    v.title = text(t, "title");
+    v.empty = text(t, "empty");
+    each(t, "pages", [&](const sol::object& o) {
+        if (o.get_type() == sol::type::string) {
+            v.pages.push_back(o.as<std::string>());
+        }
+    });
+    v.wallet = counts(t, "wallet");
+    each(t, "rows", [&](const sol::object& o) {
+        if (o.get_type() != sol::type::table) {
+            return;
+        }
+        const sol::table r = o.as<sol::table>();
+        v.rows.push_back({text(r, "id"), text(r, "label"), text(r, "value"), text(r, "group"),
+                          text(r, "mark"), truth(r["dim"]), truth(r["fitted"])});
+    });
+    if (const sol::object details = t["details"]; details.get_type() == sol::type::table) {
+        for (const auto& [key, value] : details.as<sol::table>()) {
+            if (key.get_type() != sol::type::string || value.get_type() != sol::type::table) {
+                continue;
+            }
+            const sol::table d = value.as<sol::table>();
+            v.details[key.as<std::string>()] = {text(d, "title"),  text(d, "maker"),
+                                                text(d, "text"),   text(d, "action"),
+                                                text(d, "blocked"), counts(d, "costs")};
+        }
+    }
+    if (const sol::object map = t["map"]; map.get_type() == sol::type::table) {
+        const sol::table m = map.as<sol::table>();
+        v.sheet = text(m, "sheet");
+        v.fog = text(m, "fog");
+        each(m, "sheets", [&](const sol::object& o) {
+            if (o.get_type() == sol::type::table) {
+                const sol::table s = o.as<sol::table>();
+                v.sheets.push_back({text(s, "id"), text(s, "name")});
+            }
+        });
+        if (const sol::object you = m["you"]; you.get_type() == sol::type::table) {
+            const sol::table y = you.as<sol::table>();
+            v.you = BookView::You{number(y["x"]), number(y["z"]), number(y["yaw"])};
+        }
+        each(m, "marks", [&](const sol::object& o) {
+            if (o.get_type() == sol::type::table) {
+                const sol::table k = o.as<sol::table>();
+                v.marks.push_back({text(k, "kind"), text(k, "label"), number(k["x"]),
+                                   number(k["z"])});
+            }
+        });
+    }
+    return v;
+}
+
+std::optional<std::string> ScriptEngine::bookAct(const std::string& action,
+                                                 const std::string& id) {
+    const sol::protected_function act = bookFunction(m_impl->lua, "act");
+    if (!act.valid()) {
+        FORGE_ERROR("script BOOK.act: not a function");
+        return std::nullopt;
+    }
+    const sol::protected_function_result result = act(action, id);
+    if (!result.valid()) {
+        logScriptError("BOOK.act", result.get<sol::error>());
+        return std::nullopt;
+    }
+    return result.get_type() == sol::type::string ? result.get<std::string>() : std::string{};
+}
+
+void ScriptEngine::devTick(float dtSeconds) {
+    const sol::object dbg = m_impl->lua["DBG"];
+    if (dbg.get_type() != sol::type::table) {
+        return;
+    }
+    const sol::object tick = dbg.as<sol::table>()["tick"];
+    if (tick.get_type() != sol::type::function) {
+        return;
+    }
+    const sol::protected_function_result result =
+        tick.as<sol::protected_function>()(dtSeconds);
+    if (!result.valid()) {
+        logScriptError("DBG.tick", result.get<sol::error>());
     }
 }
 
