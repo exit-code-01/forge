@@ -287,8 +287,15 @@ local function buildRelay()
     blk("Srf Gate Lintel", 398.0, 402.0, 5.4, 5.8, 8.8, 9.2, "metal_dark")
     prop("Srf Gate", vec3(400, 1.25, 9.0), vec3(3.2, 2.5, 0.25), "metal_red", true, "door")
     -- the tower: four legs, decks, an antenna and a beacon (seen from anywhere)
+    local lattice = forge.scene.has_model("srf_tower")
+    if lattice then forge.scene.spawn("Srf Tower", vec3(400, 0, -3), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "srf_tower") end
     for i, c in ipairs({ { 398.2, -4.8 }, { 401.8, -4.8 }, { 398.2, -1.2 }, { 401.8, -1.2 } }) do
-        blk("Srf Tower Leg " .. i, c[1] - 0.25, c[1] + 0.25, 0, 24, c[2] - 0.25, c[2] + 0.25, "metal", vec3(0.75, 0.72, 0.70))
+        if lattice then -- the legs you see are the model's; the boxes stay as its colliders
+            forge.scene.spawn("Srf Tower Leg " .. i, vec3(c[1], 12, c[2]), vec3(0.001, 0.001, 0.001), vec3(0.25, 12, 0.25),
+                              "metal", false)
+        else
+            blk("Srf Tower Leg " .. i, c[1] - 0.25, c[1] + 0.25, 0, 24, c[2] - 0.25, c[2] + 0.25, "metal", vec3(0.75, 0.72, 0.70))
+        end
         blk("Srf Tower Strip " .. i, c[1] - 0.06, c[1] + 0.06, 0.5, 23.5, c[2] - 0.29, c[2] - 0.25,
             "metal_white", nil, false)
     end
@@ -296,9 +303,11 @@ local function buildRelay()
         blk("Srf Tower Deck " .. i, 397.9, 402.1, y, y + 0.3, -5.1, -0.9, "grate", vec3(0.7, 0.7, 0.7))
     end
     blk("Srf Tower Top", 397.6, 402.4, 24, 24.5, -5.4, -0.6, "metal_dark")
-    blk("Srf Tower Mast", 399.85, 400.15, 24.5, 30.5, -3.15, -2.85, "metal")
-    blk("Srf Tower Dish", 398.6, 401.4, 20.0, 22.8, -0.95, -0.75, "metal_white", nil, false)
-    prop("Srf Beacon", vec3(400, 31.0, -3.0), vec3(0.9, 0.9, 0.9), "metal_red", false)
+    if not lattice then
+        blk("Srf Tower Mast", 399.85, 400.15, 24.5, 30.5, -3.15, -2.85, "metal")
+        blk("Srf Tower Dish", 398.6, 401.4, 20.0, 22.8, -0.95, -0.75, "metal_white", nil, false)
+    end
+    prop("Srf Beacon", vec3(400, 31.0, -3.0), vec3(0.9, 0.9, 0.9), "metal_red", false, "lamp")
     -- the transmitter (inside the yard) and the junction (outside the gate)
     prop("Srf Transmitter", vec3(400, 0.6, 1.5), vec3(1.4, 1.2, 0.8), "metal_red", true, "console")
     blk("Srf Junction", 403.2, 408.8, 0, 0.8, 10.7, 11.7, "metal_dark")

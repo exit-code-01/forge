@@ -1812,6 +1812,97 @@ def drains():  # wall pipes, 4.6 m high, with a valve; back plane y = 0, toward 
     return p.build()
 
 
+def tower():  # the relay tower over surface.lua's leg, deck and mast boxes: 3.6 m between legs, 30.6 m tall
+    p = Prop("srf_tower")
+    H, L = 24.0, 1.8
+    corner = lambda i, z: Vector((L * (1, -1, -1, 1)[i], L * (1, 1, -1, -1)[i], z))
+    for i in range(4):
+        c = corner(i, 0)
+        sx, sy = math.copysign(1, c.x), math.copysign(1, c.y)
+        p.box((c.x, c.y, 0.17), (0.95, 0.95, 0.34), DAM, 0.05, 2)
+        p.box((c.x, c.y, 0.36), (0.66, 0.66, 0.05), METAL, 0.008, 1)
+        for bx in (-0.26, 0.26):
+            for by in (-0.26, 0.26):
+                p.cyl((c.x + bx, c.y + by, 0.38), (c.x + bx, c.y + by, 0.45), 0.030, STEEL, n=6)
+        # an H section: two flanges and a web, spliced every 6 m
+        p.box((c.x + sx * 0.19, c.y, H / 2 + 0.2), (0.045, 0.40, H - 0.4), PAINT, 0.004, 1)
+        p.box((c.x - sx * 0.19, c.y, H / 2 + 0.2), (0.045, 0.40, H - 0.4), PAINT, 0.004, 1)
+        p.box((c.x, c.y, H / 2 + 0.2), (0.36, 0.035, H - 0.4), PAINT, 0.0)
+        for z in (6.0, 12.0, 18.0):
+            for s in (-1, 1):
+                p.box((c.x + s * 0.222, c.y, z), (0.022, 0.42, 0.62), METAL, 0.004, 1)
+                for bz in (-0.22, -0.07, 0.08, 0.23):
+                    for by in (-0.13, 0.13):
+                        p.cyl((c.x + s * 0.23, c.y + by, z + bz), (c.x + s * 0.252, c.y + by, z + bz), 0.020, STEEL, n=6)
+    bays = [4.3, 7.75, 11.9, 15.75, 19.9, 23.7]
+    for k, (z0, z1) in enumerate(zip(bays, bays[1:])):
+        for i in range(4):
+            j = (i + 1) % 4
+            a0, b0, a1, b1 = corner(i, z0), corner(j, z0), corner(i, z1), corner(j, z1)
+            p.beam(a0, b0, 0.13, PAINT, 0.09)
+            p.beam(a0, b1, 0.085, METAL, 0.05)
+            p.beam(b0, a1, 0.085, METAL, 0.05)
+            m = (a0 + b1) / 2
+            p.box(m, (0.22, 0.22, 0.22), METAL, 0.0)
+    for z in (8.3, 16.3, 24.5):  # guard rails on the decks and the top
+        r = 2.02 if z < 24 else 2.30
+        for i in range(4):
+            u, v = Vector((r * (1, -1, -1, 1)[i], r * (1, 1, -1, -1)[i], z)), Vector((r * (-1, -1, 1, 1)[i], r * (1, -1, -1, 1)[i], z))
+            for h in (0.55, 1.05):
+                p.beam(u + Vector((0, 0, h)), v + Vector((0, 0, h)), 0.045, ORANGE)
+            p.beam(u + Vector((0, 0, 0.09)), v + Vector((0, 0, 0.09)), 0.02, ORANGE, 0.16)
+            for t in (0.0, 0.33, 0.67):
+                q = u.lerp(v, t)
+                p.beam(q, q + Vector((0, 0, 1.05)), 0.05, ORANGE)
+    # a caged ladder on the +Y side (engine -Z, away from the gate)
+    y = 2.32
+    for x in (-0.24, 0.24):
+        p.beam((x, y, 2.6), (x, y, 24.4), 0.05, STEEL)
+    for i in range(62):
+        p.cyl((-0.24, y, 2.75 + i * 0.35), (0.24, y, 2.75 + i * 0.35), 0.016, STEEL, n=6)
+    for i in range(19):
+        z, pts = 4.6 + i * 1.05, []
+        for k in range(7):
+            t = math.pi * k / 6
+            pts.append(Vector((0.40 * math.cos(t), y + 0.05 + 0.62 * math.sin(t), z)))
+        for u, v in zip(pts, pts[1:]):
+            p.beam(u, v, 0.045, METAL, 0.010)
+    for k in (1, 3, 5):
+        t = math.pi * k / 6
+        x, yy = 0.40 * math.cos(t), y + 0.05 + 0.62 * math.sin(t)
+        p.beam((x, yy, 4.6), (x, yy, 23.5), 0.040, METAL, 0.010)
+    for z in (6.0, 12.0, 18.0, 23.0):
+        for x in (-0.24, 0.24):
+            p.beam((x, 1.8, z), (x, y, z), 0.05, METAL)
+    # microwave drums toward the valley (-Y, engine +Z), and side ones
+    for x, z, r, dy in ((-0.75, 21.4, 0.98, 0.0), (1.05, 20.6, 0.62, 0.0), (1.10, 22.4, 0.62, 0.0)):
+        p.cyl((x, -2.02, z), (x, -2.52, z), r, "pbr_painted_metal.white", n=36, bevel=0.03, seg=2)
+        p.cyl((x, -2.52, z), (x, -2.56, z), r * 0.93, PLATE, n=36, bevel=0.01, seg=1)
+        p.ring((x, -2.10, z), (0, 1, 0), r, 0.03, METAL, 36, 8)
+        p.beam((x, -1.8, z + 0.25), (x, -2.05, z + 0.25), 0.10, METAL)
+        p.beam((x, -1.8, z - 0.25), (x, -2.05, z - 0.25), 0.10, METAL)
+    # cable tray up one leg
+    p.box((1.45, -1.62, 13.0), (0.26, 0.05, 21.0), STEEL, 0.0)
+    for x in (1.36, 1.42, 1.48, 1.54):
+        p.cyl((x, -1.66, 2.5), (x, -1.66, 23.5), 0.018, RUBBER, n=8)
+    # the mast: a slim lattice with whips
+    q = lambda i, z: Vector((0.20 * math.cos(2.0944 * i), 0.20 * math.sin(2.0944 * i), z))
+    for i in range(3):
+        p.cyl(q(i, 24.5), q(i, 30.3), 0.028, ORANGE, n=8)
+        for k in range(9):
+            z = 24.7 + k * 0.62
+            p.beam(q(i, z), q((i + 1) % 3, z + 0.62), 0.022, STEEL)
+            p.beam(q(i, z), q((i + 1) % 3, z), 0.022, STEEL)
+    for i, h in enumerate((2.6, 3.3, 2.1)):
+        x, yy = 1.7 * math.cos(2.1 * i + 0.4), 1.7 * math.sin(2.1 * i + 0.4)
+        p.cyl((x, yy, 24.5), (x, yy, 24.5 + h), 0.022, "pbr_painted_metal.white", r2=0.010, n=8)
+        p.cyl((x, yy, 24.5), (x, yy, 24.8), 0.06, METAL, n=12)
+    for x, yy in ((-1.2, 0.9), (0.9, -1.1)):
+        p.box((x, yy, 24.95), (0.85, 0.60, 0.90), OLIVE, 0.03, 2)
+        p.box((x, yy - 0.305, 24.98), (0.62, 0.02, 0.62), METAL, 0.006, 1)
+    return p.build()
+
+
 HARD = {f.__name__: f for f in (generator, relay_unit, container, shed, module, mast, dish, fence, sign)}
 
 
@@ -1847,7 +1938,7 @@ ALL = {
     **{"srf_" + n: hard(f) for n, f in HARD.items() if n != "fence"},
     "srf_fence": hard(fence), "srf_fence_fortified": hard(lambda: fence(True)),
     "spl_turbine": hard(turbine), "spl_pier": hard(pier),
-    "spl_lamp_post": hard(lamp_post), "spl_railing": hard(railing), "spl_buttress": hard(buttress), "spl_drains": hard(drains),
+    "srf_tower": hard(tower), "spl_lamp_post": hard(lamp_post), "spl_railing": hard(railing), "spl_buttress": hard(buttress), "spl_drains": hard(drains),
 }
 
 
