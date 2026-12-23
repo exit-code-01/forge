@@ -3,13 +3,12 @@
 Binding rules: CLAUDE.md. Channel: docs/COLLAB_LOG.md.
 
 ## 1. What this project is
-- **Forge**: C++20 / Vulkan 1.3 engine, static lib `forge::engine` plus a thin `sandbox` exe.
-- Modules: platform/input (GLFW), ECS, Vulkan renderer (HDR, bloom, one directional shadow map, point lights, skinning), Jolt physics, Lua 5.4 scripting (`forge.*`), audio, asset import (glTF/OBJ).
-- **VAULT**: first-person puzzle game scripted in Lua (`assets/scripts/`): tutorial + 17 underground rooms, a glove/SPARK companion mechanic.
-- New: an outdoor **Surface** location with a mission system, an NPC quest-giver and 42 CC0 props (ADR-031).
-- Decisions are in docs/DECISIONS.md (ADR-001..032); capability gaps in docs/ENGINE_GAPS.md.
-- **Known weak spot**: the Surface looks like slabs, because the engine only has box colliders (real terrain needs triangle meshes) and outdoor shadows end about 16 m from the camera.
-- The engine has so far only ever been built on one machine. Lane C0 exists to fix that.
+- **Forge**: C++20 / Vulkan 1.3 engine, static lib `forge::engine` plus a thin `sandbox` exe. README.md is the overview.
+- Modules: platform/input (GLFW), ECS, Vulkan renderer (PBR materials, cascaded shadows, ambient occlusion, HDR and bloom, skinning, block-compressed textures), Jolt physics, Lua 5.4 scripting (`forge.*`), audio, asset import (glTF/OBJ).
+- **VAULT**: first-person puzzle game scripted in Lua (`assets/scripts/`): a facility (tutorial + 17 rooms), the Surface and the Spillway, with a glove and the companion drone SPARK.
+- Decisions are in docs/DECISIONS.md (ADR-001..038); capability gaps in docs/ENGINE_GAPS.md.
+- The look is realistic sci-fi (ADR-038). Level dressing is generated from the puzzle geometry: change the geometry, then rerun the generator that reads it.
+- **Known weak spots**: opaque glass, no shadows from local lights, no reflections of the surroundings.
 
 ## 2. Setup on a fresh Windows machine
 **Prerequisites**: Visual Studio 2022+ or Build Tools with the "Desktop development with C++" workload; CMake and Ninja (the VS-bundled ones are fine); Git; Python 3 (screenshots and tools only); a Vulkan 1.3 GPU with current drivers.
