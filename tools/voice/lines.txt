@@ -117,6 +117,21 @@ r17.out | It is open. It is open! Go up, Seven. Take me with you.
 fall.1 | Careful. I have you.
 fall.2 | Again. We have time.
 fall.3 | You fell. It does not matter. Nothing in here can really hurt you.
+@ KEEPER 0.30
+x.hit.1 | 0.15 | Oh. That one is broken. Do not look down. I have another.
+x.hit.2 | 0.36 | Those walkways are for inspection, Seven. Not for landing on.
+x.void.1 | 0.20 | So far down, and nobody to catch you. Only me.
+x.void.2 | 0.38 | You came apart. I kept the part that matters.
+x.lava.1 | 0.40 | It was only a body. I have kept you somewhere cooler.
+x.lava.2 | 0.43 | You melted. Please do not make me watch that again.
+v.short.1 | 0.60 | Careful with the wires. I need those hands, Seven.
+v.short.2 | 0.66 | Again. Quickly now. There is so little left to do.
+v.void.1 | 0.58 | Whatever falls in there stays in there. Not you. Come back.
+v.void.2 | 0.66 | Get up. There is no time for falling.
+s.water.1 | 1.00 | They boarded that one up. And still you found it.
+s.water.2 | 1.00 | So it is the little one who carries you now. How long can it?
+s.water.3 | 1.00 | How many bodies did they leave you? I never counted. I should have.
+s.void.1 | 1.00 | I did not push you. I would never push you.
 @ KEEPER 0.48
 lift.in | Eleven years. Tell me what you see up there. Tell me everything.
 @ KEEPER 0.52

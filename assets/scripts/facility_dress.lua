@@ -262,6 +262,8 @@ function FACILITY_DRESS(rec)
             end
             for i, y in ipairs({ -6.2, -14.0, -21.8 }) do -- catwalks, now this way, now that
                 for k = 0, math.floor(w / 5) do put("kit_shaft_walk", r[1] + 2.5 + 5 * k, y, cz + (i - 2) * 1.1, 0, 1, 1, 1) end
+                -- one does not fall through them (scene.lua, updateRespawn; reborn.lua finds the strip by this name)
+                forge.scene.spawn("Shaft Walk " .. n, vec3(cx, y - 0.02, cz + (i - 2) * 1.1), vec3(0.001, 0.001, 0.001), vec3(w / 2, 0.085, 0.45), "metal", false)
             end
             for i = 1, 9 do -- mist, thicker further down
                 n = n + 1

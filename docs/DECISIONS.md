@@ -2040,3 +2040,24 @@ Now it hands the screen back at once, notes `hdr_refused=1` in settings.ini and 
 again until the player touches the HDR switch. While it holds the screen, `hdr_on.tmp` lies next
 to the settings: a run that was killed leaves it, and the next one knows whose HDR it finds. An
 HDR picture on such a laptop needs another way to present (through DXGI); not done.
+
+## ADR-042: Every death its own picture, then the line, then a tube
+
+Replaces the point of light of ADR-040 that flew through the rooms: it needed a free way from
+every place of death to every tube, and would have needed one more for each new level.
+
+**Four steps, the same everywhere** (`reborn.lua`): the death seen from outside, by cause; the
+light goes out and the picture glitches; a ride through the inside of a data cable
+(`cable.lua`); the tube. The ride takes place far away from every level, so nothing of it
+depends on where one died or wakes. A new level adds a tube, a row in `R.tubeFor` and its lines.
+
+**Causes.** `K.respawn(how, level)` names it: hit, void, lava, short, water, stuck. The clips are
+baked into one model (`unit_dies`): the spare body cut into shards, one bone each, below the
+bones of its limbs. "hit" comes out of a rigid-body simulation in Blender. Baked, because loose
+physics bodies would have to be stored somewhere while nobody dies, and would get stuck in walls.
+
+**The catwalks in the shafts are solid now.** Whoever lands on one dies of "hit". A crate that
+lies on one comes home after a second (it never falls below `voidY` any more).
+
+**The dam** has three tubes of its own (`spl_tube_shed`), dark until SPARK has used them.
+Suite `deaths` (29) in `gate.sh`.

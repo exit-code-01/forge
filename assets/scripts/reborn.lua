@@ -1,14 +1,21 @@
--- reborn.lua - dying is not the end of UNIT-7, only of the body it is in (ADR-040).
+-- reborn.lua - dying is not the end of UNIT-7, only of the body it is in (ADR-042).
 --
--- In every room of the Vault, by the entry, stands a glass tube with a spare body; one stands
--- in the lift house for the whole valley. When we die the mind leaves as a point of light and
--- flies there: KEEPER carries it, amber, until it has left through the relay; after that SPARK
--- does, blue. The host's checkpoints stay what they are: the player is put on them at once, only
--- the eyes arrive later. REBORN.die(how, to) shows it (about 4 s, SPACE skips).
+-- REBORN.die(how, from, to, tube, level) shows it, always in the same four steps:
+--   1. the death, seen from outside; it fits the cause (CAUSES, clips of the model unit_dies):
+--      "hit" strikes something, "void" comes apart in the dark, "lava" melts, "short" by arcs,
+--      "water" (a short circuit at the surface `level`), "stuck" (nothing broken: straight to 2)
+--   2. the light in the body goes out, the picture glitches and is gone
+--   3. the mind races through a cable (cable.lua): amber while KEEPER carries us, blue once SPARK does
+--   4. a glass tube with a spare body opens: one in every room of the Vault, one in the lift house for
+--      the valley, three at the dam. A new level needs a tube, a row in tubeFor and two spoken lines.
+-- The host's checkpoints stay what they are: the player stands on them (or before the tube, where it
+-- has a `stand`) at once, only the eyes arrive later. SPACE skips.
 REBORN = { tubes = {} }
 local R = REBORN
 local none = vec3(0, 0, 0)
 local HALF = 0.62 -- a tube is this much round
+local AWAY = vec3(0, -60, 0)
+local AMBER, DEAD, BLUE = vec3(1.1, 0.46, 0.07), vec3(0, 0, 0), vec3(0.10, 0.34, 0.95) -- a ring while nobody needs it
 
 local function clear(x, y, z) -- nothing solid where a tube would stand?
     for _, d in ipairs({ vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 0, 1), vec3(0, 0, -1) }) do
@@ -20,8 +27,9 @@ local function clear(x, y, z) -- nothing solid where a tube would stand?
     return true
 end
 
-local function build(key, x, y, z, yaw)
-    local t = { key = key, at = vec3(x, y, z), yaw = yaw, back = 0.0 }
+-- stand: where the player stands again, if not on the checkpoint
+local function build(key, x, y, z, yaw, ring, stand)
+    local t = { key = key, at = vec3(x, y, z), yaw = yaw, back = 0.0, ring = ring or AMBER, stand = stand }
     R.tubes[key] = t
     local n = "Tube " .. key
     local o = { yaw = yaw, draw_distance = 34 }
@@ -31,7 +39,20 @@ local function build(key, x, y, z, yaw)
     forge.scene.spawn(n .. " Body", vec3(x, y + 0.16, z), vec3(1, 1, 1), none, "", false, "kit_unit", { draw_distance = 26 })
     forge.scene.setRotation(n .. " Body", vec3(0, yaw + 180, 0))
     forge.scene.spawn(n .. " Solid", vec3(x, y + 1.4, z), vec3(0.001, 0.001, 0.001), vec3(0.50, 1.4, 0.50), "metal", false)
-    forge.scene.setEmissive(n .. " Ring", vec3(1.1, 0.46, 0.07))
+    forge.scene.setEmissive(n .. " Ring", t.ring)
+end
+
+-- At the dam the crew had found KEEPER's tubes and boarded them up (spl_tube_shed): dark, until SPARK
+-- needs one. Two on the plaza, left and right of the gorge, one where the crown stairs end. y: the ground.
+local DAM = { { "dam_w", vec3(788.6, 1.0, -4.95) }, { "dam_e", vec3(811.6, 1.0, -4.95) }, { "dam_crest", vec3(770.4, 9.0, -32.0) } }
+local function buildDam()
+    for _, d in ipairs(DAM) do -- they all open to the south
+        local at = d[2]
+        build(d[1], at.x, at.y + 0.03, at.z, 180, DEAD, vec3(at.x, at.y + 0.95, at.z + 2.3))
+        if forge.scene.has_model("spl_tube_shed") then
+            forge.scene.spawn("Tube Shed " .. d[1], at, vec3(1, 1, 1), none, "", false, "spl_tube_shed", { collider = "mesh", draw_distance = 110 })
+        end
+    end
 end
 
 -- By the entry of each room, left or right of the door, where there is room for it.
@@ -53,107 +74,260 @@ function R.build()
         if not ok then without[#without + 1] = n - 1 end
     end
     -- one for the whole valley: in the lift house, against the west wall
-    if SURFACE then build("valley", 396.78, 0.0, 33.55, -90) end
+    if SURFACE then build("valley", 396.78, 0.0, 33.55, -90, AMBER, VAULT.checkpoints[VAULT.facilityCps + 1].pos) end
+    if SPILLWAY then buildDam() end
     forge.log("reborn: " .. made .. " tubes, none in rooms " .. table.concat(without, " "))
-end
-
--- The tube the mind goes to: the room's own, or the valley's one.
-local function tubeFor(cp)
-    if R.tubes[cp] then return R.tubes[cp] end
-    if cp > VAULT.facilityCps and forge.player.position().x < 560 then return R.tubes.valley end
-    return nil
-end
-
-local dead = 0
-local function mix(a, b, k) return vec3(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k) end
-local function ease(k) k = math.max(0, math.min(1, k)) return k * k * (3 - 2 * k) end
-
--- how: "fall", "zap" or "water". from: where the body was. to: where the player stands again.
-function R.die(how, from, to, cp)
-    local tube = tubeFor(cp)
-    if not tube or CINEMA.active then return false end
-    local free = SURFACE and SURFACE.mem and SURFACE.mem().transmitted
-    local light = free and vec3(1.6, 5.2, 15.0) or vec3(15.0, 6.4, 1.0)
-    local glow = free and vec3(2.0, 5.5, 14.0) or vec3(12.0, 5.2, 0.9)
-    if not R.mote then
-        R.mote = true
-        forge.scene.spawn("Mind", vec3(0, -60, 0), vec3(0.16, 0.16, 0.16), none, "", false, nil, { shadow = false })
-        for i = 1, 4 do forge.scene.spawn("Body " .. i, vec3(0, -60, 0), vec3(1, 1, 1), none, "", false, "kit_unit", { draw_distance = 40 }) end
+    if CABLE then CABLE.build() end
+    if forge.scene.has_model("unit_dies") then
+        forge.scene.spawn("Dying", AWAY, vec3(1, 1, 1), none, "", false, "unit_dies", {})
+        for i = 1, 3 do forge.scene.spawn("Body " .. i, AWAY, vec3(1, 1, 1), none, "", false, "unit_dies", { draw_distance = 40 }) end
     end
-    forge.scene.setEmissive("Mind", light)
-    -- the body stays where it fell (the four last ones do)
-    dead = dead % 4 + 1
-    local eye = vec3(from.x, math.max(from.y + 0.65, -3.4), from.z)
-    local lies = how == "zap" or how == "fall" and from.y > -1.5
-    if lies then
-        forge.scene.setPosition("Body " .. dead, vec3(from.x, from.y > 0.4 and math.max(from.y - 0.78, 0.12) or math.max(from.y - 0.78, -1.42), from.z))
-        forge.scene.setRotation("Body " .. dead, vec3(-88, (dead * 97) % 360, 0))
+end
+
+-- The tube the mind goes to: the room's own, the valley's one, the nearest on the dam's plaza.
+function R.tubeFor(cp, from)
+    if R.tubes[cp] then return R.tubes[cp] end
+    if cp <= VAULT.facilityCps then return nil end
+    if from.x < 560 then return R.tubes.valley end
+    if not SPILLWAY or cp == SPILLWAY.CP.crest then return R.tubes.dam_crest end
+    return from.x < 800 and R.tubes.dam_w or R.tubes.dam_e
+end
+
+-- ---- what it looks like -------------------------------------------------------------------------
+-- secs: how long it is watched. far, high: the camera. key: when it happens (sound, shake). stays: a body
+-- is left lying there. dim: from when on the light in it goes.
+local CAUSES = {
+    hit = { clip = "Hit", secs = 1.9, far = 3.0, high = 1.3, key = 0.10, stays = true, dim = 1.0 },
+    void = { clip = "Shatter", secs = 1.75, far = 3.1, high = 0.7, key = 0.80, dim = 1.3 },
+    lava = { clip = "Melt", secs = 2.4, far = 3.2, high = 1.9, key = 0.0, dim = 1.9 },
+    short = { clip = "Short", secs = 1.95, far = 2.9, high = 0.9, key = 0.0, stays = true, dim = 1.3 },
+    water = { clip = "Short", secs = 1.95, far = 3.0, high = 1.2, key = 0.0, dim = 1.3 },
+    stuck = { secs = 0.5 },
+}
+local HOT, ARC = vec3(9.0, 3.0, 0.3), vec3(1.6, 3.2, 9.0)
+local LINES = { -- by place, then by cause; said in turn. The very first death of a run has a line of its own.
+    vault = { hit = { "x.hit.1", "x.hit.2", "fall.2" }, void = { "x.void.1", "fall.3", "x.void.2" }, lava = { "x.lava.1", "x.lava.2" } },
+    valley = { short = { "v.short.1", "v.short.2" }, void = { "v.void.1", "v.void.2" }, stuck = { "v.void.2" } },
+    dam = { water = { "s.water.1", "s.water.2", "s.water.3" }, void = { "s.void.1" } },
+}
+local turn, bodies, lastDeath, lastWord = {}, 30, -1000.0, -1000.0
+
+local function mix(a, b, k) return a + (b - a) * k end
+local function ease(k) k = math.max(0, math.min(1, k)) return k * k * (3 - 2 * k) end
+local function now() return VOICE.clock or 0.0 end
+
+local function speak(place, how)
+    if now() - lastWord < 9.0 then return end -- (someone who falls over and over is left in peace)
+    lastWord = now()
+    if place == "vault" and not VOICE.said("fall.1") then VOICE.say("fall.1", { p = 3 }) return end
+    local list = LINES[place][how]
+    if not list then return end
+    local key = place .. how
+    turn[key] = (turn[key] or 0) % #list + 1
+    VOICE.say(list[turn[key]], { p = 3 })
+end
+
+-- Where the body is, which clip, which way: a, clip, yaw.
+local function lay(how, c, from, level)
+    local feet = vec3(from.x, from.y - 0.95, from.z)
+    if how == "water" then return vec3(from.x, (level or from.y) - 0.95, from.z), c.clip, 0 end
+    if how == "lava" then return vec3(from.x, -1.45, from.z), c.clip, 0 end
+    if how == "void" then return feet, c.clip, 0 end
+    local id, far = forge.physics.raycast(vec3(from.x, from.y - 0.2, from.z), vec3(0, -1, 0), 4.0)
+    if far then feet.y = from.y - 0.2 - far end
+    if how == "hit" then
+        local name = id and forge.scene.bodyName(id) or ""
+        if name:find("^Shaft Walk") then -- the clip is made for that strip, along x
+            feet.z = forge.scene.getPosition(name).z
+            return feet, "Hit", bodies % 2 * 180
+        end
+        return feet, "HitFlat", bodies * 97 % 360
+    end
+    return feet, c.clip, bodies * 97 % 360
+end
+
+local function viewFrom(at, c, from) -- a side with nothing in the way; best the one we were looking from
+    local look = forge.player.look()
+    local start = math.atan(look and look.x or 0, look and look.z or 1) + math.pi
+    local heart = vec3(at.x, at.y + 0.9, at.z)
+    local best, room = nil, -1
+    for i = 0, 7 do
+        local a = start + 0.6 + (i % 2 == 0 and 1 or -1) * math.ceil(i / 2) * math.pi / 4
+        local d = vec3(math.sin(a), 0.32, math.cos(a))
+        local l = d:length()
+        local _, hit = forge.physics.raycast(heart, d * (1 / l), c.far + 0.5)
+        local free = math.min(hit and hit - 0.45 or c.far, c.far)
+        if free > room + 0.2 then best, room = vec3(d.x, 0, d.z), free end
+    end
+    room = math.max(room, 1.0)
+    return vec3(at.x + best.x * room, at.y + 0.6 + c.high * room / c.far, at.z + best.z * room)
+end
+
+local function sparks(at, n, colour, spread)
+    local s = spread or 0.4
+    forge.fx.burst(vec3(at.x + (math.random() - 0.5) * s, at.y + math.random() * s, at.z + (math.random() - 0.5) * s), n, colour)
+end
+
+-- ---- dying --------------------------------------------------------------------------------------
+-- from: where the body was. to: where the player stands again.
+function R.die(how, from, to, tube, level)
+    local c = CAUSES[how]
+    if not c or not tube or CINEMA.active then return false end
+    local place = from.x < 200 and "vault" or from.x < 560 and "valley" or "dam"
+    local free = SURFACE and SURFACE.mem and SURFACE.mem().transmitted
+    local light = free and vec3(2.0, 5.5, 14.0) or vec3(12.0, 5.2, 0.9)
+    local soon = now() - lastDeath < 75.0 -- a moment ago already: shorter
+    lastDeath, bodies = now(), bodies + 1
+    local shown = c.clip and forge.scene.exists("Dying")
+    local dies = shown and c.secs or 0.5            -- until the picture is gone
+    local rides = CABLE and (soon and 1.35 or 2.7) or 0.4
+    local wakes, out = dies + rides, dies + rides + 1.6
+
+    local at, clip, yaw, eye
+    if shown then
+        at, clip, yaw = lay(how, c, from, level)
+        eye = viewFrom(at, c, from)
+        forge.scene.setPosition("Dying", at)
+        forge.scene.setRotation("Dying", vec3(0, yaw, 0))
+        forge.scene.setEmissive("Dying", none)
+        forge.anim.play("Dying", clip, { loop = false, fade = 0, restart = true })
     end
     local n = "Tube " .. tube.key
     local r = math.rad(tube.yaw)
     local fx, fz = -math.sin(r), -math.cos(r) -- which way it faces
     local T = tube.at
-    local head = vec3(T.x, T.y + 1.72, T.z)
-    local front = vec3(T.x + fx * 2.6, T.y + 1.75, T.z + fz * 2.6)
-    local gone, there, wakes = 0.75, 2.35, 2.75 -- out of the old body; in the tube; eyes
-    local out = 4.35
-    local up = math.min(eye.y + 1.7, T.y + 3.3)
-    local function way(k) -- the mind: up, over, and down into the head of the new one
-        local a, b = eye, head
-        local p = mix(a, b, ease(k))
-        p.y = p.y + math.sin(math.pi * math.min(k * 1.02, 1)) * (math.max(up, b.y + 0.7) - math.min(a.y, b.y)) * 0.55
-        return p
+    -- where one looks in the end, and the player with it: ahead, at the dam back to where it happened
+    local ahead = vec3(0, 0, -1)
+    if place == "dam" then
+        local d = vec3(from.x - to.x, 0, from.z - to.z)
+        if d:length() > 1.0 then ahead = d * (1 / d:length()) end
     end
-    local tilt = vec3(eye.x + 0.55, math.max(eye.y - 1.15, eye.y - 1.4), eye.z + 0.2)
-    forge.audio.play(how == "zap" and "assets/sounds/zap.wav" or "assets/sounds/power_down.wav", 0.8, how == "zap" and 0.7 or 0.9)
+    forge.player.set_yaw(math.deg(math.atan(ahead.x, -ahead.z)), 0)
+
+    R.last = { how = how, clip = clip, tube = tube.key, at = at, secs = out }
+    forge.log("reborn: " .. how .. " (" .. (clip or "no picture") .. ") -> tube " .. tube.key)
+    local struck, arcs, riding = false, 0.0, false
+    local function heart(t) -- the middle of what is left; in the void it goes on falling, slower and slower
+        local sink = 0.0
+        if how == "void" then sink = 3.6 * (1 - math.exp(-1.6 * t)) end
+        if how == "water" and t > 1.35 then sink = 1.5 * ease((t - 1.35) / 0.9) end
+        return vec3(at.x, at.y - sink, at.z)
+    end
+    local function death(t, dt)
+        local p = heart(t)
+        forge.scene.setPosition("Dying", p)
+        local on = 1 - ease((t - c.dim) / 0.35) -- its own light
+        if not struck and t >= c.key then
+            struck = true
+            if how == "hit" then
+                forge.camera.shake(0.8)
+                forge.audio.play("assets/sounds/impact_hard.wav", 1.0, 0.6)
+                forge.audio.play("assets/sounds/clunk.wav", 0.9, 0.5)
+                sparks(vec3(p.x, p.y + 0.3, p.z), 46, vec3(7, 4.2, 1.6))
+            elseif how == "void" then
+                forge.camera.shake(0.35)
+                forge.audio.play("assets/sounds/shatter.wav", 1.0, 0.75)
+                sparks(vec3(p.x, p.y + 0.9, p.z), 60, free and ARC or vec3(9, 5, 1.2))
+            elseif how == "lava" then
+                forge.audio.play("assets/sounds/door_hiss.wav", 1.0, 0.5)
+            else
+                forge.camera.shake(0.4)
+                forge.audio.play("assets/sounds/zap.wav", 1.0, 0.8)
+            end
+        end
+        if how == "lava" then
+            local heat = ease(t / 1.6)
+            forge.scene.setEmissive("Dying", vec3(1.5, 0.42, 0.04) * heat)
+            forge.render.light("dying", vec3(p.x, p.y + 0.5, p.z), vec3(16, 5.5, 0.9) * (0.7 + 0.3 * math.sin(t * 23)), 6.5)
+            if math.random() < 0.8 then sparks(vec3(p.x, p.y + 0.2 + 0.7 * t, p.z), 2, HOT, 0.8) end
+        elseif how == "short" or how == "water" then
+            arcs = arcs - dt
+            if t < 1.35 and arcs <= 0 then
+                arcs = 0.03 + math.random() * 0.13
+                sparks(vec3(p.x, p.y + 0.5, p.z), 9, ARC, 1.0)
+                if math.random() < 0.35 then forge.audio.play("assets/sounds/zap.wav", 0.5, 1.0 + math.random() * 0.6) end
+            end
+            local k = t < 1.35 and (math.random() < 0.6 and 1.0 or 0.15) or 0.0
+            forge.scene.setEmissive("Dying", vec3(0.05, 0.12, 0.38) * k + vec3(-9, -9, -9) * (1 - on))
+            forge.render.light("dying", vec3(p.x + 0.3, p.y + 1.2, p.z), ARC * (1.6 * k), 7.5)
+        else
+            local k = how == "void" and math.exp(-6 * math.abs(t - 0.8)) or 0.0
+            forge.scene.setEmissive("Dying", vec3(-9, -9, -9) * (1 - on))
+            forge.render.light("dying", vec3(p.x, p.y + 1.0, p.z), (free and vec3(0.6, 1.4, 3.6) or vec3(3.6, 1.9, 0.6)) * (on + 5 * k), 6.0)
+        end
+        -- somebody holds this camera, and is startled
+        local drift = eye + vec3(0, how == "void" and (p.y - at.y) * 0.92 or 0.10 * t, 0)
+        forge.camera.shot(drift, vec3(p.x, p.y + (how == "void" and 0.95 or 0.75), p.z), 58 - 5 * t)
+    end
+    local function wake(k) -- in there, eyes open, the glass goes, two steps
+        forge.scene.setPosition(n .. " Body", vec3(T.x, -60, T.z))
+        forge.scene.setEmissive(n .. " Ring", tube.ring + light * (0.55 * (1 - 0.6 * k)))
+        forge.render.light("mind", vec3(T.x + fx * 0.2, T.y + 2.1, T.z + fz * 0.2), light * (1 - ease(k)), 4.0)
+        forge.scene.setPosition(n .. " Glass", vec3(T.x, T.y - 2.42 * ease((k - 0.08) / 0.4), T.z))
+        local inside, step = vec3(T.x + fx * 0.05, T.y + 1.6, T.z + fz * 0.05), vec3(T.x + fx, T.y + 1.55, T.z + fz)
+        local stand = vec3(to.x, to.y + 0.65, to.z)
+        local cam = k < 0.62 and mix(inside, step, ease((k - 0.30) / 0.45)) or mix(step, stand, ease((k - 0.62) / 0.38))
+        local out1 = vec3(cam.x + fx * 6, T.y + 1.45, cam.z + fz * 6)
+        forge.camera.shot(cam, mix(out1, stand + ahead * 6, ease((k - 0.55) / 0.45)), 60)
+        forge.hud.set_lids(ease((k - 0.02) / 0.16))
+    end
+
     CINEMA.play({ bars = 0.0,
-        shots = { { t = out, from = eye, to = eye, a = T } },
+        shots = { { t = out, from = from, to = from, a = T } },
         cues = {
-            { at = gone, fn = function(sk) if not sk then forge.audio.play("assets/sounds/whine_mid.wav", 0.5, free and 1.3 or 0.8) VOICE.fall(VOICE.clock or 0.0, true) end end },
-            { at = there, fn = function(sk) if not sk then forge.audio.play("assets/sounds/power_up.wav", 0.5, 0.9) end end },
+            { at = math.max(dies - 0.45, 0.02), fn = function(sk) if not sk then forge.audio.play("assets/sounds/power_down.wav", 0.8, 0.8) end end },
+            { at = dies + 0.05, fn = function(sk)
+                if sk then return end
+                forge.audio.play("assets/sounds/whine_mid.wav", 0.5, free and 1.3 or 0.8)
+                if free then forge.audio.play("assets/sounds/chirp_hint.wav", 0.7) end
+                speak(place, how)
+            end },
+            { at = wakes - 0.25, fn = function(sk) if not sk then forge.audio.play("assets/sounds/power_up.wav", 0.5, 0.9) end end },
             { at = wakes + 0.05, fn = function(sk) if not sk then forge.audio.play("assets/sounds/door_hiss.wav", 0.6, 1.0) end end },
         },
-        frame = function(t)
-            local cam, look, lids, fov = eye, T, 1.0, 60
-            if t < gone then -- it goes over sideways, and the sight fails
-                local k = ease(t / gone)
-                cam = mix(eye, tilt, k)
-                look = vec3(eye.x + 1.5, eye.y - 2.5 * k, eye.z - 2.5)
-                lids = math.max(0.0, 1 - 1.15 * k) * (math.sin(t * 60) > -0.4 and 1 or 0.55)
-            elseif t < wakes then -- the mind is on its way, the eye behind it
-                local k = (t - gone) / (there - gone)
-                local m = way(math.min(k, 1))
-                local late = way(math.max(0, k - 0.22))
-                forge.scene.setPosition("Mind", k < 1 and m or vec3(0, -60, 0))
-                forge.render.light("mind", m, glow, 6.5)
-                if k < 1 and math.random() < 0.7 then forge.fx.burst(m, 2, vec3(light.x * 0.3, light.y * 0.3, light.z * 0.3)) end
-                cam = mix(vec3(late.x, late.y + 0.35, late.z + 1.4 * (1 - k)), front, ease((k - 0.35) / 0.65))
-                look = mix(m, head, ease((k - 0.5) / 0.5))
-                lids = ease((t - gone) / 0.18)
-                if t > there then lids = 1 - ease((t - there) / (wakes - there)) cam = mix(front, vec3(T.x + fx * 0.9, T.y + 1.7, T.z + fz * 0.9), ease((t - there) / (wakes - there))) look = head end
-                local lit = ease((t - there + 0.25) / 0.3)
-                forge.scene.setEmissive(n .. " Ring", vec3(1.1 + light.x * 0.5 * lit, 0.46 + light.y * 0.5 * lit, 0.07 + light.z * 0.5 * lit))
-            else -- in there, eyes open, the glass goes, two steps
-                local k = (t - wakes) / (out - wakes)
-                forge.scene.setPosition(n .. " Body", vec3(T.x, -60, T.z))
-                forge.scene.setPosition("Mind", vec3(0, -60, 0))
-                forge.render.light("mind", vec3(T.x + fx * 0.2, T.y + 2.1, T.z + fz * 0.2), mix(glow, none, ease(k)), 4.0)
-                forge.scene.setPosition(n .. " Glass", vec3(T.x, T.y - 2.42 * ease((k - 0.08) / 0.4), T.z))
-                local inside, stand = vec3(T.x + fx * 0.05, T.y + 1.6, T.z + fz * 0.05), vec3(to.x, to.y + 0.05, to.z)
-                local step = vec3(T.x + fx * 1.0, T.y + 1.55, T.z + fz * 1.0)
-                local a = ease((k - 0.30) / 0.45)
-                cam = k < 0.72 and mix(inside, step, a) or mix(step, stand, ease((k - 0.62) / 0.38))
-                if k >= 0.62 then cam = mix(step, stand, ease((k - 0.62) / 0.38)) end
-                look = mix(vec3(cam.x + fx * 6, T.y + 1.45, cam.z + fz * 6), vec3(stand.x, stand.y, stand.z - 6), ease((k - 0.55) / 0.45))
-                lids = ease((k - 0.02) / 0.16)
+        frame = function(t, dt)
+            local glitch = 0.0
+            if t < dies then
+                if shown then death(t, dt) else forge.camera.shot(vec3(from.x, from.y + 0.65, from.z), from + ahead * 4, 60) end
+                glitch = ease((t - dies + 0.5) / 0.5)
+            elseif t < wakes then
+                riding = true
+                local k = (t - dies) / rides
+                glitch = 0.55 * (1 - ease(k / 0.10)) + 0.35 * ease((k - 0.95) / 0.05)
+                if CABLE then CABLE.frame(k, free and "blue" or "amber", dt) else forge.hud.set_lids(0) end
+                forge.hud.set_console(k < 0.85 and { "BODY " .. bodies .. "   LOST", k > 0.22 and "MIND   IN THE LINE" or "" } or {})
+            else
+                if riding then
+                    riding = false
+                    if CABLE then CABLE.stop() end
+                    forge.hud.set_console({})
+                    forge.render.clear_light("dying")
+                end
+                R.sparkAt = free and vec3(T.x + fx * 2.4 - fz * 1.3, T.y + 2.2, T.z + fz * 2.4 + fx * 1.3) or nil
+                wake((t - wakes) / (out - wakes))
+                glitch = 0.25 * (1 - ease((t - wakes) / 0.3))
             end
-            forge.camera.shot(cam, look, fov)
-            forge.hud.set_lids(lids)
+            if forge.render.set_glitch then forge.render.set_glitch(glitch) end
         end,
         done = function()
+            if CABLE then CABLE.stop() end
+            if forge.render.set_glitch then forge.render.set_glitch(0.0) end
+            forge.hud.set_console({})
             forge.hud.set_lids(1.0)
+            forge.render.clear_light("dying")
             forge.render.clear_light("mind")
-            forge.scene.setPosition("Mind", vec3(0, -60, 0))
+            R.sparkAt = nil
+            if shown then
+                forge.scene.setPosition("Dying", AWAY)
+                if c.stays then -- the last three stay lying where they fell
+                    local b = "Body " .. bodies % 3 + 1
+                    forge.scene.setPosition(b, at)
+                    forge.scene.setRotation(b, vec3(0, yaw, 0))
+                    forge.scene.setEmissive(b, vec3(-9, -9, -9))
+                    forge.anim.play(b, clip, { loop = false, fade = 0, restart = true, speed = 50 }) -- (to its last picture)
+                end
+            end
+            if free then tube.ring = BLUE end -- it is ours now
             forge.scene.setPosition(n .. " Glass", vec3(T.x, T.y - 2.42, T.z))
             forge.scene.setPosition(n .. " Body", vec3(T.x, -60, T.z))
             tube.back = 14.0 -- until the next body stands in it
@@ -174,7 +348,7 @@ function R.update(dt, pp)
             if t.back <= 0 then
                 forge.scene.setPosition(n .. " Body", vec3(t.at.x, t.at.y + 0.16, t.at.z))
                 forge.scene.setPosition(n .. " Glass", t.at)
-                forge.scene.setEmissive(n .. " Ring", vec3(1.1, 0.46, 0.07))
+                forge.scene.setEmissive(n .. " Ring", t.ring)
             end
         end
     end

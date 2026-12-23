@@ -400,7 +400,52 @@ def hut_kit():  # the last watch: in the hut on the crest (build_dam.py: x 803.9
     return p.build()
 
 
-ALL = {"spl_camp": camp, "spl_camp_small": camp_small, "spl_boat": boat, "spl_signal": signal, "spl_trunk": trunk, "spl_lines": strings, "spl_hut_kit": hut_kit}
+def tube_shed():  # round a glass tube (kit_pod, 1.28 m across) that KEEPER kept here: they boarded it up. Its triangles are the collider.
+    p = bo.Prop("spl_tube_shed")
+    r = random.Random(31)
+    p.box((0, 0.02, 0.012), (2.10, 1.70, 0.05), DAM, 0.02, 1)
+    for x, y, h in ((-0.98, 0.76, 3.28), (0.98, 0.76, 3.28), (-0.98, -0.74, 3.62), (0.98, -0.74, 3.62)):
+        p.box((x, y, h / 2), (0.12, 0.12, h), POST, 0.012, 1, Rz(r.uniform(-4, 4)))
+    p.beam((-1.15, 0.76, 3.30), (1.15, 0.76, 3.30), 0.10, PLANK)
+    p.beam((-1.15, -0.74, 3.64), (1.15, -0.74, 3.64), 0.11, PLANK)
+    for k, (x, dy, rz, mat) in enumerate(((-0.72, 0.0, 1.5, RUST), (0.28, 0.06, -1.2, CORR), (0.95, -0.05, 2.0, RUST))):
+        p.box((x, 0.02 + dy, 3.565 + 0.014 * (k % 2)), (1.06, 1.95, 0.022), mat, 0.0, 1, Rz(rz) @ Rx(-12.8))
+    for side in (-1, 1):  # the cheeks: old boards, some gone
+        z, k = 0.16, 0
+        while z < 3.15:
+            if (side, k) not in ((-1, 6), (1, 3), (1, 4), (1, 9)):
+                p.box((side * 1.055, 0.01, z), (0.028, r.uniform(1.62, 1.78), 0.185), HULL if r.random() < 0.2 else PLANK, 0.005, 1, Rx(r.uniform(-1.6, 1.6)))
+            z, k = z + 0.215, k + 1
+    for k in range(5):  # behind: only as far up as one sees past the glass
+        p.box((r.uniform(-.04, .04), 0.835, 0.55 + 0.52 * k), (2.0, 0.026, 0.20), PLANK, 0.005, 1, Ry(r.uniform(-2, 2)))
+    # what was nailed across the front: two boards still up there, the rest pulled off and thrown aside
+    p.box((0.02, -0.815, 3.36), (2.16, 0.030, 0.20), PLANK, 0.005, 1, Ry(2.0))
+    p.box((-0.30, -0.850, 3.14), (1.55, 0.030, 0.17), PALE, 0.005, 1, Ry(-9.0))
+    for x, z in ((-0.96, 3.33), (0.96, 3.40), (-0.95, 3.24)):
+        p.cyl((x, -0.85, z), (x, -0.875, z), 0.010, DARK, n=6)
+    for x, y, ln, lean, rz, mat in ((1.27, -0.35, 2.05, 9, 4, PLANK), (1.31, -0.10, 1.80, 11, -7, HULL), (1.29, 0.22, 2.20, 8, 2, PLANK)):
+        c = Vector((x + 0.10, y, ln / 2 * math.cos(math.radians(lean)) + 0.02))
+        p.box(c, (0.030, 0.185, ln), mat, 0.005, 1, Rz(rz) @ Ry(-lean))
+    for x, y, rz, ln, mat in ((-1.55, -0.95, 24, 1.7, PLANK), (-1.40, -1.15, -38, 1.2, PALE)):
+        p.box((x, y, 0.045 if mat == PLANK else 0.078), (ln, 0.185, 0.030), mat, 0.005, 1, Rz(rz))
+        for q in (-0.42, 0.42):  # their nails point up
+            at = Vector((x, y, 0.06)) + Rz(rz) @ Vector((q * ln, 0.03, 0))
+            p.cyl(at, at + Vector((0.004, 0, 0.07)), 0.004, DARK, n=5)
+    # KEEPER's lamp over it, painted out; its cable came out of the rock and ends at a box that hangs open
+    p.box((0, -0.70, 3.475), (0.34, 0.10, 0.17), METAL, 0.02, 2)
+    p.cyl((0, -0.75, 3.475), (0, -0.79, 3.475), 0.062, AMBER, n=20)
+    p.box((0.01, -0.794, 3.485), (0.115, 0.008, 0.085), DARK, 0.003, 1, Ry(14))
+    p.box((-0.86, 0.60, 1.42), (0.13, 0.30, 0.44), METAL, 0.015, 2)
+    p.box((-0.72, 0.42, 1.42), (0.20, 0.014, 0.40), METAL, 0.004, 1, Rz(-32))
+    for k in range(4):
+        z = 1.29 + 0.085 * k
+        p.cyl((-0.795, 0.54, z), (-0.775, 0.54, z), 0.022, RUST if k % 2 else STEEL, n=10)
+    tube(p, [(-0.86, 0.60, 1.20), (-0.87, 0.62, 0.70), (-0.86, 0.66, 0.20), (-0.80, 0.70, 0.07)], 0.030, RUBBER, 10)
+    tube(p, [(-0.86, 0.62, 1.64), (-0.87, 0.68, 2.30), (-0.84, 0.74, 3.05), (-0.60, 0.92, 3.22)], 0.030, RUBBER, 10)
+    return p.build()
+
+
+ALL = {"spl_tube_shed": tube_shed, "spl_camp": camp, "spl_camp_small": camp_small, "spl_boat": boat, "spl_signal": signal, "spl_trunk": trunk, "spl_lines": strings, "spl_hut_kit": hut_kit}
 
 
 if __name__ == "__main__" and "--" in sys.argv:

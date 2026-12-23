@@ -484,7 +484,7 @@ local function drown(pp, w)
     forge.camera.shake(0.5)
     forge.hud.toast("The water takes you.", 2.0)
     forge.log("spillway: DROWN in " .. w.id .. " at " .. string.format("%.1f %.1f %.1f", pp.x, pp.y, pp.z))
-    K.respawn()
+    K.respawn("water", w.level())
 end
 
 -- props in a pool (not the gorge's crates, which float): under the surface for 0.6 s = home

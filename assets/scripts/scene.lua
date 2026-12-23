@@ -1695,6 +1695,7 @@ local function updateDrone(dt)
     if droneMood == "flinch" and droneMoodT > 0 then
         nextPos.y = nextPos.y - 0.4 * droneMoodT -- duck!
     end
+    if REBORN and REBORN.sparkAt then nextPos = REBORN.sparkAt end -- (by the tube he has brought us to)
     forge.scene.setPosition(drone.name, nextPos)
 
     -- Carried crate rides the underside, velocity pinned; released over the
@@ -1827,16 +1828,15 @@ local function droneAt(parkId)
 end
 
 -- ---- Checkpoints + void recovery (week 6) --------------------------------
-function respawnPlayer(how) -- "zap", "fall", "water"; "reset" (R) shows nothing
+-- how: what it was, see REBORN.die; "reset" (R) shows nothing. level: of the water, if it was water
+function respawnPlayer(how, level)
     local from = forge.player.position()
-    local to = checkpoints[curCp].pos
-    -- the valley has one tube, in the lift house (R only takes one back to the area's start)
-    if how ~= "reset" and REBORN and REBORN.tubes.valley and SURFACE and checkpoints[curCp].area and from.x < 560 and from.x > 200 then
-        to = checkpoints[VAULT.facilityCps + 1].pos
-    end
+    -- outdoors one stands before the tube again (R only takes one back to the area's start)
+    local tube = how ~= "reset" and REBORN and REBORN.tubeFor(curCp, from) or nil
+    local to = tube and tube.stand or checkpoints[curCp].pos
     forge.player.teleport(to)
     forge.log("respawn at checkpoint " .. curCp)
-    if how == "reset" or not REBORN or not REBORN.die(how or "fall", from, to, curCp) then
+    if not tube or not REBORN.die(how, from, to, tube, level) then
         forge.audio.play("assets/sounds/land.wav")
     end
 end
@@ -2015,7 +2015,7 @@ local function updatePit(dt, pp)
         forge.camera.shake(0.7)
         forge.fx.burst(pp, 36, ZAP_COL)
         forge.log("pit: ZAP player")
-        respawnPlayer("zap")
+        respawnPlayer("lava")
     end
     for _, c in ipairs(roomCrates) do
         local tr = crateTrack[c.name] -- this frame's position (ADR-036)
@@ -2383,7 +2383,7 @@ VAULT = {
     checkpoints = checkpoints, drone = drone, crateTrack = crateTrack, belts = belts,
     run = run, cores = cores, ext = ext, glow = GLOW_TABLE, facilityCps = FACILITY_CPS,
     box = box, moveTowards = moveTowards, approach = approach, sendHome = sendHome,
-    respawn = function(how) respawnPlayer(how or "zap") end, playerNear = playerNear, inBox = inBox,
+    respawn = function(how, level) respawnPlayer(how or "short", level) end, playerNear = playerNear, inBox = inBox,
     plateOn = plateOn, bellRung = bellRung, socketFilled = socketFilled, win = winRun,
     keyLight = function() return curLight * SUN_POWER end,
     fillLight = function() return curLight * FILL_UP, curLight * FILL_DOWN end,
@@ -2519,7 +2519,7 @@ local function resetRoomProps()
     return n
 end
 
-local function updateRespawn(p)
+local function updateRespawn(dt, p)
     -- Advance the checkpoint as the player crosses each room's near wall.
     -- (facility only: the Surface, far east at x ~ 400, sets its own)
     local cpBefore = curCp
@@ -2533,9 +2533,11 @@ local function updateRespawn(p)
         end
     end
     if curCp ~= cpBefore then autosave() end -- ADR-035: once per crossing
-    -- Player fell into a void: respawn the player only.
-    if p.y < voidY then
-        respawnPlayer("fall")
+    -- Down in the shafts: whoever strikes a catwalk is broken, whoever misses them all comes apart in the dark.
+    if p.x < 200 and p.y < -4.0 and forge.player.grounded() then
+        respawnPlayer("hit")
+    elseif p.y < voidY then
+        respawnPlayer("void")
     end
     -- R: respawn AND reset the current room's props.
     if forge.input.pressed("r") then
@@ -2545,7 +2547,10 @@ local function updateRespawn(p)
     -- Crates that fell out come home (closes the corridor-void loss bug).
     for _, c in ipairs(roomCrates) do
         local tr = crateTrack[c.name] -- last frame's tracked height (ADR-036)
-        if (tr and tr.py or forge.scene.getPosition(c.name).y) < voidY then
+        local y = tr and tr.py or forge.scene.getPosition(c.name).y
+        c.lost = y < -4.0 and c.pos.x < 200 and (c.lost or 0.0) + dt or 0.0 -- (it may lie on a catwalk)
+        if y < voidY or c.lost > 1.0 then
+            c.lost = 0.0
             forge.scene.setPosition(c.name, c.pos)
             if tr then tr.warp = true end
         end
@@ -2661,7 +2666,7 @@ function onUpdate(dt)
     STORY.update(dt, pp)
 
     -- ---- Checkpoints + void recovery (respawn player and lost crates) ----
-    updateRespawn(pp)
+    updateRespawn(dt, pp)
 
     -- ---- Per-room lighting: ease the key light toward this room's mood so
     -- crossing a doorway fades colour over ~0.4 s instead of snapping. A

@@ -122,6 +122,7 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/models/srf_far_near, srf_far_mid, srf_far_dam, srf_trunk (GLB: mountains, far dam and trunk cable round the valley) | Generated in this repo by `tools/gen_far.py`; surfaces from the material library | our own work (CC0) |
 | assets/models/title_A..title_S, title_cable (GLB: the letters of SAFEKEEPING and their cable) | Modelled in this repo by `tools/blender/build_title.py` and `tools/gen_far.py`; the flat version is drawn in `sandbox/src/GameUi.cpp`. No font | our own work (CC0) |
 | assets/models/kit_shaft_cell, kit_shaft_walk, kit_shaft_eye, spark_mark (GLB) | Modelled in this repo by `tools/blender/build_outdoor.py` | our own work (CC0) |
+| assets/models/spl_tube_shed.glb (the boarded-up tubes at the dam) | Modelled in this repo by `tools/blender/build_dam_story.py` | our own work (CC0) |
 | assets/models/kit_unit.glb (the spare body in the tubes) | The first version of the robot from `tools/gen_wren.py` | our own work (CC0) |
 | assets/models/smoke_puff.glb, assets/textures/pbr/pbr_smoke_puff.png | Simulated and rendered in Blender by `tools/blender/sim_smoke.py`, packed by `tools/pack_smoke.py` | our own work (CC0) |
 | assets/models/bram_bot (GLB: Bram, the ferryman; original machine, about 37,000 triangles, 25 joints, clips Idle / Talk / Look / Pull / Wave) | Modelled, rigged and animated in this repo by `tools/gen_bram.py`; surfaces from the material library | our own work (CC0) |

@@ -1106,7 +1106,7 @@ local function updateHazards(dt, pp)
         forge.camera.shake(0.7)
         forge.fx.burst(pp, 36, ZAP)
         forge.log("arc yard: ZAP player")
-        K.respawn()
+        K.respawn("short")
     end
     for _, c in ipairs(K.crates) do
         if c.pos.x > 200 and K.drone.carrying ~= c.name then
@@ -1124,7 +1124,7 @@ local function updateHazards(dt, pp)
     if m.stuckT > 1.2 then
         m.stuckT = 0
         forge.log("ravine: player brought back")
-        K.respawn()
+        K.respawn("stuck")
     end
     for _, c in ipairs(K.crates) do
         if c.pos.x > 200 and c.pos.x < 600 and K.drone.carrying ~= c.name and forge.player.holding() ~= c.name then

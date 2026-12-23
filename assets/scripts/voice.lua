@@ -142,15 +142,6 @@ function V.guide(s)
 end
 function V.guideState() return g end
 
--- You fell, or asked to start the room again: a word now and then, not every time.
-local fallen, fallT = 0, -100.0
-function V.fall(clock, scene) -- scene: said while the mind is under way
-    if clock - fallT < (scene and 12.0 or 25.0) then return end
-    fallT, fallen = clock, fallen % 3 + 1
-    if SURFACE and SURFACE.mem and SURFACE.mem().transmitted then return end -- KEEPER no longer carries us
-    V.say("fall." .. fallen, { p = scene and 3 or 1 })
-end
-
 -- Out in the open there is no room to be stuck in: after `every` seconds without
 -- progress the next line of the list, each once.
 local n = { t = 0.0, i = 0, mark = -1 }
@@ -163,5 +154,5 @@ function V.nag(s)
     end
 end
 local resetGuide = V.guideReset
-function V.guideReset() resetGuide() n = { t = 0.0, i = 0, mark = -1 } fallen, fallT = 0, -100.0 end
+function V.guideReset() resetGuide() n = { t = 0.0, i = 0, mark = -1 } end
 function V.markSaid(id) said[id] = true end
