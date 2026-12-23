@@ -377,7 +377,9 @@ local function buildBelt()
     back("Srf Terrace C", 415.2, 423.2, -0.5, 2.2, 9.2, 26.8)
     back("Srf Ore Shelf", 434.6, 446, -0.5, 5.7, 7.4, 31.6)
     -- the arc yard: electrified floor (red), fenced north and south
-    blk("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33, "crust")
+    -- loose slabs over a glowing bed (tools/gen_crust.py) to look at, the old flat box to stand on
+    back("Srf Arc Floor", 424, 433, -0.1, 0.05, 6, 33)
+    put("Srf Arc Crust", vec3(428.5, -0.02, 19.5), "srf_crust_yard")
     for i, f in ipairs({ { "N", 424, 433, 5.85, 6.15 }, { "S", 424, 433, 32.85, 33.15 },
                          { "W1", 423.85, 424.15, 6.15, 8.0 }, { "W2", 423.85, 424.15, 28.0, 32.85 } }) do
         blk("Srf Arc Fence " .. f[1], f[2], f[3], 0, 2.2, f[4], f[5], "sheet_fence")
