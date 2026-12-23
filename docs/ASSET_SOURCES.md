@@ -139,6 +139,7 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/fonts/aileron_light.ttf, aileron_regular.ttf, aileron_semibold.ttf (HUD and menu text, Latin subset) | Sora Sagano (dot colon) | https://dotcolon.net/fonts/aileron, files from https://www.npmjs.com/package/@fontsource/aileron 5.3.1 | CC0 1.0, copy in assets/fonts/LICENSE-aileron.txt | 2026-12-23 | Renamed only | Yes (CC0) |
 | assets/models/kit_sign_01..17 (GLB: kit_sign_*), assets/textures/pbr/pbr_stencils.png (room numbers) | Generated in this repo by `tools/gen_signs.py`; lettering in Aileron (Sora Sagano), the CC0 font bundled with Pillow | https://dotcolon.net/fonts/aileron | CC0 1.0 (https://www.fontsquirrel.com/license/aileron; Pillow's ImageFont.load_default names the font and its source) | 2026-12-23 | Yes: cut and worn as a paint stencil | Yes |
 | assets/textures/pbr/pbr_water_normal.jpg, pbr_foam.png, pbr_crust_* (cracked glowing floor) | Generated in this repo by `tools/pbr/fetch_pack.py` (sums of waves, no external input) | n/a | CC0 | 2026-12-23 | n/a | Yes |
+| assets/maps/vault.map, valley.map, dam.map, lands.map (line sheets for the in-game map) | Generated in this repo by `tools/gen_maps.py` from the terrain models and the scripts | our own work (CC0) |
 
 Licences to avoid:
 - CC-BY-NC, CC-BY-ND, "free for personal use", and "non-commercial only". These block later release or sale.
