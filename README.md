@@ -26,7 +26,7 @@ There is no combat. The trigger finger is for playing catch.
 | ![Room 4, a storage room with two pressure plates](docs/media/facility.jpg) | ![Room 17, a red beam crosses the reactor room](docs/media/reactor.jpg) |
 | **The facility.** A tutorial and seventeen rooms: crates, pressure plates, beams, glass, bells, belts, lifts, and finally all of them at once. | **The reactor.** The last room wants a beam on a receiver and a battery in a socket you cannot reach. |
 | ![A robot by a tent under pine trees](docs/media/camp.jpg) | ![Water running past rock walls at the foot of a dam](docs/media/spillway.jpg) |
-| **The Surface.** Above ground, Wren needs three power cells to get a relay tower talking again. | **The Spillway.** A dam at dusk: drain it, ride its current, and light up its turbine hall. |
+| **The Surface.** Above ground, Wren needs three power cells to get a relay tower talking again. | **The Spillway.** A dam at dusk: drain it, knock its hanging docks into the water, and wake its turbine. |
 
 **What you can expect**
 
@@ -58,7 +58,7 @@ There is no combat. The trigger finger is for playing catch.
 **Rendering**
 - Vulkan 1.3 with dynamic rendering, instanced draws, a depth prepass, and one bindless-style texture array
 - Physically based materials from a plain text library ([`materials.ini`](assets/materials/materials.ini)):
-  normal, roughness, metal and occlusion maps, box and triplanar projection, cut-out foliage
+  normal, roughness, metal and occlusion maps, box and triplanar projection, cut-out foliage, glass
 - Texture tiling hidden procedurally: patches of each texture are shuffled and blended in the shader
 - Cascaded sun shadows, ambient occlusion (GTAO), HDR with bloom and ACES tone mapping, panorama skies, fog
 - Temporal anti-aliasing with motion vectors; on weaker chips, FXAA and a smaller, sharpened picture
@@ -155,12 +155,11 @@ VAULT can be played from the first room to the end of the Spillway. This is the 
 branch, where the original low-poly look is being replaced with a realistic one.
 
 Known limits today:
-- Glass is drawn solid instead of see-through.
 - Only the sun casts shadows; lamps light a room without them.
 - Metal and water reflect the sky's colours, not the room around them.
 - New areas have been checked by scripts and screenshots more than by human players.
 
-Next up: see-through glass, shadows from lamps, and reflections. The full list of gaps is in
+Next up: shadows from lamps, a reworked valley, and reflections. The full list of gaps is in
 [docs/ENGINE_GAPS.md](docs/ENGINE_GAPS.md).
 
 ## Taking part

@@ -1922,10 +1922,10 @@ def gantry():  # a beam across the gorge (12.8 m, along x) with hoist and hook, 
     p.cyl((0.35, 0, Z - 0.36), (0.72, 0, Z - 0.36), 0.15, PAINT, n=24, bevel=0.012)
     p.cyl((-0.35, 0, Z - 0.36), (-0.52, 0, Z - 0.36), 0.18, DARK, n=24, bevel=0.012)
     for x in (-0.09, 0.09):  # the fall: two strands down to the hook block
-        for k in range(16):
+        for k in range(21):
             z = Z - 0.50 - k * 0.075
             p.ring((x, 0, z), (1, 0, 0) if k % 2 else (0, 1, 0), 0.030, 0.010, STEEL, 12, 5)
-    zh = 3.42
+    zh = 2.96  # the open hook holds the dock's ring at 2.76
     p.box((0, 0, zh + 0.16), (0.34, 0.16, 0.30), ORANGE, 0.03, 2)
     p.cyl((-0.10, 0, zh + 0.20), (0.10, 0, zh + 0.20), 0.13, METAL, n=22)
     for k in range(9):  # the hook itself
