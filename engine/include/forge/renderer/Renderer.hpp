@@ -137,6 +137,9 @@ struct DrawItem {
     bool castsShadow = true;
     // On: only in the shadow maps (what one is oneself, seen through one's own eyes).
     bool shadowOnly = false;
+    // A skinned draw is never culled, for a pose can leave the bounds of the mesh. Whoever knows how
+    // far this one ever gets from its origin says so (metres): then it is, in every shadow map too.
+    float span = 0.0f;
     // Temporal anti-aliasing must know what moved by itself since the last frame,
     // or it leaves a trail: set `moved` and give the model matrix of the last
     // frame. For a skinned draw, also where its joints were in that frame's

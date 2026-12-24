@@ -184,6 +184,7 @@ void appendModelDraws(std::vector<DrawItem>& out, const Model& model, const glm:
         item.viewModel = look.viewModel;
         item.castsShadow = look.castsShadow;
         item.shadowOnly = look.shadowOnly;
+        item.span = look.span;
         if (look.previousWorld != nullptr) {
             item.moved = true;
             item.previousModel = *look.previousWorld;

@@ -624,7 +624,7 @@ local function buildRooms()
     -- Blue eye by the colour law: blue = SPARK/drone.
     if forge.scene.has_model("spark") then -- (his face is moved by spark.lua)
         drone.alive = true
-        forge.scene.spawn("Drone", vec3(1.3, 0.3, 0.35), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spark", {})
+        forge.scene.spawn("Drone", vec3(1.3, 0.3, 0.35), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spark", { span = 0.45 })
         forge.anim.play("Drone", "Idle", { loop = true })
     else
         box("Drone", vec3(1.0, 2.4, 3.0), vec3(1, 1, 1), "metal", false, false, "drone_body")

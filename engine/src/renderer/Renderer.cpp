@@ -2163,6 +2163,10 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
         std::memcpy(glm::value_ptr(out.emissive), look, sizeof(look)); // + tint, anchor
         std::memcpy(glm::value_ptr(out.ids), ids, sizeof(ids));
         const float* b = glm::value_ptr(meshes[item.mesh.value].bounds);
+        if (skinned && item.span > 0.0f) {
+            sphere = {m[12], m[13], m[14], item.span};
+            continue;
+        }
         if (b[3] < 0.0f || skinned) {
             continue;
         }

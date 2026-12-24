@@ -453,6 +453,7 @@ void ScriptEngine::bindScene() {
                 options.restitution = opts->get_or("restitution", options.restitution);
                 options.yawDeg = opts->get_or("yaw", options.yawDeg);
                 options.drawDistance = opts->get_or("draw_distance", options.drawDistance);
+                options.span = opts->get_or("span", options.span);
                 options.shadow = opts->get_or("shadow", options.shadow);
                 if (const sol::optional<float> r = (*opts)["roughness"]) { // ADR-033
                     options.roughness = *r;

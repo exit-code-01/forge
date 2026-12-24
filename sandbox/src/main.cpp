@@ -270,6 +270,7 @@ struct MeshRendererC {
     forge::MaterialHandle stateMaterial{};
     glm::vec3 anchor{0.0f};    // box projection origin, fixed at spawn
     float drawDistance = 0.0f; // metres; 0 = no limit
+    float span = 0.0f;         // DrawItem::span
     bool castsShadow = true;
     bool hidden = false; // not drawn at all, shadow included
     // Where it was drawn last, for temporal anti-aliasing (ADR-038).
@@ -1067,6 +1068,7 @@ int main() {
                     mrc.metallic = std::clamp(*options->metallic, 0.0f, 1.0f);
                 }
                 mrc.drawDistance = options->drawDistance;
+                mrc.span = options->span;
                 mrc.castsShadow = options->shadow;
             }
             mrc.anchor = glm::conjugate(trsRotation(t)) * position; // spawn point, object axes
@@ -1173,6 +1175,7 @@ int main() {
             unitEntity = spawnEntity("Unit Body", {0.0f, 0.0f, 5.0f}, glm::vec3(1.0f), it->second,
                                      surfaceOf(""), glm::vec3(0.0f), false);
             scene.get<MeshRendererC>(unitEntity).hidden = true;
+            scene.get<MeshRendererC>(unitEntity).span = 2.6f; // (arms up, from the feet)
         }
 
         forge::Audio audio;
@@ -4469,6 +4472,7 @@ int main() {
                     look.stateMaterial = mr.stateMaterial;
                     look.anchor = mr.anchor;
                     look.viewModel = e == gloveEntity;
+                    look.span = mr.span;
                     const bool own = e == unitEntity && !sight.third;
                     look.castsShadow = mr.castsShadow && !own;
                     if (e == aimEntity) {

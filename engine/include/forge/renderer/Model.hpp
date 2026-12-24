@@ -94,6 +94,7 @@ struct ModelLook {
     bool viewModel = false;    // DrawItem::viewModel
     bool castsShadow = true;   // DrawItem::castsShadow
     bool shadowOnly = false;   // DrawItem::shadowOnly
+    float span = 0.0f;         // DrawItem::span
     // For DrawItem::moved: the entity's matrix in the last frame, if it moved.
     // Only read during the call.
     const glm::mat4* previousWorld = nullptr;
