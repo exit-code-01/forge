@@ -203,3 +203,4 @@ ring("srf_far_mid", 5, 215, 330, 92, 0.22, 120)
 dam()
 trunk()
 trunk("title_cable", TITLE, 2.6)
+trunk("title_cable_below", [(x, -0.84 - y, z) for x, y, z in TITLE], 2.6)  # its image in the still water

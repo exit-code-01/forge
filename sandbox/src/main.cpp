@@ -7,6 +7,7 @@
 #include "FramePacer.hpp"
 #include "Body.hpp"
 #include "Book.hpp"
+#include "BootScreen.hpp"
 #include "ChaseCamera.hpp"
 #include "GameUi.hpp"
 #include "MaterialLibrary.hpp"
@@ -1324,6 +1325,7 @@ int main() {
             bool offersSkip = true; // a journey is not a film: nothing to skip
             float lids = 1.0f;
             std::vector<std::string> console; // what UNIT-7 reads inside its eye
+            std::optional<forge::BootView> boot; // ...and what it sees while it starts
         } cinema;
         struct Lesson { // controls shown at the bottom, by action (ADR-039)
             std::vector<std::string> wanted, shown;
@@ -1704,10 +1706,13 @@ int main() {
                 renderer->setExposure(exposure);
             }
         };
-        script.onSetGlitch = [&](float amount) {
-            if (renderer) {
-                renderer->setGlitch(amount);
-            }
+        struct Eyes { // UNIT-7's, failing or starting: only while the game runs, never behind a menu
+            float glitch = 0.0f;
+            float raw = 0.0f, blur = 0.0f, tone = 0.0f, gain = 0.0f;
+        } eyes;
+        script.onSetGlitch = [&](float amount) { eyes.glitch = amount; };
+        script.onSetEye = [&](float raw, float blur, float tone, float gain) {
+            eyes = {eyes.glitch, raw, blur, tone, gain};
         };
         script.onSetBloom = [&](float intensity) {
             if (renderer) {
@@ -1920,6 +1925,9 @@ int main() {
         script.onSetLids = [&](float open) { cinema.lids = std::clamp(open, 0.0f, 1.0f); };
         script.onSetConsole = [&](const std::vector<std::string>& lines) {
             cinema.console = lines;
+        };
+        script.onSetBoot = [&](std::optional<forge::BootView> view) {
+            cinema.boot = std::move(view);
         };
         script.onTeach = [&](const std::vector<std::string>& actions) { lesson.wanted = actions; };
         script.onSetBars = [&](float amount) {
@@ -3214,6 +3222,9 @@ int main() {
                         const ImVec2 all = io.DisplaySize;
                         draw->AddRectFilled({0.0f, 0.0f}, {all.x, barTall}, IM_COL32(0, 0, 0, 255));
                         draw->AddRectFilled({0.0f, all.y - barTall}, all, IM_COL32(0, 0, 0, 255));
+                        if (cinema.boot) {
+                            sandbox::drawBootScreen(draw, all, gameUi, *cinema.boot);
+                        }
                         gameUi.console(draw, all, cinema.console);
                         if (cinema.offersSkip) {
                             gameUi.legend(
@@ -4384,6 +4395,9 @@ int main() {
                 sparks.appendDrawItems(frameItems, cubeMesh, crateTexture);
                 buildMsFrame = msSince(buildStart);
                 const auto renderStart = PerfClock::now();
+                const Eyes seen = simRun ? eyes : Eyes{};
+                renderer->setGlitch(seen.glitch);
+                renderer->setEye(seen.raw, seen.blur, seen.tone, seen.gain);
                 renderer->drawFrame(camera, frameItems, frameJoints);
 
                 if (!firstFrameLogged) { // startup cost, mostly asset loading

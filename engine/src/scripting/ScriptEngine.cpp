@@ -655,6 +655,15 @@ void ScriptEngine::bindScene() {
             onSetGlitch(amount);
         }
     });
+    // set_eye(raw, blur, tone, gain): the same eyes starting (Renderer::setEye); set_eye() = off.
+    renderTable.set_function("set_eye",
+                             [this](sol::optional<float> raw, sol::optional<float> blur,
+                                    sol::optional<float> tone, sol::optional<float> gain) {
+                                 if (onSetEye) {
+                                     onSetEye(raw.value_or(0.0f), blur.value_or(0.0f),
+                                              tone.value_or(0.0f), gain.value_or(0.0f));
+                                 }
+                             });
     renderTable.set_function("set_bloom", [this](float intensity) {
         if (onSetBloom) {
             onSetBloom(intensity);
@@ -839,6 +848,45 @@ void ScriptEngine::bindScene() {
         if (onSetConsole) {
             onSetConsole(lines);
         }
+    });
+    // set_boot{...}: what the eye shows while it starts, this frame (BootView); set_boot() = off.
+    hudTable.set_function("set_boot", [this](sol::optional<sol::table> t) {
+        if (!onSetBoot) {
+            return;
+        }
+        if (!t) {
+            onSetBoot(std::nullopt);
+            return;
+        }
+        BootView v;
+        v.name = text(*t, "name");
+        const auto read = [&](const char* key, float& into) {
+            const sol::object o = (*t)[key];
+            into = o.get_type() == sol::type::number ? number(o) : into;
+        };
+        read("clock", v.clock);
+        read("dark", v.dark);
+        read("alpha", v.alpha);
+        read("open", v.open);
+        read("leave", v.leave);
+        read("torn", v.torn);
+        read("power", v.power);
+        read("hit", v.hit);
+        read("fed", v.fed);
+        read("sent", v.sent);
+        read("voice", v.voice);
+        read("flash", v.flash);
+        each(*t, "rows", [&](const sol::table& r) {
+            v.rows.push_back({text(r, "name"), text(r, "value"), static_cast<int>(number(r["state"])),
+                              number(r["fresh"]), truth(r["typing"])});
+        });
+        if (const sol::object cells = (*t)["cells"]; cells.get_type() == sol::type::table) {
+            const sol::table c = cells.as<sol::table>();
+            for (std::size_t i = 1; i <= c.size(); ++i) {
+                v.cells.push_back(number(c[i]));
+            }
+        }
+        onSetBoot(std::move(v));
     });
     hudTable.set_function("teach", [this](const sol::table& names) {
         std::vector<std::string> actions;

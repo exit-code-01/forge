@@ -342,6 +342,10 @@ public:
     // A dying machine eye over the finished scene (composite.frag), 0..1: torn bands, parted
     // colours, lines, dropouts; above 0.85 the picture folds into a line and goes out. 0 = off.
     void setGlitch(float amount);
+    // The same eye when it starts: raw 0..1 (big blocks, missing and torn lines), blur: how far
+    // out of focus, as a share of the picture's height, tone: 0 all colours, 1 only amber,
+    // 2 only red, 3 only cold, gain: how much too bright or too dark (0 = as it is). All 0 = off.
+    void setEye(float raw, float blur, float tone, float gain);
     // Bloom strength (0 disables; default ~0.6). Bright pixels (emissive, hot
     // speculars) bleed light — the carrier of VAULT's colour language.
     void setBloom(float intensity);

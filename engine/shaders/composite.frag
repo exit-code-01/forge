@@ -14,7 +14,11 @@ layout(push_constant) uniform Push {
     vec4 source; // xy: uScene's texel size, z: sharpening, 0..1 (after temporal anti-aliasing),
                  // w: the player's brightness as a power, 1 = as made
     vec4 display;  // x: how much brighter than paper white the screen can go, 1 = not (SDR)
-                   // y: the glitch, 0 = none .. 1 = the picture is gone, z: its clock, seconds
+                   // y: the glitch, 0 = none .. 1 = the picture is gone, z: its clock, seconds,
+                   // w: the picture's width / its height
+    vec4 eye;      // a machine eye that starts, x: how raw its picture is, 0..1, y: how far out
+                   // of focus (share of the height), z: 0 all colours, 1 only amber, 2 only
+                   // red, 3 only cold, w: its wrong exposure (0 = none)
 }
 push;
 
@@ -83,9 +87,22 @@ vec3 scene(vec2 uv) {
     return unsqueeze(clamp((c + lobe * (n + s + w + e)) / (1.0 + 4.0 * lobe), 0.0, 1.0));
 }
 
+// The scene at `uv`, out of focus: a disc of samples, evenly spread (a golden-angle spiral).
+vec3 unfocused(vec2 uv) {
+    vec2 reach = vec2(push.eye.y / push.display.w, push.eye.y);
+    vec3 sum = vec3(0.0);
+    const int kTaps = 40;
+    for (int i = 0; i < kTaps; ++i) {
+        float a = 2.39996323 * float(i);
+        float r = sqrt((float(i) + 0.5) / float(kTaps));
+        sum += textureLod(uScene, uv + reach * r * vec2(cos(a), sin(a)), 0.0).rgb;
+    }
+    return sum / float(kTaps);
+}
+
 // The scene at `uv` with its bloom.
 vec3 picture(vec2 uv) {
-    vec3 hdr = scene(uv);
+    vec3 hdr = push.eye.y > 0.0005 ? unfocused(uv) : scene(uv);
     if (push.params.z > 0.0) {
         // Last upsample of the bloom chain (half -> full res) with the same
         // 3x3 tent as bloom_up.frag: plain bilinear here shows as blockiness
@@ -173,12 +190,55 @@ vec3 glitched(float amount) {
     return gone ? vec3(0.0) : hdr;
 }
 
+// An eye in its first moments (push.eye.x): the sensor answers in big blocks, only some of its
+// rows are read, some arrive shifted, there are few steps of brightness and one colour.
+vec3 starting(float raw) {
+    float time = push.display.z;
+    float tick = floor(time * 14.0);
+    vec2 uv = vUv;
+    float band = floor(uv.y * mix(31.0, 13.0, raw) + 3.0 * chance(tick, 1.0, 2.0));
+    float jump = chance(band, tick, 5.0) < raw * 0.55 ? chance(band, tick, 6.0) - 0.5 : 0.0;
+    uv.x += jump * 0.55 * raw;
+
+    float rows = mix(170.0, 20.0, sqrt(raw));
+    vec2 grid = floor(vec2(rows * push.display.w, rows));
+    vec2 area = floor(uv * grid / 4.0); // some areas are further along than others
+    if (chance(area.x, area.y, tick) > 0.35 + 0.6 * raw) {
+        grid *= 4.0;
+    }
+    vec2 cell = floor(uv * grid);
+    vec3 hdr = picture((cell + 0.5) / grid);
+    hdr *= 0.86 + 0.28 * chance(cell.x, cell.y, tick); // each block has its own error
+
+    int tone = int(push.eye.z + 0.5);
+    float light = dot(hdr, vec3(0.30, 0.55, 0.15));
+    float steps = mix(40.0, 5.0, raw);
+    light = exp2(floor(log2(max(light, 1e-3)) * steps / 5.0 + 0.5) * 5.0 / steps);
+    vec3 one = tone == 1   ? vec3(2.1, 0.86, 0.10)
+               : tone == 2 ? vec3(2.4, 0.16, 0.05)
+               : tone == 3 ? vec3(0.35, 1.05, 1.75)
+                           : hdr / max(dot(hdr, vec3(0.30, 0.55, 0.15)), 1e-3);
+    hdr = one * light;
+
+    // Rows that were not read; and the dark gaps between those that were.
+    if (chance(band, tick, 11.0) < raw * 0.42) {
+        hdr = one * 0.02 * chance(cell.x, cell.y, tick + 1.0);
+    }
+    hdr *= 1.0 - 0.6 * raw * step(0.5, fract(gl_FragCoord.y / 4.0));
+    return hdr;
+}
+
 void main() {
     if (push.params.z < 0.0) { // debug views
         outColor = vec4(scene(vUv), 1.0);
         return;
     }
-    vec3 hdr = push.display.y > 0.0 ? glitched(min(push.display.y, 1.0)) : picture(vUv);
+    vec3 hdr = push.eye.x > 0.0       ? starting(push.eye.x)
+               : push.display.y > 0.0 ? glitched(min(push.display.y, 1.0))
+                                      : picture(vUv);
+    if (push.eye.w > 0.0) {
+        hdr *= push.eye.w;
+    }
 
     vec3 light = max(hdr, vec3(0.0)) * (push.params.w * kAcesPreScale);
     vec3 color = acesFilmic(light);
