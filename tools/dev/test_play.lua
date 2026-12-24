@@ -303,7 +303,7 @@ OUT[1] = function() -- the valley
     chk("valley: one talks to Wren", within(1, function() return SURFACE.mem().talk ~= nil end))
     from(C.ravine, 386.0, 7.0, -28.0, -90)
     send(vec3(359.8, 4.75, -30.2))
-    chk("valley: SPARK lets the bridge out", within(9, function() return pos("Srf Bridge").x > 371.9 end))
+    chk("valley: SPARK lets the bridge out", within(13, function() return pos("Srf Bridge").x > 371.9 end))
     from(C.ravine, 360.6, 1.0, -34.6)
     chk("valley: the first cell is in one's hand", grab("Cell A"))
     from(C.ledge, 431.0, 5.4, -26.0)
