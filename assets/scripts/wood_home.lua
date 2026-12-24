@@ -107,7 +107,7 @@ end
 -- o as ENDING.hang wants it: the pier stands six metres south of the hall's place, turned round.
 local LONG = 52.0
 local function pier() return vec3(S.x, S.y, S.z + 6.0) end
-function W.lineTop(f) return ENDING.DECK + ENDING.OVER end -- the cable over the pier at f (build: wood_life.lua may know better)
+function W.lineTop(f) return W.cableAt("station", f + 0.5) - S.y end -- the cable over the pier at f (its wheel is at -0.5)
 local function hang(c, dt)
     local f = ENDING.CAB.f + c.s
     c.at = ENDING.hang(pier(), 180.0, f, W.lineTop(f), c.ptch, c.roll, c.door, 0.8)
@@ -141,6 +141,12 @@ local function updateComing(dt, pp)
         c.ptchV = c.ptchV + (-2.9 * c.ptch - 0.42 * c.ptchV - a * 3.0 + 0.10 * math.sin(c.t * 0.9)) * dt
         c.rollV = c.rollV + (-2.9 * c.roll - 0.42 * c.rollV + 0.35 * math.sin(c.t * 0.8)) * dt
         c.ptch, c.roll = c.ptch + c.ptchV * dt, c.roll + c.rollV * dt
+        if not c.pylon and c.s + 4.4 < 42.0 then -- over the first pylon's wheels
+            c.pylon = true
+            c.ptchV, c.rollV = c.ptchV + 2.4, c.rollV + 2.0
+            sound("clunk", 0.8, 0.6)
+            forge.camera.shake(0.10)
+        end
         if c.s <= 0.02 then
             c.s, c.stopped = 0.0, 0.0
             sound("clunk", 1.0, 0.55) sound("lift_groan", 0.4, 1.1)
@@ -175,7 +181,7 @@ local function updateComing(dt, pp)
     elseif VAULT.drone.lure and VAULT.drone.lure.wood then VAULT.drone.lure = nil end
 end
 function W.cabinHome()
-    local at = vec3(S.x + 2.97, ground(2.97, 9.9).y + 1.6, S.z + 9.9)
+    local at = vec3(S.x + 2.97, W.cableAt("station", 4.4) - ENDING.OVER, S.z + 9.9)
     forge.scene.setPosition("Wood Cabin", at) forge.scene.setPosition("Wood Cabin Glass", at)
 end
 function W.arrive() -- at once: on the platform, beside the cabin

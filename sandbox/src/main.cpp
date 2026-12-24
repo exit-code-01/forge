@@ -1256,6 +1256,8 @@ int main() {
             bool faces = false;            // script: facing where one looks
             bool fights = false;           // script: further back
             float walk = 1.0f;             // script: share of the walking speed (guarding, charging)
+            float wade = 1.0f;             // script: the same for what one pushes through
+            float wadeLeft = 0.0f;         // seconds it still holds
             std::optional<glm::vec3> lock; // script: this one is looked at
             glm::vec3 pace{0.0f};          // the wish, with a body's inertia
             float landing = 0.0f;
@@ -2165,6 +2167,10 @@ int main() {
                 one.shrink = s["shrink"].number();
                 one.tintA = s["tint_a"].vector(glm::vec3(1.0f));
                 one.tintB = s["tint_b"].vector(one.tintA);
+                one.box = s["box"].vector(glm::vec3(0.0f));
+                one.boxAt = s["box_at"].vector(glm::vec3(0.0f));
+                one.soft = s["soft"].text();
+                one.softRadius = s["soft_radius"].number();
                 species.push_back(std::move(one));
             }
             return scatter.load(dir + "/scatter.bin", d.corner, std::move(species), ground, physics);
@@ -2196,6 +2202,30 @@ int main() {
                 out.list.emplace_back(p);
             }
             return out;
+        });
+        script.expose("world.boxes", [&](const Args&) -> Value { // {{x=, z=, hx=, hz=, yaw=, at=}...}
+            forge::Table out;
+            for (const auto& b : scatter.boxes()) {
+                forge::Table one;
+                one.fields["x"] = b.x;
+                one.fields["z"] = b.z;
+                one.fields["hx"] = b.halfX;
+                one.fields["hz"] = b.halfZ;
+                one.fields["yaw"] = b.yawDeg;
+                one.fields["at"] = b.copy;
+                out.list.emplace_back(std::move(one));
+            }
+            return out;
+        });
+        script.expose("world.brush", [&](const Args& a) -> Value { // pos, radius -> soft plant's name or nil
+            const std::string name = scatter.brush(a[0].vector(), a[1].number(0.3f));
+            return name.empty() ? Value() : Value(name);
+        });
+        // A plant holds one back for a moment; asked again while one stands in it.
+        script.expose("player.wade", [&](const Args& a) -> Value { // share of the walking speed
+            sight.wade = std::clamp(a[0].number(1.0f), 0.2f, 1.0f);
+            sight.wadeLeft = 0.2f;
+            return {};
         });
         script.expose("world.clear", [&](const Args& a) -> Value { // at, radius, species index (1..) or nil
             return scatter.clear(a[0].vector(), a[1].number(1.0f),
@@ -2680,7 +2710,10 @@ int main() {
                     const auto moveStart = PerfClock::now();
                     // Seen from outside the body needs a moment to get going and to stop; an
                     // action (forge.body.*) slows the walk and moves us by its own way.
-                    glm::vec3 stride = move * (speed * sight.walk);
+                    sight.wadeLeft = std::max(sight.wadeLeft - dt, 0.0f);
+                    sight.wade = sight.wadeLeft > 0.0f ? sight.wade
+                                                       : std::min(sight.wade + 2.0f * dt, 1.0f);
+                    glm::vec3 stride = move * (speed * sight.walk * sight.wade);
                     if (sight.third) {
                         const glm::vec3 missing = stride * unit.walk() - sight.pace;
                         const float far = glm::length(missing);
@@ -4327,6 +4360,7 @@ int main() {
                                                  .shadowReach = forge::Renderer::shadowDistance() + 12.0f};
                     ground.draw(seen, frameItems);
                     scatter.draw(seen, frameItems);
+                    renderer->setWalker(physics.characterPosition() - glm::vec3(0, 0.9f, 0), 0.9f);
                 }
                 // Local lights: nearest-first to the camera, capped.
                 frameLights.clear();

@@ -147,10 +147,11 @@ struct FrameUbo {
     // Rooms the open sky does not reach (Renderer::ShadeBox).
     glm::vec4 shadeMin[Renderer::kMaxShadeBoxes]; // xyz, w: share of the ambient light
     glm::vec4 shadeMax[Renderer::kMaxShadeBoxes]; // xyz, w: fade in metres
+    glm::vec4 walker; // xyz: feet of who walks through the plants, w: radius (setWalker)
 };
 static_assert(sizeof(FrameUbo) == 240 + 32 * Renderer::kMaxPointLights + 144 +
                                       64 * kShadowCascades + 48 + 96 +
-                                      32 * Renderer::kMaxShadeBoxes,
+                                      32 * Renderer::kMaxShadeBoxes + 16,
               "must match the std140 block in common/frame.glsl");
 
 // One DrawItem on the GPU, and one material (std430, ADR-038).
@@ -616,6 +617,7 @@ struct Renderer::Impl {
     float glitch = 0.0f; // composite.frag: a dying eye, 0..1
     glm::vec3 mist{0.0f}; // density, base height, thinning (setMist)
     float clock = 0.0f; // seconds, for the wind (frame.lampShadows.y)
+    glm::vec4 walker{0.0f}; // setWalker
     float displayPower = 1.0f; // setBrightness
     float paperWhite = 200.0f; // nits, on an HDR screen: setHdrWhite
     float bloomIntensity = 0.6f;
@@ -3758,6 +3760,7 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
                        taaView.cut, sinceLast);
     ubo.lampShadows = glm::vec4(1.0f / static_cast<float>(std::max(impl.lamps->capacity(), 1u)),
                                 impl.clock, impl.mist.y, 0.0f);
+    ubo.walker = impl.walker;
     for (uint32_t i = 0; i < impl.pointLightCount; ++i) {
         const PointLight& light = impl.pointLights[i];
         ubo.pointPosRadius[i] = glm::vec4(light.position, light.radius);
@@ -3905,6 +3908,10 @@ void Renderer::setFog(glm::vec3 color, float density) {
 
 void Renderer::setMist(float density, float base, float thin) {
     m_impl->mist = {std::max(density, 0.0f), base, std::clamp(thin, 0.005f, 5.0f)};
+}
+
+void Renderer::setWalker(const glm::vec3& feet, float radius) {
+    m_impl->walker = glm::vec4(feet, std::max(radius, 0.0f));
 }
 
 bool Renderer::hdr() const { return m_impl->swapchain != nullptr && m_impl->swapchain->hdr(); }

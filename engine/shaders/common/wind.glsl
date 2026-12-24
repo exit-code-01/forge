@@ -17,5 +17,17 @@ vec3 inTheWind(vec3 world, vec3 foot, uint material) {
     vec3 way = vec3(0.86, 0.0, 0.51);
     world += way * (amount * gust * (slow + quick));
     world.y -= amount * gust * abs(slow) * 0.18; // it bends, it does not stretch
+    // Who walks through pushes the upper part aside and down; the foot stays. Nothing over
+    // 2.2 m gives way: that is a tree.
+    float reach = frame.walker.w;
+    if (reach > 0.0 && abs(foot.y - frame.walker.y) < 1.8) {
+        vec2 away = world.xz - frame.walker.xz;
+        float d = length(away);
+        if (d < reach) {
+            float push = (1.0 - smoothstep(0.0, reach, d)) * smoothstep(0.02, 0.55, high) * (1.0 - smoothstep(1.6, 2.2, high));
+            world.xz += away / max(d, 0.05) * (push * 0.7);
+            world.y -= push * min(high, 1.2) * 0.35;
+        }
+    }
     return world;
 }

@@ -94,6 +94,22 @@ leap(true)
 chk("with them one gets across", function() return me().x > C.GAP.b and me().y > 9.3, string.format("%.1f %.1f", me().x, me().y) end)
 chk("an old save beyond the crest has its legs", function() P.reset() MISSION_MEM.crossing.st = 2 C.resume() return P.wears("strider") and C.free("dam_crest") end)
 
+-- ---- over the rails: nothing one cannot see holds one back, and what is below counts
+act(function() DBG.resume(SPL.CP.crest) end) wait(0.6)
+chk("no wall one cannot see over the valley rail", function() for _, x in ipairs({ 770, 790, 805, 835 }) do local _, d = forge.physics.raycast(vec3(x, 10.7, -31.4), vec3(0, 0, 1), 6.0) if d then return false, x .. " " .. d end end return true end)
+chk("sheet piles stand along the shaft", function() local _, d = forge.physics.raycast(vec3(826, 10.6, -32), vec3(0, 0, 1), 6.0) return d ~= nil and d < 3.5, d end)
+tp(822.0, 9.9, -24.0) wait(1.4)
+chk("one gets down onto the hall's roof alive", function() return not CINEMA.active and me().y > 7.9 and me().y < 9.0, me().y end)
+tp(800.0, 10.2, -21.5)
+untilC("from the crest to the ground one does not", function() return REBORN.last and REBORN.last.how == "hit" and CINEMA.active end, 4)
+untilC("and stands before a tube again", function() return not CINEMA.active end, 12)
+tp(826.0, 8.6, -32.0)
+untilC("the shaft takes whoever falls in", function() return REBORN.last and REBORN.last.how == "water" end, 4)
+untilC("and lets one go again", function() return not CINEMA.active end, 12)
+tp(790.0, 10.6, -37.8)
+untilC("so does the lake, right behind the parapet", function() return CINEMA.active and REBORN.last.how == "water" end, 4)
+untilC("and it too", function() return not CINEMA.active end, 12)
+
 -- ---- the map
 act(function() B.reset() B.see(B.SHEETS[3], 800, 0, 20) M().map = true end)
 chk("he draws what he has seen", function() local v = B.view("map") local n = select(2, v.map.fog:gsub("1", "")) return n > 20 and n < 60 and #v.map.fog == B.SHEETS[3].cols * B.SHEETS[3].rows, n end)
