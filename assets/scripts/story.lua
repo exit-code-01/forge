@@ -6,17 +6,33 @@ local AMBER = vec3(6.0, 2.7, 0.45)
 -- ---- Behind the title: the first room, seen by someone who is not there. The world stands
 -- still in the menus; only the camera moves, and SPARK's lamp breathes. ----
 local titleT = 0.0
-function S.title(dt)
+local lit = 0.0      -- 0..1, the light in our tube
+function S.menuEye(dt) -- the seven tubes, ours alight: from low on the floor, looking back at the wall
     titleT = titleT + dt
     local a = 0.16 * math.sin(titleT * 0.11)
-    -- the seven tubes, ours alight: from low on the floor, looking back at the wall
+    local eye = vec3(-3.0 + 0.5 * math.sin(titleT * 0.07), 0.75 + 0.10 * math.sin(titleT * 0.09), -0.9)
+    return eye, vec3(-0.9 + 3 * a, 1.62, 6.3), 50
+end
+function S.title(dt)
     lit = 1.0
     S.update(dt, vec3(0, 1, 0))
-    local eye = vec3(-3.0 + 0.5 * math.sin(titleT * 0.07), 0.75 + 0.10 * math.sin(titleT * 0.09), -0.9)
-    forge.camera.shot(eye, vec3(-0.9 + 3 * a, 1.62, 6.3), 50)
+    local eye, look, fov = S.menuEye(dt)
+    forge.camera.shot(eye, look, fov)
+end
+-- Left in the middle of the opening (to the title, into a saved game): it does not go on there.
+local opening = false
+function S.cut()
+    if not opening then return end
+    opening = false
+    CINEMA.stop()
+    TITLE.stop()
+    BOOT.stop()
+    forge.scene.setPosition("Pod Glass 7", vec3(0, -2.42, 6.28))
+    lit = 1.0
 end
 function S.toTitle() -- from wherever the run stood: the first room, in its own light
     VOICE.clear(0.1)
+    S.cut()
     forge.player.teleport(vec3(0, 1, 5))
     if SURFACE and SURFACE.ownsMood() then SURFACE.leave() end
 end
@@ -29,7 +45,6 @@ local PODS = { { 1, -4.65, "broken" }, { 3, -3.10, "empty" }, { 5, -1.55, "held"
 local POD_Z = 6.28
 local FOG = 22
 local fog = { t = nil, puffs = {} }
-local lit = 0.0      -- 0..1, the light in our tube
 local lingered = 0.0 -- seconds spent near the others
 function S.build()
     S.buildAround()
@@ -76,6 +91,7 @@ function S.update(dt, pp)
     S.updateDam(dt, pp)
     REBORN.update(dt, pp)
     S.updateShafts(dt, pp)
+    BOOT.after(dt)
     if not S.podsBuilt then return end
     if fog.t then
         fog.t = fog.t + dt
@@ -118,83 +134,64 @@ function S.update(dt, pp)
     end
 end
 
--- New Game: the name, and by its cable into our tube, without a seam.
+-- New Game: the first room goes dark, the name, and by its cable into our tube, without a seam.
 function S.begin()
+    forge.view.set("first") -- (one wakes in one's own eyes; V is shown a little later)
+    if SPARK then SPARK.reset() end
     S.build()
+    BOOT.stop()
     if not TITLE or not forge.scene.has_model("title_K") then S.wake() return end
     VOICE.reset()
     TITLE.running = true
     local far = vec3(0, -300, 9)
     CINEMA.play({ bars = 0.0, shots = { { t = TITLE.seconds, from = far, to = far, a = vec3(0, -300, 0) } },
-        frame = function(t) TITLE.film(t) end,
+        frame = function(t) lit = TITLE.film(t) end,
         done = function() TITLE.over() S.wake() end })
+    opening = true
+    lit = TITLE.film(0.0) -- (the menu's picture goes on: no frame between them)
 end
 
--- ---- Waking up: dark, a hum, what the eye reads while it starts; then misted glass that
--- slides away, fog, and two steps out. ----
-local BOOT = { { 0.9, "UNIT 7" }, { 1.5, "POWER|4 %" }, { 2.3, "MOTOR CONTROL|OK" }, { 3.0, "GRAVITY GLOVE|OK" },
-               { 3.9, "MEMORY|- - -" }, { 4.7, "OPTICS|STARTING" } }
+-- ---- Waking up (boot.lua): what the machine sees while it starts; then misted glass that sticks
+-- and slides away, fog, two steps out, and a hand. ----
 function S.wake()
     S.build()
     VOICE.reset()
     forge.player.set_yaw(0, 0)
     lit, lingered = 0.0, 0.0
-    local talk = VOICE.length("r0.in")
-    local speaks = 3.2                       -- she speaks into the dark
-    local opens = speaks + talk * 0.62       -- eyes
-    local slides = speaks + talk + 1.0       -- glass
-    local walks = slides + 1.7
-    local inside, standing = vec3(0, 1.60, POD_Z + 0.06), vec3(0, 1.55, 5.0)
-    local ahead = vec3(0, 1.45, -6.0)
-    local open = { { 0, 0 }, { opens, 0 }, { opens + 0.45, 0.13 }, { opens + 0.8, 0.0 }, { opens + 1.35, 0.0 },
-                   { opens + 2.1, 0.40 }, { opens + 2.35, 0.12 }, { opens + 3.2, 1.0 } }
+    local inside = vec3(0, 1.60, POD_Z + 0.06)
     forge.player.teleport(vec3(0, 1.0, 5.0))
-    forge.hud.set_lids(0.0)
     forge.scene.setPosition("Pod Glass 7", vec3(0, 0, POD_Z))
     CINEMA.play({ bars = 0.0,
-        shots = {
-            { t = walks, from = inside, to = inside, a = vec3(0.10, 1.30, 0), b = ahead, fov = 64, fov2 = 62, sway = 0.004 },
-            { t = 1.5, from = inside, to = vec3(0.05, 1.50, 5.62), a = ahead, b = vec3(0.35, 1.30, -4), fov = 62, fov2 = 61, ease = true, sway = 0.004 },
-            { t = 1.5, from = vec3(0.05, 1.50, 5.62), to = standing, a = vec3(0.35, 1.30, -4), b = vec3(0, 1.55, -6.0), fov = 61, fov2 = 60, ease = true, sway = 0.0 },
-        },
+        shots = { { t = BOOT.seconds, from = inside, to = inside, a = vec3(0, 1.45, -6.0), fov = 64, sway = 0.0 } }, -- (BOOT holds the camera)
         cues = {
-            { at = 0.3, fn = function(sk) if not sk then forge.audio.play("assets/sounds/whine_low.wav", 0.45, 0.5) end end },
-            { at = speaks, fn = function(sk) if not sk then VOICE.say("r0.in", { p = 3, once = true }) end end },
-            { at = opens - 0.5, fn = function(sk) if not sk then forge.audio.play("assets/sounds/power_up.wav", 0.5, 0.6) end end },
-            { at = slides, always = true, fn = function(sk)
+            { at = BOOT.speaks, fn = function(sk) if not sk then VOICE.say("r0.in", { p = 3, once = true }) end end },
+            { at = BOOT.sticks, fn = function(sk) if not sk then forge.audio.play("assets/sounds/glass_stick.wav", 0.95, 1.0) end end },
+            { at = BOOT.slides, always = true, fn = function(sk)
                 pour()
                 if not sk then
                     forge.audio.play("assets/sounds/door_hiss.wav", 1.0, 0.75)
                     forge.audio.play("assets/sounds/clunk.wav", 0.7, 0.6)
                 end
             end },
-            { at = slides + 0.5, fn = function(sk) if not sk then VOICE.say("r0.step", { p = 3 }) end end },
-            { at = walks + 0.55, fn = function(sk) if not sk then forge.audio.play("assets/sounds/step.wav", 0.8, 0.8) end end },
-            { at = walks + 1.75, fn = function(sk) if not sk then forge.audio.play("assets/sounds/step.wav", 0.9, 0.85) end end },
+            { at = BOOT.slides + 0.45, fn = function(sk) if not sk then VOICE.say("r0.step", { p = 3 }) end end },
+            { at = BOOT.walks + 0.80, fn = function(sk) if not sk then forge.audio.play("assets/sounds/step.wav", 0.8, 0.8) end end },
+            { at = BOOT.walks + 1.92, fn = function(sk) if not sk then forge.audio.play("assets/sounds/step.wav", 0.9, 0.85) end end },
         },
-        frame = function(t)
-            local k = 1.0
-            for i = 1, #open - 1 do
-                local a, b = open[i], open[i + 1]
-                if t >= a[1] and t < b[1] then
-                    local u = (t - a[1]) / (b[1] - a[1])
-                    k = a[2] + (b[2] - a[2]) * u * u * (3 - 2 * u)
-                end
-            end
-            forge.hud.set_lids(k)
-            local rows = {}
-            for _, b in ipairs(BOOT) do if t >= b[1] and t < slides + 0.3 then rows[#rows + 1] = b[2] end end
-            forge.hud.set_console(rows)
-            lit = math.max(0, math.min((t - opens + 0.4) / 1.2, 1))
-            local u = math.max(0, math.min((t - slides) / 1.5, 1))
-            forge.scene.setPosition("Pod Glass 7", vec3(0, -2.42 * u * u * (3 - 2 * u), POD_Z))
+        frame = function(t, dt)
+            BOOT.film(t, dt)
+            lit = math.max(0, math.min((t - 1.9) / 3.0, 1)) -- (what the eye catches a glimpse of is lit more and more)
+            forge.scene.setPosition("Pod Glass 7", vec3(0, -2.42 * BOOT.glass(t), POD_Z))
         end,
-        done = function()
+        done = function(sk)
+            opening = false
+            BOOT.over(sk)
             forge.hud.set_console({})
             forge.scene.setPosition("Pod Glass 7", vec3(0, -2.42, POD_Z))
             lit = 1.0
             VOICE.markSaid("r0.in")
         end })
+    opening = true
+    BOOT.begin() -- (no frame of the plain room before its first)
 end
 
 -- ---- Round the valley: hills in the haze, banks of fog between them, and toward the

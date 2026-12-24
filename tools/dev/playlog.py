@@ -36,7 +36,9 @@ def load(folder):
 
 def log_lines(root, t0, t1, day):
     """play.log runs on UTC, the trace on the player's clock."""
-    path = os.path.join(root, "play.log")
+    path = os.path.join(root, "playlog", day, "play.log")  # (PLAY.bat puts the log beside its pictures afterwards)
+    if not os.path.exists(path):
+        path = os.path.join(root, "play.log")
     if not os.path.exists(path):
         return []
     off = dt.datetime.now().astimezone().utcoffset().total_seconds()

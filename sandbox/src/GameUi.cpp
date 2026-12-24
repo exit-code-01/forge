@@ -810,15 +810,20 @@ void GameUi::controlList(const std::string& known) const {
     ImGui::Dummy({w, 18.0f});
 }
 
+void GameUi::titleShade(ImVec2 display, float strength) const {
+    const ImU32 none = rgba(3, 5, 7, 0.0f);
+    const ImU32 most = rgba(3, 5, 7, 0.93f * strength);
+    ImGui::GetBackgroundDrawList()->AddRectFilledMultiColor(
+        {0.0f, 0.0f}, {display.x * 0.62f, display.y}, most, none, none, most);
+}
+
 void GameUi::beginMenuStyle(ImVec2 display, bool bare) const {
     m_bare = bare;
     ImDrawList* back = ImGui::GetBackgroundDrawList();
     const ImU32 edge = rgba(3, 5, 7, 0.80f);
     const ImU32 mid = rgba(3, 5, 7, 0.42f);
     if (bare) {
-        const ImU32 none = rgba(3, 5, 7, 0.0f);
-        back->AddRectFilledMultiColor({0.0f, 0.0f}, {display.x * 0.62f, display.y},
-                                      rgba(3, 5, 7, 0.93f), none, none, rgba(3, 5, 7, 0.93f));
+        titleShade(display, 1.0f);
     } else {
         back->AddRectFilledMultiColor({0.0f, 0.0f}, {display.x * 0.5f, display.y}, edge, mid, mid,
                                       edge);

@@ -7,6 +7,7 @@
 #include "FramePacer.hpp"
 #include "Body.hpp"
 #include "Book.hpp"
+#include "BootScreen.hpp"
 #include "ChaseCamera.hpp"
 #include "GameUi.hpp"
 #include "PlayLog.hpp"
@@ -1263,6 +1264,7 @@ int main() {
         constexpr const char* kOwnUnseen[] = {"upper_arm.R", "head", "antenna"}; // through one's own eyes
         struct Sight {
             bool third = false;
+            bool sceneBefore = false; // a script held the camera in the last frame
             bool allowed = true; // the V key
             bool hideBody = false;
             bool aims = false;             // script: closer, facing where one looks
@@ -1340,6 +1342,7 @@ int main() {
             bool offersSkip = true; // a journey is not a film: nothing to skip
             float lids = 1.0f;
             std::vector<std::string> console; // what UNIT-7 reads inside its eye
+            std::optional<forge::BootView> boot; // ...and what it sees while it starts
         } cinema;
         struct Lesson { // controls shown at the bottom, by action (ADR-039)
             std::vector<std::string> wanted, shown;
@@ -1388,6 +1391,7 @@ int main() {
         float cardTime = autoPlay ? -1.0f : 0.0f;
         bool noteCard = false; // the second card: what the mark of a save looks like
         float cardMelt = 0.0f; // 1 .. 0: the black of the card over the menu coming up
+        float titleMelt = 0.0f; // 1 .. 0: the title's dark side, once a new game has begun
         MenuScreen menuScreen = MenuScreen::Main;
         int menuSel = 0;
         int confirmSlot = -1;  // Save screen: slot awaiting the overwrite yes/no
@@ -1720,10 +1724,13 @@ int main() {
                 renderer->setExposure(exposure);
             }
         };
-        script.onSetGlitch = [&](float amount) {
-            if (renderer) {
-                renderer->setGlitch(amount);
-            }
+        struct Eyes { // UNIT-7's, failing or starting: only while the game runs, never behind a menu
+            float glitch = 0.0f;
+            float raw = 0.0f, blur = 0.0f, tone = 0.0f, gain = 0.0f;
+        } eyes;
+        script.onSetGlitch = [&](float amount) { eyes.glitch = amount; };
+        script.onSetEye = [&](float raw, float blur, float tone, float gain) {
+            eyes = {eyes.glitch, raw, blur, tone, gain};
         };
         script.onSetBloom = [&](float intensity) {
             if (renderer) {
@@ -1936,6 +1943,9 @@ int main() {
         script.onSetLids = [&](float open) { cinema.lids = std::clamp(open, 0.0f, 1.0f); };
         script.onSetConsole = [&](const std::vector<std::string>& lines) {
             cinema.console = lines;
+        };
+        script.onSetBoot = [&](std::optional<forge::BootView> view) {
+            cinema.boot = std::move(view);
         };
         script.onTeach = [&](const std::vector<std::string>& actions) { lesson.wanted = actions; };
         script.onSetBars = [&](float amount) {
@@ -2696,7 +2706,7 @@ int main() {
                 }
                 if (simRun && sight.allowed && input.wasKeyPressed(forge::Key::V) && !cinema.shot) {
                     sight.third = !sight.third;
-                    chase.cut();
+                    chase.rise(); // (from the eyes back over the shoulder, not a jump)
                     unit.warp(glm::radians(player.yaw));
                 }
                 if (simRun && sight.lock) { // the look follows, the mouse can still pull at it
@@ -2918,6 +2928,11 @@ int main() {
                 // point on the crosshair's ray that is as far off as the body.
                 glm::vec3 aimFrom = eye;
                 if (sight.third) {
+                    // A scene that has just ended in one's own eyes: from there, too.
+                    if (sight.sceneBefore && !cinema.shot &&
+                        glm::length(cinema.eye - eye) < 1.4f) {
+                        chase.rise();
+                    }
                     if (simRun) {
                         chase.update({.dt = dtReal,
                                       .head = physics.characterPosition() + glm::vec3(0, 0.62f, 0),
@@ -2943,6 +2958,7 @@ int main() {
                                                        : nullptr) {
                     um->hidden = sight.hideBody || (sight.third ? chase.boom() < 0.62f : cinema.shot);
                 }
+                sight.sceneBefore = cinema.shot;
                 if (cinema.shot) {
                     camera.position = cinema.eye;
                     camera.target = cinema.target;
@@ -3326,11 +3342,18 @@ int main() {
                     }
                     gameUi.missionPanel(draw, io.DisplaySize.x - 16.0f, 16.0f, missionTitle,
                                         missionLines);
+                    if (titleMelt > 0.0f) {
+                        gameUi.titleShade(io.DisplaySize, titleMelt * titleMelt);
+                        titleMelt -= dtReal / 0.45f;
+                    }
                     if (bare) {
                         draw->PopClipRect();
                         const ImVec2 all = io.DisplaySize;
                         draw->AddRectFilled({0.0f, 0.0f}, {all.x, barTall}, IM_COL32(0, 0, 0, 255));
                         draw->AddRectFilled({0.0f, all.y - barTall}, all, IM_COL32(0, 0, 0, 255));
+                        if (cinema.boot) {
+                            sandbox::drawBootScreen(draw, all, gameUi, *cinema.boot);
+                        }
                         gameUi.console(draw, all, cinema.console);
                         if (cinema.offersSkip) {
                             gameUi.legend(
@@ -3570,6 +3593,7 @@ int main() {
                         cursorForState();
                     };
                     const auto newGame = [&]() {
+                        titleMelt = gameState == GameState::Title ? 1.0f : 0.0f;
                         script.runString(
                             "resetGame() if STORY then STORY.begin() end"); // soft restart
                         startPlaying();
@@ -4539,6 +4563,9 @@ int main() {
                     moment.prompt = hudPrompt;
                     playLog.tick(dtRaw, moment, *renderer);
                 }
+                const Eyes seen = simRun ? eyes : Eyes{};
+                renderer->setGlitch(seen.glitch);
+                renderer->setEye(seen.raw, seen.blur, seen.tone, seen.gain);
                 renderer->drawFrame(camera, frameItems, frameJoints);
 
                 if (!firstFrameLogged) { // startup cost, mostly asset loading

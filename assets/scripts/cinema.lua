@@ -37,6 +37,14 @@ function C.play(def)
     for _, c in ipairs(s.cues or {}) do c.ran = false end
 end
 
+-- The run is left in the middle of a scene: it ends here, and what should follow does not.
+function C.stop()
+    if not s then return end
+    s, C.active = nil, false
+    forge.hud.set_bars(0.0)
+    forge.hud.set_lids(1.0)
+end
+
 -- Is the way from a to b free of solid things?
 local function free(a, b)
     local d = vec3(b.x - a.x, b.y - a.y, b.z - a.z)

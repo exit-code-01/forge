@@ -2301,6 +2301,7 @@ VAULT = {
     plateOn = plateOn, bellRung = bellRung, socketFilled = socketFilled, win = winRun,
     keyLight = function() return curLight * SUN_POWER end,
     fillLight = function() return curLight * FILL_UP, curLight * FILL_DOWN end,
+    lampLight = function(i) local l = FACILITY_LAMPS[i] return l.p, roomLight(l.p.z) * (LAMP_POWER * l.k) end,
     isWon = function() return won end,
     cp = function() return curCp end,
     autosave = function() autosave() end,
@@ -2338,6 +2339,7 @@ forge.include("assets/scripts/teach.lua")  -- TEACH: each control shown once, wh
 forge.include("assets/scripts/story.lua")  -- STORY: waking up, KEEPER's escape
 forge.include("assets/scripts/title.lua")  -- TITLE: the name, in light
 forge.include("assets/scripts/words.lua")  -- WORDS: which line fits a death
+forge.include("assets/scripts/boot.lua")   -- BOOT: a machine wakes, seen from inside
 forge.include("assets/scripts/reborn.lua") -- REBORN: dying, and the spare bodies
 forge.include("assets/scripts/cable.lua")  -- CABLE: the ride through the data cable
 forge.include("assets/scripts/missions.lua")
@@ -2524,6 +2526,7 @@ end
 -- player, crates, puzzle latches, drone, and re-spawns any shattered glass.
 function resetGame()
     VAULT.testing = false
+    if STORY then STORY.cut() end
     if VOICE then VOICE.reset() TEACH.reset() end
     if PACK then PACK.reset() BOOK.reset() CAPSULE.reset() end
     if HULL then HULL.reset() end

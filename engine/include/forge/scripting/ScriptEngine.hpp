@@ -96,6 +96,31 @@ struct SkyOptions {
     std::optional<float> textureYaw; // degrees
 };
 
+// What UNIT-7 sees while it starts (forge.hud.set_boot, assets/scripts/boot.lua), for one frame.
+struct BootView {
+    struct Row {
+        std::string name, value;
+        int state = 0;       // 0: settled, 1: working on it, 2: failed
+        float fresh = 0.0f;  // 1: settled this moment .. 0
+        bool typing = false; // its name is still being written
+    };
+    std::string name;     // whose eye it is
+    std::vector<Row> rows;
+    std::vector<float> cells; // memory; -1: not looked at, 0..1: being read, 2: nothing there
+    float clock = 0.0f;   // seconds
+    float dark = 1.0f;    // how much the screen hides of the world behind it
+    float alpha = 1.0f;   // of everything on it
+    float open = 1.0f;    // it comes up from one line
+    float leave = 0.0f;   // it folds away
+    float torn = 0.0f;    // bands jump sideways
+    float power = -1.0f;  // percent; below 0: not there yet
+    float hit = 0.0f;     // the figure has just jumped, 1 .. 0
+    float fed = 0.0f;     // current arrives from outside
+    float sent = 0.0f;    // ...and how many packets have come so far
+    float voice = 0.0f;   // how loud KEEPER speaks now, 0..1
+    float flash = 0.0f;   // the light of the first moment, over everything
+};
+
 // The book (map, body, things, store): what BOOK.view(page) returns. The script
 // owns the words and the state; the host draws them and sends the actions back.
 struct BookView {
@@ -225,6 +250,7 @@ public:
     std::function<void(glm::vec3 color, float density)> onSetFog;
     std::function<void(float exposure)> onSetExposure;
     std::function<void(float amount)> onSetGlitch; // forge.render.set_glitch
+    std::function<void(float raw, float blur, float tone, float gain)> onSetEye; // ...set_eye
     std::function<void(float intensity)> onSetBloom;
     std::function<void(const SkyOptions& sky)> onSetSky; // ADR-030
     // forge.render.set_ambient (ADR-033): hemisphere ambient, linear HDR;
@@ -317,6 +343,7 @@ public:
     // buttons of the device in use. Empty: none.
     std::function<void(const std::vector<std::string>& actions)> onTeach;
     std::function<void(const std::vector<std::string>& lines)> onSetConsole; // in scenes only
+    std::function<void(std::optional<BootView> view)> onSetBoot; // the same; nothing = off
     std::function<void(float alpha)> onSetFade;                       // 0..1 black over the scene
     std::function<bool()> onIsDev;                                    // FORGE_DEV set (dev tools)
     std::function<void(const std::string& page)> onOpenBook;          // forge.hud.open_book

@@ -609,6 +609,144 @@ float runningLight(float time, vec3 n, vec3 v) {
     return light * (inside + 0.25 * edgeOn) + 0.006 + 0.02 * pow(facing, 24.0) + 0.05 * edgeOn;
 }
 
+// Still, deep water under a word of glowing tubes (`occlusion` 5, see-through): the title's hall.
+// What stands mirrored below it shows through as its reflection; the word is worked out here,
+// so that the swell and the rings of falling drops bend it. The instance carries, 8 bits each:
+//   emissive.rgb, tint.r   how bright each of the 11 letters is (0..4), and how amber they are
+//   tint.gb                two drops: where one fell (x, z) and when
+//   roughness              the same for a handful of sparks, which fall round that place
+//   metallic               the time, 0..1 for kStillSpan seconds
+const float kStillWater = 4.5;
+const float kStillSpan = 32.0;
+const vec2 kStillReach = vec2(20.0, 12.0); // metres a drop's 8 bits stand for, from the middle
+const vec4 kWordArea = vec4(-5.12, -0.14, 10.24, 1.28); // of the base map, seen from the front
+const float kWordHigh = 0.62; // the word's foot stands this far above the instance's middle,
+const float kWordNear = 0.022; // and its tubes this far before it
+
+vec3 bytesOf(float bits) {
+    uint u = uint(bits + 0.5);
+    return vec3(u & 255u, (u >> 8) & 255u, (u >> 16) & 255u) / 255.0;
+}
+
+// The slope one ring adds: a few waves on a front that runs outward and dies away. blur: metres
+// one pixel covers here (waves finer than that are left out).
+vec2 ringSlope(vec2 p, vec2 at, float age, float strength, float blur) {
+    if (age <= 0.0 || age > 5.0) {
+        return vec2(0.0);
+    }
+    vec2 d = p - at;
+    float r = max(length(d), 1e-3);
+    float behind = 0.62 * age - r;
+    float wide = 0.10 + 0.07 * age;
+    float wave = 34.0 / (1.0 + 0.35 * age);
+    float a = strength * exp(-0.85 * age) / (1.0 + 1.6 * r) *
+              exp(-behind * behind / (2.0 * wide * wide)) * exp(-0.10 * blur * blur * wave * wave);
+    return d / r * (a * cos(behind * wave));
+}
+
+// How bright the letters are where x (metres from the word's middle) falls among them.
+// soft: metres over which one gives way to the next.
+float letterLight(float x, float soft, vec3 a, vec3 b, vec3 c, vec3 d) {
+    float light[11] = float[](a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y);
+    // Half way between one letter and the next (title.lua: WIDE, GAP).
+    const float kEnd[10] = float[](-3.99, -2.99, -2.07, -1.15, -0.21, 0.71, 1.63, 2.59, 2.99, 3.97);
+    float seen = light[0];
+    for (int i = 1; i < 11; ++i) {
+        seen = mix(seen, light[i], smoothstep(-soft, soft, x - kEnd[i - 1]));
+    }
+    return seen;
+}
+
+// The still water's whole colour; covered: how much of what is mirrored below it is hidden.
+vec3 stillWater(GpuMaterial mat, vec3 v, float viewDist, out float covered) {
+    vec3 lettersA = bytesOf(vEmissive.r);
+    vec3 lettersB = bytesOf(vEmissive.g);
+    vec3 lettersC = bytesOf(vEmissive.b);
+    vec3 lettersD = bytesOf(vTint.r);
+    float time = vTint.a * kStillSpan;
+    vec3 middle = instances[vInstance & 0xFFFFu].model[3].xyz;
+    vec3 p = vWorldPos - middle;
+    vec2 at = p.xz;
+    float blur = max(length(dFdx(at)), length(dFdy(at)));
+
+    // A long slow swell, and the faintest skin on it.
+    vec2 slope = vec2(0.0);
+    const vec4 kSwell[4] = vec4[](vec4(0.9, 1.7, 0.55, 0.0050), vec4(-1.6, 2.1, 0.80, 0.0042),
+                                  vec4(2.9, 1.2, 1.05, 0.0030), vec4(-3.4, -3.9, 1.45, 0.0022));
+    for (int i = 0; i < 4; ++i) {
+        slope += normalize(kSwell[i].xy) * kSwell[i].w *
+                 cos(dot(at, kSwell[i].xy) + time * kSwell[i].z + float(i) * 1.7);
+    }
+    slope += (texture(uTextures[mat.tex.y], at / 2.3 + time * vec2(0.010, 0.006)).xy * 2.0 - 1.0) *
+             mat.params.z * 0.010;
+    for (int i = 0; i < 2; ++i) {
+        vec3 drop = bytesOf(i == 0 ? vTint.g : vTint.b);
+        slope += ringSlope(at, (drop.xy - 0.5) * kStillReach, time - drop.z * kStillSpan, 0.34, blur);
+    }
+    vec3 spray = bytesOf(max(vEmissive.a, 0.0) * 16777216.0);
+    float since = time - spray.z * kStillSpan;
+    if (since > 0.0 && since < 5.0) {
+        for (int i = 0; i < 12; ++i) {
+            float k = float(i);
+            vec2 to = (spray.xy - 0.5) * kStillReach + (vec2(lot(k, 1.0), lot(k, 2.0)) - 0.5) * vec2(7.4, 3.2);
+            slope += ringSlope(at, to, since - 1.5 * lot(k, 3.0), 0.16, blur);
+        }
+    }
+
+    vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+    float facing = clamp(dot(n, v), 0.0, 1.0);
+    float mirrors = 0.03 + 0.97 * pow(1.0 - facing, 4.4);
+
+    // The word: straight reflections, and wide ones along the way one looks, which draw the
+    // light out into streaks (many small slopes lie within one pixel).
+    vec3 color = vec3(0.0);
+    vec2 away = normalize(v.xz + vec2(1e-5));
+    const float kTaps[11] = float[](0.0, 0.010, -0.010, 0.026, -0.024, 0.052, -0.044, 0.085, -0.068, 0.130, -0.098);
+    const float kShare[11] = float[](0.30, 0.15, 0.15, 0.09, 0.09, 0.055, 0.050, 0.040, 0.035, 0.022, 0.018);
+    // (each pixel looks a little beside them, else the few copies would show as copies)
+    float beside = fract(frame.jitter.z + 52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    for (int i = 0; i < 11; ++i) {
+        float lean = kTaps[i] * (1.0 + 0.45 * beside);
+        vec3 m = normalize(vec3(-slope.x + away.x * lean, 1.0, -slope.y + away.y * lean));
+        vec3 r = reflect(-v, m);
+        if (abs(r.z) < 1e-4) {
+            continue;
+        }
+        float far = (kWordNear - p.z) / r.z;
+        if (far <= 0.0) {
+            continue;
+        }
+        vec3 hit = p + r * far;
+        vec2 uv = (vec2(hit.x, hit.y - kWordHigh) - kWordArea.xy) / kWordArea.zw;
+        float level = log2(max(200.0 * (0.4 * blur + far * (0.004 + 0.50 * abs(lean))), 1.0));
+        // (the map repeats: its edges are dark)
+        float inside = step(0.0, uv.y) * step(uv.y, 1.0) * step(0.0, uv.x) * step(uv.x, 1.0);
+        float shape = inside * textureLod(uTextures[mat.tex.x], vec2(uv.x, 1.0 - uv.y), level).r;
+        // the lit air round the tubes
+        float glow = 0.045 * exp(-2.4 * abs(uv.y - 0.5) - 1.6 * max(abs(hit.x) - 4.4, 0.0));
+        float light = letterLight(hit.x, 0.17, lettersA, lettersB, lettersC, lettersD) * 4.0;
+        float round_ = letterLight(hit.x, 0.90, lettersA, lettersB, lettersC, lettersD) * 4.0;
+        vec3 tone = mix(vec3(2.5, 3.1, 4.0), vec3(11.0, 4.7, 0.7), lettersD.z);
+        color += tone * ((light * shape + round_ * glow) * kShare[i] * smoothstep(0.0, 0.05, abs(r.z)));
+    }
+    color *= mirrors;
+
+    // Lamps: the same slopes give one soft streak each, never a dot.
+    for (uint left = vInstance >> 16; left != 0u; left &= left - 1u) {
+        int i = findLSB(left);
+        vec3 toLight = frame.pointPosRadius[i].xyz - vWorldPos;
+        float dist = length(toLight);
+        if (dist < frame.pointPosRadius[i].w && toLight.y > 0.0) {
+            vec3 l = toLight / max(dist, 1e-4);
+            color += frame.pointColor[i].rgb * pointAttenuation(dist, frame.pointPosRadius[i].w) *
+                     (highlight(n, v, l, vec3(0.03), 0.24) * 0.55 +
+                      highlight(n, v, l, vec3(0.03), 0.42) * 0.45 + mat.baseColor.rgb * n.y * l.y / kPi);
+        }
+    }
+    covered = 1.0 - 0.92 * mirrors;
+    return color;
+}
+
 // The sky in a water surface, without the canyon's rim that stands in front of it low down.
 vec3 mirroredSky(vec3 r) {
     vec3 sky = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, sqrt(max(r.y, 0.0)));
@@ -624,6 +762,13 @@ vec3 mirroredSky(vec3 r) {
 
 void main() {
     GpuMaterial mat = materials[materialIndex()];
+    if (kBlend && mat.params.w > kStillWater) {
+        vec3 to = frame.cameraPos.xyz - vWorldPos;
+        float covered;
+        vec3 seen = stillWater(mat, to / max(length(to), 1e-5), length(to), covered);
+        outColor = vec4(seen, min(covered, 0.97));
+        return;
+    }
     bool isFibre = mat.params.w > kRunningLight;
     bool waterIsSheet = !isFibre && mat.params.w > kWaterSheet;
     bool waterIsSurface = !isFibre && !waterIsSheet && mat.params.w > kWaterSurface;

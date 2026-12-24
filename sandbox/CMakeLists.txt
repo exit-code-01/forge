@@ -3,6 +3,7 @@ add_executable(forge_sandbox
     src/main.cpp
     src/FramePacer.cpp
     src/Body.cpp
+    src/BootScreen.cpp
     src/ChaseCamera.cpp
     src/GameUi.cpp
     src/Mobs.cpp

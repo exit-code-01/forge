@@ -396,6 +396,7 @@ function S.want(dt, p, at) -- (called while he is free)
     local v = forge.player.velocity()
     ctx = { p = p, f = f, r = vec3(-f.z, 0, f.x), third = forge.view.get() == "third", t = clock(), fast = math.sqrt(v.x * v.x + v.z * v.z), at = at }
     notice(dt, p)
+    if not M().met then return { at = vec3(1.3, 0.26, 0.30), look = face(), keen = 60, roll = 0, spin = 0, act = "home" } end -- (behind his crate until one is awake)
     if act then
         act.t = act.t + dt
         if act.t < act.secs then

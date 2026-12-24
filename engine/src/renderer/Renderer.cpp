@@ -32,6 +32,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -209,6 +210,7 @@ struct PostPush {
     glm::vec4 params{0.0f};
     glm::vec4 source{0.0f};                    // xy: texel size of the image read, z: sharpening
     glm::vec4 display{1.0f, 0.0f, 0.0f, 0.0f}; // x: headroom over paper white (HDR)
+    glm::vec4 eye{0.0f};                       // setEye
 };
 enum class PostBlend { None, Add, Scale }; // Scale: what is there, times what is drawn
 
@@ -417,6 +419,7 @@ struct Renderer::Impl {
         bool glows = false;      // emissive above 1: a light source, casts no shadow
         bool cutout = false;     // has an alpha cutoff: the pipelines that discard
         bool blended = false;    // see-through: drawn last, over the rest
+        bool below = false;      // still water (mesh.frag): under every other see-through thing
         bool doubleSided = false;
     };
     std::vector<MaterialTraits> materialTraits;
@@ -623,6 +626,7 @@ struct Renderer::Impl {
     float fogDensity = 0.0f; // per meter; 0 = off
     float exposure = 1.0f;
     float glitch = 0.0f; // composite.frag: a dying eye, 0..1
+    glm::vec4 startingEye{0.0f}; // composite.frag (setEye)
     glm::vec3 mist{0.0f}; // density, base height, thinning (setMist)
     float clock = 0.0f; // seconds, for the wind (frame.lampShadows.y)
     glm::vec4 walker{0.0f}; // setWalker
@@ -1021,6 +1025,7 @@ void Renderer::Impl::writeMaterial(uint32_t index, const GpuMaterial& material, 
     materialTraits[index] = {.glows = e.r > 1.0f || e.g > 1.0f || e.b > 1.0f,
                              .cutout = material.baseColor.a > 0.0f,
                              .blended = e.a < 1.0f,
+                             .below = e.a < 1.0f && material.params.w > 4.5f,
                              .doubleSided = doubleSided};
     materialCount = std::max(materialCount, index + 1u);
 }
@@ -2430,14 +2435,16 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
                 lit |= dx * dx + dy * dy + dz * dz < reach * reach ? 1u << l : 0u;
             }
         }
-        if (materialTraits[material].blended) {
+        if (materialTraits[material].blended && !materialTraits[material].below) {
             lit = strongestLights(lit, glm::vec3(s.x, s.y, s.z), kPaneLights);
         }
         instances[i].ids.w = instanceFlags(item) | (lit << kInstLightShift);
         if (materialTraits[material].blended) {
             const glm::vec3 center =
                 s.r < 0.0f ? glm::vec3(item.model[3]) : glm::vec3(s.x, s.y, s.z);
-            panes.emplace_back(glm::distance(center, eye), static_cast<uint32_t>(i));
+            panes.emplace_back(materialTraits[material].below ? FLT_MAX
+                                                              : glm::distance(center, eye),
+                               static_cast<uint32_t>(i));
             continue;
         }
         drawKeys.push_back((outsideAo(item) ? 0u : kInPrepass) |
@@ -2747,13 +2754,14 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
             swapchain->hdr() && !fxaaOn() ? std::max(screen.peak / paperWhite, 1.0f) : 1.0f,
             glitch,
             // The glitch's clock: it only steps, so wrapping every ten minutes does not show.
-            glitch > 0.0f
+            glitch > 0.0f || startingEye.x > 0.0f
                 ? static_cast<float>(std::fmod(
                       std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
                           .count(),
                       600.0))
                 : 0.0f,
-            0.0f)};
+            static_cast<float>(litExtent().width) / static_cast<float>(litExtent().height)),
+        .eye = startingEye};
     const VkExtent2D windowSize = swapchain->extent();
     constexpr VkPipelineStageFlags2 kAttachment = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     if (fxaaOn()) {
@@ -3987,6 +3995,11 @@ std::optional<Renderer::Snapshot> Renderer::takeSnapshot() {
     return std::exchange(m_impl->shot.ready, std::nullopt);
 }
 void Renderer::setGlitch(float amount) { m_impl->glitch = std::clamp(amount, 0.0f, 1.0f); }
+
+void Renderer::setEye(float raw, float blur, float tone, float gain) {
+    m_impl->startingEye = {std::clamp(raw, 0.0f, 1.0f), std::clamp(blur, 0.0f, 0.2f),
+                   std::clamp(tone, 0.0f, 3.0f), std::clamp(gain, 0.0f, 16.0f)};
+}
 
 void Renderer::setBloom(float intensity) { m_impl->bloomIntensity = std::max(intensity, 0.0f); }
 

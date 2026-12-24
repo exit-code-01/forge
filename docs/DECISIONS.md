@@ -2260,3 +2260,28 @@ machine (`playlog/`, eight sessions, `playlog=0` in settings.ini turns it off). 
 
 **A robot plays the Vault** (`test_play.lua`, suites play1 and play3): real key and mouse events, first through the eyes,
 then from behind, every room to its end.
+
+## ADR-050: The opening is seen from inside the machine
+
+**One picture without a seam.** New Game goes on from the menu's own picture: the lamps of the first room go out one
+by one (`title.lua` finds them by place: `FACILITY_LAMPS` and the `Kit` pieces near each), the picture tears, the
+word stands over water, its light runs into our tube, and that flash is the first moment of `boot.lua`. No fade to
+black lies between them. `STORY.wake` keeps its meaning: skipped at any point, it leaves the same state behind
+(`tools/dev/test_opening.lua`).
+
+**Water that mirrors one thing.** The engine has no reflections of the scene. In the hall everything that stands or
+runs above the water is simply there twice, mirrored below a see-through surface; only the word is worked out in
+the shader (`stillWater`, material `still_water`, `occlusion` 5), as a picture on a plane, so that the swell and the
+rings of drops bend it and its light draws out into streaks. The numbers it needs (letters, drops, time) travel in
+the instance's emissive, tint, roughness and metallic, 8 bits each. It is drawn before all other see-through things.
+
+**An eye that starts.** `forge.render.set_eye(raw, blur, tone, gain)` (composite.frag) shows the real room in blocks,
+one colour, torn rows, out of focus or wrongly exposed; the screen over it is `forge.hud.set_boot` (BootScreen.cpp):
+the script says what it shows, the host how it looks. The script sees both a frame apart (the interface is drawn
+from the last frame), so `boot.lua` keeps the eye bad for one frame longer. Neither that nor the glitch is applied
+behind a menu.
+
+**KEEPER's voice as a line** follows values measured beforehand (`tools/voice/levels.py`), not the sound device: the
+picture is the same without one.
+
+**`BOOT.calm`** is asked by everything that flashes, tears or shakes. No setting shows it yet.

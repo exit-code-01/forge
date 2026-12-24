@@ -31,6 +31,7 @@ class ChaseCamera {
 public:
     explicit ChaseCamera(const forge::PhysicsWorld& physics) : m_physics(physics) {}
     void cut() { m_fresh = true; }               // the next frame starts in place
+    void rise() { m_fresh = m_rises = true; }    // ... or in the eyes, and glides back from there
     void kick(const glm::vec3& push) { m_kickSpeed += push; } // a blow: m/s, world
     void update(const ChaseInput& in, forge::Camera& camera);
     // From the player's depth on: what the crosshair ray starts from.
@@ -39,6 +40,7 @@ public:
 private:
     const forge::PhysicsWorld& m_physics;
     bool m_fresh = true;
+    bool m_rises = false;
     glm::vec3 m_pivot{0.0f};
     glm::vec3 m_lead{0.0f};
     glm::vec3 m_kick{0.0f}, m_kickSpeed{0.0f};
