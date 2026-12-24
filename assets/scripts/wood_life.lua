@@ -798,9 +798,8 @@ function W.resume()
     W.lakeK = M().stones >= 3 and 1 or 0
     W.gateK = nil
     if M().gate then W.openGate(true) end
-    W.trunkT = M().trunk and 1 or nil
+    if M().trunk then W.trunkT = 0.98 end
     W.dressHome()
-    W.placeTrunk(M().trunk and 1 or 0)
     BOSS.reset()
     forge.player.teleport(W.stand(VAULT.checkpoints[W.CP].pos))
     forge.player.set_yaw(0, 0)
