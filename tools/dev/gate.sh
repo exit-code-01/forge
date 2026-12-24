@@ -21,7 +21,7 @@ SUITES=("$@")
 # One cache of encoded textures for every run folder (ADR-038).
 export FORGE_TEXCACHE="${FORGE_TEXCACHE:-$(cygpath -am "$ROOT/build/_texcache")}"
 
-declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29 [pack]=38 [book]=22 [nav]=28 [quests]=34 [combat]=32 [wood]=46)
+declare -A EXPECT=([all]=82 [surface]=126 [spillway]=120 [mesh]=16 [ending]=21 [deaths]=29 [pack]=38 [book]=22 [nav]=28 [quests]=34 [combat]=32 [wood]=54)
 declare -A LIMIT=([all]=420 [surface]=700 [spillway]=700 [mesh]=120 [ending]=240 [deaths]=200 [pack]=200 [book]=120 [nav]=120 [quests]=120 [combat]=120 [wood]=220) # seconds
 declare -A PID START ENDED OUTCOME
 

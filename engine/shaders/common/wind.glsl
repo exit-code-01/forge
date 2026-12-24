@@ -24,7 +24,7 @@ vec3 inTheWind(vec3 world, vec3 foot, uint material) {
         vec2 away = world.xz - frame.walker.xz;
         float d = length(away);
         if (d < reach) {
-            float push = (1.0 - smoothstep(0.0, reach, d)) * smoothstep(0.05, 0.8, high) * (1.0 - smoothstep(1.6, 2.2, high));
+            float push = (1.0 - smoothstep(0.0, reach, d)) * smoothstep(0.02, 0.55, high) * (1.0 - smoothstep(1.6, 2.2, high));
             world.xz += away / max(d, 0.05) * (push * 0.7);
             world.y -= push * min(high, 1.2) * 0.35;
         }
