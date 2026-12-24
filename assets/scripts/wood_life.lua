@@ -5,6 +5,7 @@ local D = WOOD_DATA
 local none, ONE = vec3(0, 0, 0), vec3(1, 1, 1)
 local AMBER, BLUE = vec3(16, 6.4, 0.9), vec3(0.6, 2.4, 7.0)
 local P, LAMP = D.places, D.lamps
+local S = P.station
 
 local function fresh()
     return { lamps = {}, felled = {}, parts = {}, talk = {}, got = {}, boot = 0, stones = 0, trunk = false, bag = false, soil = 0, till = 0, gate = false, mast = false, pins = 3, harvester = false, away = false, home = {}, clock = 0.0 }
@@ -38,6 +39,80 @@ local function solid(name, model, at, o, fallback, w, d)
     o = o or {}
     o.collider = "mesh"
     if put(name, model, at, o, fallback) and w and forge.nav then forge.nav.block_box(at.x, at.z, w / 2, d / 2, o.yaw or 0) end
+end
+
+-- ---- the cable lines ---------------------------------------------------------------------------------------------
+-- A stretch of line: `yaw` the way it runs (s grows that way), cabins hang on the strand through (x, z) at s = 0,
+-- `side` says which of the two strands that is. `tops`: the cable at each pylon, s and metres over the ground at
+-- s = 0; end_pylon's origin is there, its legs reach far down. The station's first point is its wheel.
+local RAD, SAG, OVER = 1.45, 0.012, 4.3 -- (as ending.lua: half the strands' gap, the cable over a cabin's floor)
+W.LINES = {
+    { id = "station", x = S.x + 2.97, z = S.z + 5.5, yaw = 0, side = 1, wheel = true, tops = { { 0, 5.9 }, { 42, 10.0 }, { 92, 11.0 }, { 142, 12.0 } } },
+    { id = "lake", x = P.cabin_lake.x, z = P.cabin_lake.z + 1.2, yaw = 90, side = -1, tops = { { -68, 10.5 }, { -20, 8.4 }, { 28, 8.4 }, { 72, 6.5 }, { 120, 4.0 } } },
+    { id = "wood", x = P.cabin_wood.x, z = P.cabin_wood.z + 0.5, yaw = 0, side = -1, tops = { { -115, 33.0 }, { -70, 17.0 }, { -24, 7.5 }, { 26, 7.5 }, { 74, 9.0 }, { 120, 9.0 } } },
+}
+local LINE = {}
+for _, l in ipairs(W.LINES) do
+    local a = math.rad(l.yaw)
+    l.dx, l.dz, l.rx, l.rz = math.sin(a), math.cos(a), math.cos(a), -math.sin(a)
+    LINE[l.id] = l
+end
+local function onLine(l, s, side) -- the ground plan of a point s along the line, `side` metres right of its middle
+    local k = side - l.side * RAD
+    return l.x + l.dx * s + l.rx * k, l.z + l.dz * s + l.rz * k
+end
+function W.cableAt(id, s) -- the cable's height there, and the place under it on the cabins' strand
+    local l = LINE[id]
+    local g = y(l.x, l.z)
+    local t = l.tops
+    local i = 2
+    while i < #t and s > t[i][1] do i = i + 1 end
+    local a, b = t[i - 1], t[i]
+    local len = b[1] - a[1]
+    local k = math.min(1, math.max(0, (s - a[1]) / len))
+    local x, z = onLine(l, s, l.side * RAD)
+    return g + a[2] + (b[2] - a[2]) * k - 4 * SAG * len * k * (1 - k), x, z
+end
+local function hung(id, s) -- where a cabin's floor is when it hangs there
+    local h, x, z = W.cableAt(id, s)
+    return vec3(x, h - OVER, z)
+end
+function W.clearLines() -- before paths are planned: no trunk in a cabin's way or a cable's
+    for _, t in ipairs(forge.world.trunks()) do
+        for _, l in ipairs(W.LINES) do
+            local ox, oz = t.x - (l.x - l.rx * l.side * RAD), t.y - (l.z - l.rz * l.side * RAD)
+            local s, side = ox * l.dx + oz * l.dz, ox * l.rx + oz * l.rz
+            if s > l.tops[1][1] - 3 and s < l.tops[#l.tops][1] + 3 and math.abs(side) < RAD + 2.0 + t.z then forge.world.clear(vec3(t.x, 0, t.y), 0.05) break end
+        end
+    end
+end
+local function stringLine(l)
+    local g = y(l.x, l.z)
+    for i, q in ipairs(l.tops) do
+        if not (l.wheel and i == 1) then
+            local x, z = onLine(l, q[1], 0)
+            solid("Wood Pylon " .. l.id .. " " .. i, "end_pylon", vec3(x, g + q[2], z), { yaw = l.yaw, draw_distance = 420 })
+            if forge.nav then local nx, nz = onLine(l, q[1], 0.36) forge.nav.block_box(nx, nz, 0.7, 0.7, l.yaw) end
+        end
+    end
+    local n = 0
+    for i = 2, #l.tops do
+        local s0, s1 = l.tops[i - 1][1], l.tops[i][1]
+        for j = 0, 7 do
+            local a, b = s0 + (s1 - s0) * j / 8, s0 + (s1 - s0) * (j + 1) / 8
+            local ha, hb = W.cableAt(l.id, a), W.cableAt(l.id, b)
+            local run, rise = b - a, hb - ha
+            for _, side in ipairs({ -RAD, RAD }) do
+                n = n + 1
+                local x, z = onLine(l, (a + b) / 2, side)
+                local name = "Wood Cable " .. l.id .. " " .. n
+                if not forge.scene.exists(name) then
+                    forge.scene.spawn(name, vec3(x, (ha + hb) / 2, z), vec3(0.055, 0.055, math.sqrt(run * run + rise * rise) + 0.03), none, "metal_dark", false, "", { shadow = false, draw_distance = 420 })
+                    forge.scene.setRotation(name, vec3(-math.deg(math.atan(rise, run)), l.yaw, 0))
+                end
+            end
+        end
+    end
 end
 
 -- ---- people talk: E goes on, a line at a time ------------------------------------------------------------------
@@ -289,7 +364,6 @@ local function updateCamps(dt, pp)
 end
 
 -- ---- people: Bram, Wren, TILL ----------------------------------------------------------------------------------------------------
-local S = P.station
 W.BRAM, W.WREN, W.TILL = off(S, -3.4, -4.6), off(S, 5.0, -5.6), off(P.till, 0, 0)
 function W.home(who) return M().home[who] == true end
 function W.lineWhole() return M().stones >= 3 and M().trunk end
@@ -436,7 +510,8 @@ function W.dress()
     -- the end of the line
     local yaw = 180
     put("Wood Station", "end_station", off(S, 0, 6), { yaw = yaw, collider = "mesh" })
-    put("Wood Wheel", "end_wheel", off(S, 1.52, 6.5, 5.9), { yaw = yaw })
+    put("Wood Wheel", "end_wheel", off(S, 1.52, 5.5, 5.9), { yaw = yaw })
+    for _, l in ipairs(W.LINES) do stringLine(l) end
     put("Wood Hall", "wood_hall", off(S, 0, -5), { collider = "mesh" })
     solid("Wood Hall Glass", "wood_hall_glass", off(S, 0, -5), { shadow = false })
     if forge.nav and forge.scene.has_model("wood_hall") then
@@ -469,14 +544,17 @@ function W.dress()
         use = function() M().soil = 1 sound("grab") forge.hud.toast("A sack of soil", 2.5) forge.scene.setPosition("Wood Soil", vec3(0, -80, 0)) end })
     -- the two stuck cabins
     local L, H = P.cabin_lake, P.cabin_wood
-    put("Wood Pylon L", "end_pylon", off(L, -3, 0), { yaw = 90 }) put("Wood Cabin L", "end_cabin", off(L, 0, 1.2, 3.4), { yaw = 90 })
+    -- (cabin L travels when freed: a box that goes with it; H hangs still and is solid as it looks)
+    local atL = hung("lake", 0)
+    put("Wood Cabin L", "end_cabin", atL, { yaw = 90 })
+    forge.scene.spawn("Wood Cabin L Col", atL + vec3(0, 1.2, 0), vec3(0.001, 0.001, 0.001), vec3(1.57, 1.4, 1.12), "metal", false, nil, { kinematic = true, shadow = false })
     put("Wood Basket", "wood_basket", off(L, 3.4, -1.6), { collider = "mesh" }, "srf_crate_large")
     for i, q in ipairs({ { -5.0, -4.5 }, { 7.5, 2.0 }, { -1.5, -8.0 } }) do
         local at = off(L, q[1], q[2], 0.35)
         forge.scene.spawn("Wood Stone " .. i, at, vec3(0.42, 0.42, 0.42), vec3(0.21, 0.20, 0.21), "", true, forge.scene.has_model("wood_ballast") and "wood_ballast" or "crate", { density = 1500 })
         VAULT.crates[#VAULT.crates + 1] = { name = "Wood Stone " .. i, pos = at }
     end
-    put("Wood Pylon H", "end_pylon", off(H, -3, 0)) put("Wood Cabin H", "end_cabin", off(H, 0, 0.5, 2.6))
+    solid("Wood Cabin H", "end_cabin", hung("wood", 0))
     put("Wood Trunk", "wood_fallen", off(H, 1.2, 3.4, 0.1), { yaw = 70 }, "srf_log_large") block("Wood Trunk Col", off(H, 1.2, 3.4), 5.5, 1.1, 1.2, 70)
     Interact.add({ id = "w_bag", pos = off(H, 0, 2.0, 1.2), radius = 3.0, prompt = "E  The bag on the seat", enabled = function() return LAND.id() == "wood" and M().trunk and not M().bag end, use = function() M().bag = true W.say("hb.bag") sound("grab", 0.8, 0.9) end })
     -- mill, nursery, boot, gate, mast: as far as they are built
@@ -643,10 +721,12 @@ function W.update(dt, pp)
             if n == 2 then W.say("hb.stone") elseif n == 3 then W.say("hb.lake") sound("lift_groan", 0.8) VAULT.autosave() end
         end
     end
-    if m.stones >= 3 then W.lakeK = math.min(1, (W.lakeK or 0) + dt * 0.12) end
+    if m.stones >= 3 then W.lakeK = math.min(1, (W.lakeK or 0) + dt * 0.08) end
     local k = W.lakeK or 0
     k = k * k * (3 - 2 * k)
-    forge.scene.setPosition("Wood Cabin L", off(P.cabin_lake, 0, 1.2, 3.4) + vec3(0, 0.8 * k + 0.05 * math.sin(m.clock * 0.9), 26 * k))
+    local at = hung("lake", 25.5 * k) + vec3(0, 0.03 * math.sin(m.clock * 0.9), 0) -- along its cable, to just short of the pylon
+    forge.scene.setPosition("Wood Cabin L", at)
+    forge.scene.setPosition("Wood Cabin L Col", at + vec3(0, 1.2, 0))
     if m.trunk and W.trunkT and W.trunkT < 1 then
         W.trunkT = math.min(1, W.trunkT + dt * 1.4)
         W.placeTrunk(W.trunkT < 1 and 1 - (1 - W.trunkT) ^ 2 or 1)

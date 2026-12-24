@@ -48,6 +48,7 @@ function W.build() -- some seconds, once: behind the mist of the ride, or a blac
     if not forge.world.load({ dir = "assets/worlds/wood", at = D.corner, low = D.low, high = D.high, layers = { "wood_floor", "wood_moss", "wood_path", "wood_rock" },
                               species = species() }) then return false end
     W.built = true
+    if W.clearLines then W.clearLines() end
     if forge.nav then
         forge.nav.build({ x0 = D.corner.x + 70, z0 = D.corner.z + 70, x1 = D.corner.x + 570, z1 = D.corner.z + 580, top = 110, bottom = -25, cell = 1.0 })
         for _, t in ipairs(forge.world.trunks()) do forge.nav.block_circle(t.x, t.y, t.z + 0.15) end

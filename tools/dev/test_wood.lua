@@ -212,6 +212,28 @@ chk("the hall's doors stay open", function()
     end
     return bad == "", bad
 end)
+chk("every cabin hangs from its cable", function()
+    local bad = ""
+    for _, q in ipairs({ { "Wood Cabin L", "lake" }, { "Wood Cabin H", "wood" }, { "Wood Cabin", "station" } }) do
+        local c, l = forge.scene.getPosition(q[1]), nil
+        for _, x in ipairs(W.LINES) do if x.id == q[2] then l = x end end
+        local h = W.cableAt(q[2], (c.x - l.x) * l.dx + (c.z - l.z) * l.dz)
+        if math.abs(c.y + 4.3 - h) > 0.3 then bad = bad .. string.format(" %s %.2f", q[1], c.y + 4.3 - h) end
+    end
+    return bad == "", bad
+end)
+chk("the cable lines stand, and no tree grows into them", function()
+    local bad, n = "", 0
+    for _, l in ipairs(W.LINES) do
+        for i = l.wheel and 2 or 1, #l.tops do if not meets("Wood Pylon " .. l.id .. " " .. i, { 0.6, 1.0, 1.6 }) then bad = bad .. " " .. l.id .. i end end
+        for _, t in ipairs(forge.world.trunks()) do
+            local ox, oz = t.x - (l.x - l.rx * l.side * 1.45), t.y - (l.z - l.rz * l.side * 1.45)
+            local s, side = ox * l.dx + oz * l.dz, ox * l.rx + oz * l.rz
+            if s > l.tops[1][1] and s < l.tops[#l.tops][1] and math.abs(side) < 3.45 then n = n + 1 end
+        end
+    end
+    return bad == "" and n == 0, bad .. " trees " .. n
+end)
 act(function() log("DONE") end)
 
 local i, t = 1, 0.0
