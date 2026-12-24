@@ -154,6 +154,10 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/models/wood_cradle.glb, wood_trunk_thrown.glb, wood_yard_ring.glb | Modelled by script in this repo (`tools/blender/harvester_props.py`) | our own work (CC0) |
 | assets/models/wood_* (GLB: firs, beech, dead tree, sapling, fern, bramble, grass, litter, rocks, stump, log, root plate; levels `_l1`, `_far`), assets/textures/pbr/pbr_wood_leaves, _far, _bark_*, _props_* | Generated in this repo by `tools/blender/build_wood.py` (modelled and rendered by script); bark graded from pbr_bark and rocks from pbr_rock (ambientCG, CC0) | our own work (CC0) |
 | assets/models/wood_hall*, wood furniture, wood_lamp*, wood_fuse, wood_gate*, wood_mill, wood_deck, wood_flume, wood_glasshouse*, wood_potting, wood_soil, wood_mast, wood_boot, wood_lookout, wood_basket, wood_ballast, wood_fallen (GLB: the places of the Hollow Wood), assets/textures/pbr/pbr_wp_brick.jpg | Generated in this repo by `tools/blender/build_wood_places.py` (modelled by script; lettering in Blender's built-in font; surfaces from the material library) | our own work (CC0) |
+| assets/models/spark.glb (SPARK: body, eye, lids, fins, hooks) | Generated in this repo by `tools/blender/build_spark.py` (project-authored, no outside assets) | n/a | CC0 | 2026-12-24 | n/a | Yes |
+| assets/sounds/spark_*.wav (ten sounds: SPARK's voice) | Generated in this repo by `tools/gen_spark.py` (synthesised, no samples used) | n/a | CC0 | 2026-12-24 | n/a | Yes |
+| assets/models/bay_*.glb (lever, cut line, repair frame, locker, rack of limbs, hanging cable) | Generated in this repo by `tools/blender/build_bay.py` (project-authored, no outside assets) | n/a | CC0 | 2026-12-24 | n/a | Yes |
+| assets/models/unit_p_*.glb (nineteen loose parts of a dead body) | Generated in this repo by `tools/blender/build_deaths.py --parts` (project-authored, no outside assets) | n/a | CC0 | 2026-12-24 | n/a | Yes |
 
 Licences to avoid:
 - CC-BY-NC, CC-BY-ND, "free for personal use", and "non-commercial only". These block later release or sale.

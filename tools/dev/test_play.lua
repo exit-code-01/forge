@@ -1,6 +1,6 @@
 -- tools/dev/test_play.lua - a robot that plays the whole Vault the way a player does (ADR-049): it walks, looks,
 -- clicks and presses keys, nothing is put anywhere for it. PLAY_VIEW ("first" | "third") says through which eyes.
--- gate.sh runs it twice (suites play1, play3). One line "T> PASS" per thing achieved, then "T> DONE".
+-- gate.sh runs it four times (suites play1, play3: the Vault; out1, out3 with PLAY_SET = "out": valley and dam). One line "T> PASS" per thing achieved, then "T> DONE".
 local VIEW = PLAY_VIEW or "third"
 local function log(s) forge.log("T> " .. s) end
 local dt = 0.016
@@ -263,10 +263,12 @@ ROOMS[17] = function()
     grab("Prism 17")
     chk("room 17: the prism turns the beam", sure("Prism 17", vec3(-6.0, 0.3, -170.0), function() return within(3, function() return VAULT.state.circuit == true end) end))
     grab("Crate R17")
-    walk(-4.2, -165.1)
+    walk(-3.6, -166.4)
     throw(vec3(-7.8, 1.0, -165.1), 0.5, 0.1)
     chk("room 17: the glass breaks", within(1.5, function() return not forge.scene.exists("Glass 17") end))
-    grab("Battery 17", vec3(1, 0, 0))
+    walk(-5.4, -166.6, { limit = 6 }) -- (round the tube by the door)
+    grab("Battery 17", vec3(1, 0, -0.35))
+    walk(-5.4, -166.8, { limit = 5 })
     walk(0.6, -168.0, { limit = 8 })
     send(vec3(1.0, 0.1, -174.5))
     within(4, function() return VAULT.drone.station and (pos("Drone") - VAULT.drone.station):length() < 0.4 end)
@@ -275,15 +277,129 @@ ROOMS[17] = function()
     chk("room 17: the last door opens", within(2, open(17)))
 end
 
+-- ---- out in the open: the same hands at the valley's and the dam's tasks. One is set down before each (the ways
+-- between them are long, and test_ground.lua walks them); from there on nothing is put anywhere.
+local OUT = {}
+local function from(cp, x, y, z, y0)
+    if VAULT.cp() ~= cp then DBG.resume(cp) wait(0.6) end
+    if forge.player.holding() then forge.player.drop() end
+    forge.player.teleport(vec3(x, y, z))
+    forge.view.set(VIEW)
+    yaw, pitch = y0 or 0, 0
+    forge.player.set_yaw(yaw, 0)
+    wait(0.8)
+end
+OUT[1] = function() -- the valley
+    local C = SURFACE.CP
+    from(C.arrival, 394.5, 1.0, 15.4)
+    aim(vec3(394.5, 1.3, 13.0), 0.5) key(E)
+    chk("valley: one talks to Wren", within(1, function() return SURFACE.mem().talk ~= nil end))
+    from(C.ravine, 386.0, 7.0, -28.0, -90)
+    send(vec3(359.8, 4.75, -30.2))
+    chk("valley: SPARK lets the bridge out", within(9, function() return pos("Srf Bridge").x > 371.9 end))
+    from(C.ravine, 360.6, 1.0, -34.6)
+    chk("valley: the first cell is in one's hand", grab("Cell A"))
+    from(C.ledge, 431.0, 5.4, -26.0)
+    for _ = 1, 3 do
+        if VAULT.state.bells.bS ~= true and grab("Crate S2") then
+            walk(431.0, -27.4, { limit = 4 })
+            throw(vec3(431.0, 5.9, -43.2), 1.8, 1.6)
+            within(2, function() return VAULT.state.bells.bS == true end)
+            if VAULT.state.bells.bS ~= true then wait(4) end
+        end
+    end
+    chk("valley: the cliff bell rings", VAULT.state.bells.bS == true)
+    wait(1.2)
+    from(C.ledge, 437.0, 5.4, -23.6, 90)
+    chk("valley: the second cell is in one's hand", grab("Cell B", vec3(-1, 0, 0)))
+    from(C.belt, 419.6, 3.6, 17.4, 90)
+    send(vec3(425.4, 0.2, 16.4))
+    within(4, function() return VAULT.drone.station and (pos("Drone") - VAULT.drone.station):length() < 0.5 end)
+    walk(417.0, 18.0, { near = 0.25 })
+    chk("valley: SPARK catches the third from the belt", within(16, function() return VAULT.state.sockets.s_cr == true end))
+    chk("valley: and hands it over", grab("Cell C", vec3(-1, 0, 0)))
+    from(C.relay, 404.2, 1.0, 14.6)
+    forge.scene.setPosition("Cell C", vec3(403.0, 0.5, 14.0)) -- (carried here)
+    wait(0.5)
+    grab("Cell C")
+    walk(404.2, 13.4, { limit = 4 })
+    put("Cell C", vec3(404.2, 1.3, 11.2))
+    chk("valley: it sits in the bench", within(2, function() return VAULT.state.sockets.s_j1 or VAULT.state.sockets.s_j2 or VAULT.state.sockets.s_j3 end))
+    from(C.relay, 391.3, 1.0, 14.4)
+    if TRADE.built then
+        walk(TRADE.AT.x + 1.6, TRADE.AT.z + 0.6, { limit = 4 })
+        aim(TRADE.AT + vec3(0, 0.9, 0), 0.4)
+        chk("valley: Wren's bench can be used", Interact.cur ~= nil and Interact.cur.id == "valley_bench", Interact.cur and Interact.cur.id)
+    end
+end
+OUT[2] = function() -- the dam
+    local C = SPILLWAY.CP
+    from(C.c, 800.0, 1.9, 0.6)
+    for i, x in ipairs({ -1.6, 1.6, -1.6 }) do
+        for _ = 1, 2 do if VAULT.state.bells["bD" .. i] ~= true and grab("Spl Crate C" .. i) then
+            walk(800.0 + x * 0.4, -3.2, { limit = 4 })
+            local b = VAULT.bells
+            for _, q in ipairs(b) do
+                if q.id == "bD" .. i then throw(q.center, 0.75, 0.55 + 0.25 * i) end
+            end
+            within(2.5, function() return VAULT.state.bells["bD" .. i] == true end)
+        end end
+    end
+    chk("dam: thrown crates bring all docks down", VAULT.state.bells.bD1 and VAULT.state.bells.bD2 and VAULT.state.bells.bD3, tostring(VAULT.state.bells.bD1) .. " " .. tostring(VAULT.state.bells.bD2) .. " " .. tostring(VAULT.state.bells.bD3))
+    from(C.w, 768.0, 1.9, -0.6)
+    local on = 0
+    for i = 1, 3 do
+        if grab("Spl Crate W" .. i) and put("Spl Crate W" .. i, vec3(771.0 + (i - 2) * 0.62, 1.1, -2.0)) then on = on + 1 end
+    end
+    chk("dam: three crates open the sluice", within(3, function() return SPILLWAY.mem().sl.latched == true end), on)
+    from(C.crest, 784.6, 9.9, -30.4)
+    chk("dam: the cell from the hoist is in one's hand", grab("Spl Hoist Cell"))
+    walk(770.4, -30.4, { limit = 9 })
+    put("Spl Hoist Cell", CAPSULE.SEAT)
+    chk("dam: it holds the lock's line live", within(2, function() return VAULT.state.sockets.s_lock == true end))
+    walk(769.6, -30.2, { limit = 4 })
+    for _ = 1, 2 do
+        aim(vec3(CAPSULE.LOCK.x + 0.1, CAPSULE.LOCK.y + 0.75, CAPSULE.LOCK.z), 0.6)
+        key(F)
+        within(8, function() return VAULT.drone.station == nil and not CAPSULE_MEM.hurt end)
+        wait(0.6)
+    end
+    chk("dam: SPARK breaks the lock, sent in twice", within(3, function() return CAPSULE.free("dam_crest") end))
+    from(C.crest, 816.4, 9.9, -31.0)
+    aim(CAPSULE.CASE + vec3(0, 0.5, 0), 0.4) key(E) wait(2.4)
+    chk("dam: the case gives plan and coil", PACK.mem().plans.strider == true)
+    PACK.mem().have = { scrap = 6, wire = 4, glass = 1 }
+    BOOK.opened("dam_crest") BOOK.act("use", "strider")
+    wait(1) within(12, function() return not CINEMA.active end)
+    from(C.crest, 812.0, 9.9, -31.0, 90)
+    local t, burst = 0.0, false
+    while t < 4.5 and P().x < 834 and not CINEMA.active do
+        turn(vec3(840, 10.2, -31.0), 0.3)
+        local jump = P().x > CAPSULE.GAP.a - 1.0
+        if P().x > CAPSULE.GAP.a + 2.4 and not burst then burst = true forge.dev.key(67, true) end
+        forge.player.drive(vec3(1, 0, 0), jump, true)
+        t = t + frame()
+    end
+    forge.dev.key(67, false)
+    chk("dam: jump and burst carry one over the gap", P().x > CAPSULE.GAP.b and P().y > 9.2, string.format("%.1f %.1f", P().x, P().y))
+end
+
 local function run()
     wait(1.0)
     VOICE.say = function() return false end -- (nobody waits for words here)
     SPARK_MEM.met = true
     for _, r in ipairs({ 0, 2, 4, 5, 8, 11, 12, 13, 14, 15, 16, 17 }) do
-        if not PLAY_ONLY or PLAY_ONLY[r] then
+        if not PLAY_ONLY and PLAY_SET ~= "out" or PLAY_ONLY and PLAY_ONLY[r] then
             log("NOTE room " .. r)
             local ok, err = pcall(ROOMS[r])
             if not ok then chk("room " .. r .. " without an error", false, err) end
+        end
+    end
+    for i = 1, 2 do
+        if not PLAY_ONLY and PLAY_SET == "out" or PLAY_ONLY and PLAY_ONLY["out" .. i] then
+            log("NOTE out " .. i)
+            local ok, err = pcall(OUT[i])
+            if not ok then chk("out " .. i .. " without an error", false, err) end
         end
     end
     log("DONE")

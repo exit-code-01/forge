@@ -2889,9 +2889,10 @@ int main() {
                                 a->animator.stow(a->animator.node(part), !sight.third);
                             }
                             if (!sight.third) {
-                                const float down = std::clamp(-pp / 1.2f, 0.0f, 1.0f);
+                                // (further back the steeper one looks: else the chest hides the legs)
+                                const float down = std::clamp(-pp / 1.3f, 0.0f, 1.0f);
                                 ut.position -= glm::vec3(std::sin(py), 0.0f, -std::cos(py)) *
-                                               (0.16f + 0.10f * down);
+                                               (0.14f + 0.25f * down * std::sqrt(down));
                                 ut.position.y -= player.landDip;
                             }
                         }
@@ -4447,7 +4448,7 @@ int main() {
                     const bool own = e == unitEntity && !sight.third;
                     look.castsShadow = mr.castsShadow && !own;
                     if (e == aimEntity) {
-                        look.highlight = {0.30f, 0.19f, 0.05f}; // "the glove will grab"
+                        look.highlight = {0.13f, 0.082f, 0.02f}; // "the glove will grab"
                     }
                     // Moved since the last frame, if it was drawn in that one.
                     const bool drawnBefore = mr.lastDrawn + 1 == frameNumber;

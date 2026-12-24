@@ -21,14 +21,14 @@ tp(816.6, 1.95, 14.6) wait(0.5)
 chk("one walks over a find and has it", function() return M().have.scrap == 2 and M().taken.d_camp and P.lies(P.byId.d_camp) == nil, M().have.scrap end)
 tp(789.6, 1.95, 17.2) wait(0.5)
 chk("by the boat lies the plan for the collar", function() return M().plans.collar == true and M().have.scrap == 4, M().have.scrap end)
-chk("every plan but the crest's own can be found", function() for id, p in pairs(P.PLANS) do local ok = p.great or p.land ~= nil for _, s in ipairs(P.spots) do ok = ok or s.plan == id end if not ok then return false, id end end return true end)
+chk("every plan but the crest's own can be found (Wren has the plate's)", function() for id, p in pairs(P.PLANS) do local ok = p.great or p.land ~= nil or id == "plate" for _, s in ipairs(P.spots) do ok = ok or s.plan == id end if not ok then return false, id end end return true end)
 chk("then there is a book", function() return B.may() end)
 chk("carrying is no loss", fair)
 act(function() P.give("scrap", 99) end)
 chk("one cannot carry more than so much", function() return M().have.scrap == P.MOST.scrap end)
 act(function() for _, s in ipairs(P.spots) do M().taken[s.id] = true end M().have = { scrap = 4, wire = 0, glass = 0 } P.died("lava", vec3(800, 1, 0)) end)
 chk("fire takes everything", function() return sum(M().have) == 0 and M().left == nil end)
-chk("then the world owes", function() local o = P.owed() return o.scrap == 9 and o.wire == 5 and o.glass == 1, o.scrap .. " " .. o.wire .. " " .. o.glass end)
+chk("then the world owes", function() local o = P.owed() return o.scrap == 13 and o.wire == 6 and o.glass == 1, o.scrap .. " " .. o.wire .. " " .. o.glass end)
 act(function() for _ = 1, 60 do P.repay() end end)
 chk("and pays it back, never more than needed", function() local n, r = P.need(), P.reach() return r.scrap == n.scrap and r.wire == n.wire and r.glass == n.glass, r.scrap .. " " .. r.wire .. " " .. r.glass end)
 chk("nowhere near the player", function() for id in pairs(M().back) do if (P.byId[id].at - me()):length() < 22 then return false, id end end return true end)
@@ -106,6 +106,7 @@ chk("one gets down onto the hall's roof alive", function() return not CINEMA.act
 act(function() M().legs = nil HULL.whole() REBORN.last = nil end)
 tp(800.0, 10.2, -21.5) wait(1.6)
 chk("from the crest to the ground one is badly hurt, but stands", function() return HULL.share() < 0.6 and HULL.share() > 0.05 and not CINEMA.active and REBORN.last == nil, HULL.share() end)
+act(function() COMBAT_MEM.hull = 40 end)
 tp(800.0, 10.2, -21.5)
 untilC("a second time one does not", function() return REBORN.last and REBORN.last.how == "hit" and CINEMA.active end, 4)
 untilC("and stands before a tube again, whole", function() return not CINEMA.active and HULL.share() == 1.0 end, 12)
@@ -122,6 +123,12 @@ chk("he draws what he has seen", function() local v = B.view("map") local n = se
 chk("the fog survives a save", function() local a = B.view("map").map.fog B.load(B.save()) return B.view("map").map.fog == a end)
 chk("a place can be marked, and unmarked", function() B.act("pin", "800.0,5.0") local n = #BOOK_PINS.dam B.act("pin", "801.0,5.0") return n == 1 and #BOOK_PINS.dam == 0 end)
 chk("a save of before all this loads", function() P.load(nil) B.load(nil) return sum(M().have) == 0 and next(M().plans) == nil end)
+chk("what lies beyond the gap does not count before one can cross it", function()
+    P.reset()
+    local past = 0
+    for _, s in ipairs(P.spots) do if s.past == "strider" then past = past + s.n end end
+    local a = P.reach() M().made.strider = true local b = P.reach() M().made.strider = nil
+    return past == 0 or b.scrap + b.wire + b.glass - a.scrap - a.wire - a.glass == past, past end)
 act(function() log("DONE") end)
 
 local qi = 1

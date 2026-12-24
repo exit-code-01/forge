@@ -336,6 +336,21 @@ local function notice(dt, p)
 end
 function drone_busy() local d = VAULT.drone return d.station ~= nil or d.parkedAt ~= nil or d.carrying ~= nil end
 
+-- From behind one looks past the body's shoulder: he keeps out of that way, and does not hang before the lens.
+local function aside(to)
+    if not ctx.third then return to end
+    local _, l = forge.player.look()
+    local cam = ctx.p + ctx.r * 0.45 + vec3(0, 0.74, 0) - l * 3.1
+    local v = to - cam
+    local along = v.x * l.x + v.y * l.y + v.z * l.z
+    if along < -0.3 or along > 4.2 then return to end
+    local off = v - l * along
+    local far, least = off:length(), along < 1.6 and 1.15 or 0.62
+    if far >= least then return to end
+    local out = far > 0.05 and off * (1 / far) or ctx.r * -1
+    if out.x * ctx.r.x + out.z * ctx.r.z > 0 and along < 3.0 then out = ctx.r * -1 end -- (to the side one does not aim over)
+    return cam + l * along + out * least
+end
 local mood = "calm"
 function S.want(dt, p, at) -- (called while he is free)
     local l = forge.player.look() and select(2, forge.player.look()) or vec3(0, 0, -1)
@@ -351,14 +366,14 @@ function S.want(dt, p, at) -- (called while he is free)
             if where then
                 mood = m or "calm"
                 o = o or {}
-                return { at = where, look = look, keen = o.keen or 22, roll = o.roll or 0, spin = o.spin or 0, act = act.id }
+                return { at = act.rank < 6 and aside(where) or where, look = look, keen = o.keen or 22, roll = o.roll or 0, spin = o.spin or 0, act = act.id }
             end
         end
         act = nil
     end
     mood = "calm"
     local to = home()
-    return { at = free(to), look = ctx.fast > 1.5 and ahead(6) or ahead(3) + ctx.r * 0.5, keen = 24, roll = 0, spin = 0, act = "home" }
+    return { at = aside(free(to)), look = ctx.fast > 1.5 and ahead(6) or ahead(3) + ctx.r * 0.5, keen = 24, roll = 0, spin = 0, act = "home" }
 end
 
 -- ---- his face: degrees of lids and fins, eased; he blinks ------------------------------------------------

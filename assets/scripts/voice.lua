@@ -112,6 +112,10 @@ function V.guide(s)
         local first = g.at == nil
         g = { at = s.at, t = 0.0, step = 0, mark = s.mark, solved = s.solved, still = 0.0, last = s.place }
         V.hintShown = nil
+        for i = #waiting, 1, -1 do -- what was still to be said about the room before is said no more
+            local room = waiting[i].id:match("^(r%d+)%.")
+            if room and room ~= s.at and waiting[i].id ~= "r1.in" then table.remove(waiting, i) end
+        end
         if not s.solved then V.say(s.at .. ".in", { p = 2, once = true, after = first and 1.2 or 0.7 }) end
         return
     end
