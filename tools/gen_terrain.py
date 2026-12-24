@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates the Surface's valley as ONE piece of rock: assets/models/srf_terr_*.glb.
 
-Run:   python tools/gen_terrain.py [--vox 0.5] [--fast]     (numpy, scipy, scikit-image; Blender for the
+Run:   python tools/gen_terrain.py [--vox 0.5] [--fast] [--rim]     (numpy, scipy, scikit-image; Blender for the
        triangle reduction: $BLENDER, default D:/blender/blender.exe)
 Then:  python tools/gen_grass.py        (turf edges and grass read the new meshes)
 
@@ -772,8 +772,9 @@ def rim(F, axes, vox):
     B = F.copy()
     B[np.ix_((xs > 395.6) & (xs < 404.4), ys < 5.0, (zs > 31.6) & (zs < 41.4))] = -1  # the head-house
     seeds = ((400, 25), (382, -22), (360, -20), (431, -26), (417, 18), (438, 25), (359.8, -30.2))
-    ravine = lambda x, y, z: y < -0.8 or 361 < x < 385 and abs(z) > 40  # (one falls in there, and the wall goes on down)
-    gen_rim.rim(F, B, axes, vox, limit(X, Z), np.full_like(X, -0.75), seeds, seeds, skip=ravine,
+    # nothing before the bell (things are thrown at it), nor where the ravine goes on through the wall: one falls in there
+    out = lambda x, y, z: 425 < x < 437 and z < -40 or y < -0.8 or 361 < x < 385 and abs(z) > 47
+    gen_rim.rim(F, B, axes, vox, limit(X, Z), np.full_like(X, -0.75), seeds, seeds, skip=out,
                 path=os.path.join(ROOT, "assets", "scripts", "surface_rim.lua"), var="SURFACE_RIM", by="tools/gen_terrain.py", what="valley")
 
 
@@ -787,6 +788,8 @@ def main():
     m = build_maps()
     F, axes = sample_grid(m, vox)
     print("grid", F.shape)
+    if "--rim" in sys.argv:  # only the colliders round it
+        return rim(F, axes, vox)
     v, f, _, _ = measure.marching_cubes(F, 0.0, spacing=(vox,) * 3, gradient_direction="ascent")
     v = v.astype(np.float64) + [axes[0][0], axes[1][0], axes[2][0]]
     f = f.astype(np.int64)

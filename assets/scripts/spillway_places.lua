@@ -16,7 +16,7 @@ P.LIST = {
     { "spl_cache", 839.6, 30.9, 1.4, -118, true },     -- behind the container
     { "spl_rod", 786.7, -13.2, 5.7, 84, true },        -- on the rock beside the gorge, over the race
     { "spl_lineman", 861.6, -24.4, 9.2, 200, true },   -- the next pole of the line, past the broken crest
-    { "spl_trolley", 781.4, -30.7, 9.0, 14, true },    -- on the crest, in the way
+    { "spl_trolley", 781.6, -32.8, 9.0, 14, true },    -- on the crest, in the way
     { "spl_chest", 815.2, -32.9, 9.0, 6, true },       -- beside the case
 }
 

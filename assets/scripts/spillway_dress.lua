@@ -135,8 +135,10 @@ function SPILLWAY_DRESS(K)
 
     SPILLWAY_CAMP.build(put)
     SPILLWAY_PLACES.build(put)
-    -- from the skylight a jump clears the roof's fence: this stands in its bars and the wire on top
-    forge.scene.spawn("Dress Col spl roof fence", vec3(839.74, 10.6, -17.3), vec3(0.001, 0.001, 0.001), vec3(0.05, 3.2, 11.1), "metal", false)
+    -- from the skylight a jump clears the bars of the roof's fence: these stand in them and in the wire on top
+    for i, f in ipairs({ { 840.10, -17.0, 0.35, 11.9 }, { 835.60, -27.75, 4.25, 0.05 }, { 831.35, -28.45, 0.05, 0.75 } }) do
+        forge.scene.spawn("Dress Col spl roof fence " .. i, vec3(f[1], 10.6, f[2]), vec3(0.001, 0.001, 0.001), vec3(f[3], 3.2, f[4]), "metal", false)
+    end
 
     -- ---- the plaza: a salvage yard left by the caravan's last crew
     put("srf_container", 834.6, GY, 27.4, 8, 1.0, { 0.88, 1.4, 1.75, 1.4 })

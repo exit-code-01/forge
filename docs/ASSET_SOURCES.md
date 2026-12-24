@@ -131,6 +131,7 @@ Keep as `docs/ASSET_LEDGER.md`. Fill in for every file committed, even CC0 ones.
 | assets/models/cable_sheath, cable_fibres, cable_rings, cable_inlay, cable_end (GLB: the data cable of the ride to the next body) | Modelled in this repo by `tools/blender/build_cable.py` | our own work (CC0) |
 | assets/models/kit_shaft_cell, kit_shaft_walk, kit_shaft_eye, spark_mark (GLB) | Modelled in this repo by `tools/blender/build_outdoor.py` | our own work (CC0) |
 | assets/models/spl_tube_shed.glb (the boarded-up tubes at the dam) | Modelled in this repo by `tools/blender/build_dam_story.py` | our own work (CC0) |
+| assets/models/spl_lookout.glb, spl_skiff.glb, spl_handcart.glb, spl_lineman.glb, spl_shelter.glb, spl_rod.glb, spl_cache.glb, spl_trolley.glb, spl_chest.glb, spl_fence_a.glb, spl_fence_b.glb (small places off the path at the dam and in the valley) | Modelled in this repo by `tools/blender/build_dam_places.py` | our own work (CC0) |
 | assets/models/kit_unit.glb (the spare body in the tubes) | The first version of the robot from `tools/gen_wren.py`, restored as `tools/gen_unit.py` | our own work (CC0) |
 | assets/models/unit_dies.glb (the same body dying: cut into shards, clips Hit / HitFlat / Shatter / Melt / Short / Scorch) | Generated in this repo by `tools/blender/build_deaths.py` from `tools/gen_unit.py` | our own work (CC0) |
 | assets/models/smoke_puff.glb, assets/textures/pbr/pbr_smoke_puff.png | Simulated and rendered in Blender by `tools/blender/sim_smoke.py`, packed by `tools/pack_smoke.py` | our own work (CC0) |

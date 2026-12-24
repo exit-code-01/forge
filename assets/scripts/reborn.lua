@@ -419,7 +419,7 @@ function R.die(how, from, to, tube, level, o)
                 local k = (t - dies) / rides
                 glitch = 0.55 * (1 - ease(k / 0.10)) + 0.35 * ease((k - 0.95) / 0.05)
                 if CABLE then CABLE.frame(k, free and "blue" or "amber", dt) else forge.hud.set_lids(0) end
-                local things = facts.lost and (facts.fate == "gone" and "WHAT IT CARRIED   LOST" or "WHAT IT CARRIED   LEFT WHERE IT FELL") or ""
+                local things = facts.lost and (facts.fate == "gone" and "WHAT IT CARRIED   LOST" or "WHAT IT CARRIED   LEFT BEHIND") or ""
                 forge.hud.set_console(k < 0.85 and { "BODY " .. bodies .. "   LOST", k > 0.22 and "MIND   IN THE LINE" or "", k > 0.40 and things or "" } or {})
             else
                 if riding then

@@ -71,9 +71,11 @@ void ChaseCamera::update(const ChaseInput& in, forge::Camera& camera) {
         // stand IN something.
         const glm::vec3 at = shoulder - look * m_length;
         const auto inside = m_physics.sphereCast(at, up, kBall * 0.8f, 0.01f);
+        // Right before the lens even a thin post is all one sees: past it at once.
+        const bool covers = m_length - room < 0.9f;
         m_blocked += dt;
-        if (inside || m_blocked > 0.16f) {
-            m_length += (room - m_length) * (inside ? 1.0f : toward(0.03f, dt));
+        if (inside || covers || m_blocked > 0.16f) {
+            m_length += (room - m_length) * (inside || covers ? 1.0f : toward(0.03f, dt));
         }
     } else {
         m_blocked = 0.0f;

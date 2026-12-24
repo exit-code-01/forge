@@ -11,6 +11,7 @@ from scipy import ndimage
 
 BEFORE = 0.12  # metres before the rock
 OVER = 9.0     # above the highest place near by
+CHINK = 4.0    # metres
 WIDE = 0.55    # nothing narrower than twice this is kept open
 
 
@@ -77,6 +78,7 @@ def rim(G, B, axes, vox, limit, wet, seeds, wanted, skip, path, var, by, what):
     for c in measure.find_contours(line, 0.5):
         c = measure.approximate_polygon(c, 0.10 / (vox * sx))
         c = np.stack([xs[0] + c[:, 0] * sx * vox, zs[0] + c[:, 1] * sz * vox], 1)
+        run = []  # along this edge: (a box, how long it is, is there rock at body height?)
         for a, b in zip(c, c[1:]):
             d = b - a
             length = float(np.hypot(*d))
@@ -91,13 +93,23 @@ def rim(G, B, axes, vox, limit, wet, seeds, wanted, skip, path, var, by, what):
                 y = pick(foot, mid)
                 if skip(mid[0], y, mid[1]):
                     continue
-                if min(rock(mid + out * e, y + u) for e in (0.3, 0.7) for u in (0.6, 1.1, 1.7)) > 0.05:
-                    gaps.append((round(float(mid[0]), 1), round(y, 1), round(float(mid[1]), 1)))
-                    continue
+                solid = min(rock(mid + out * e, y + u) for e in (0.3, 0.7) for u in (0.6, 1.1, 1.7)) <= 0.05
                 y0, y1 = pick(low, mid), pick(high, mid)
                 y0, y1 = min(y0, y) - 1.6, max(y1, y) + OVER
                 q = mid + out * 0.15
-                rows.append((q[0], (y0 + y1) / 2, q[1], length / n / 2 + 0.05, (y1 - y0) / 2, 0.15, np.degrees(np.arctan2(-d[1], d[0]))))
+                box = (q[0], (y0 + y1) / 2, q[1], length / n / 2 + 0.05, (y1 - y0) / 2, 0.15, np.degrees(np.arctan2(-d[1], d[0])))
+                run.append((box, length / n, solid, (round(float(mid[0]), 1), round(y, 1), round(float(mid[1]), 1))))
+        i = 0
+        while i < len(run):  # a chink between two rocks is closed as well, a wide place is not
+            j = i
+            while j < len(run) and run[j][2] == run[i][2]:
+                j += 1
+            part = run[i:j]
+            if run[i][2] or 0 < i and j < len(run) and sum(p[1] for p in part) < CHINK:
+                rows += [p[0] for p in part]
+            else:
+                gaps += [p[3] for p in part]
+            i = j
     with open(path, "w", newline="\n") as o:
         o.write(f"-- Written by {by} (tools/gen_rim.py), do not edit: upright colliders a hand's breadth before the rock,\n"
                 f"-- round every place one may stand. The rock's beds are ledges; without these a jump climbs out of the {what}.\n"

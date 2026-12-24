@@ -788,9 +788,12 @@ end
 
 -- What lies about in the valley (pack.lua)
 PACK_SPOTS = PACK_SPOTS or {}
-for _, q in ipairs({ { "v_tent", "scrap", 1, 392.7, 0.0, 14.6 }, { "v_ledge", "wire", 1, 424.0, 4.5, -20.6 }, { "v_mesa", "scrap", 2, 361.2, 4.5, -32.0 },
-                     { "v_shed", "wire", 1, 398.0, 0.0, -26.4 }, { "v_terr", "scrap", 1, 416.6, 2.5, 25.8 }, { "v_shelf", "wire", 1, 438.4, 6.0, 29.4 },
-                     { "v_e1", nil, 0, 401.6, 0.0, 14.2 }, { "v_e2", nil, 0, 383.0, 0.0, -21.0 }, { "v_e3", nil, 0, 412.0, 0.0, -13.0 } }) do
+for _, q in ipairs({ { "v_tent", "scrap", 1, 392.7, 0.0, 14.6 }, { "v_ledge", "wire", 1, 424.0, 4.5, -20.6 }, { "v_bank", "scrap", 2, 357.4, 0.3, -40.6 },
+                     { "v_shed", "wire", 1, 398.0, 0.0, -26.4 }, { "v_terr", "scrap", 1, 416.6, 2.5, 25.8 }, { "v_corner", "wire", 1, 441.6, 0.3, 37.6 },
+                     { "v_e1", nil, 0, 401.6, 0.0, 14.2 }, { "v_e2", nil, 0, 383.0, 0.0, -21.0 }, { "v_e3", nil, 0, 412.0, 0.4, -13.0 },
+                     -- small places off the path (surface_dress.lua)
+                     { "v_cleft", "glass", 1, 397.9, 3.2, -42.6 }, { "v_cart", "scrap", 2, 438.6, 0.8, 35.0 }, { "v_seat", "wire", 1, 364.6, 0.2, 30.2 },
+                     { "v_cache", "scrap", 1, 438.6, 1.5, -6.8 }, { "v_cache2", "wire", 1, 439.6, 0.9, -10.4 }, { "v_chest", "scrap", 2, 357.4, 0.3, 8.0 } }) do
     PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "valley", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]) }
 end
 

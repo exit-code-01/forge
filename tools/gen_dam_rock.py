@@ -2,7 +2,7 @@
 """Generates the Spillway's canyon as ONE piece of rock: assets/models/spl_terr_*.glb, and what grows on
 it: assets/scripts/spillway_green.lua.
 
-Run:   python tools/gen_dam_rock.py [--fast]      (numpy, scipy, scikit-image; Blender for the reduction)
+Run:   python tools/gen_dam_rock.py [--fast] [--rim]      (numpy, scipy, scikit-image; Blender for the reduction)
 
 Same method, noise and rock beds as the valley (tools/gen_terrain.py, which this file imports): the canyon is
 a function F(x, y, z), negative in rock; marching cubes takes its zero surface, Blender thins it out and the
@@ -593,6 +593,9 @@ def main():
     fast = "--fast" in sys.argv
     m = build_maps()
     vox = 1.0 if fast else 0.5
+    if "--rim" in sys.argv:  # only the colliders round it
+        F, axes = sample(m, NEAR, vox)
+        return rim(F, axes, vox)
     v, f, kind, F, axes = build(m, NEAR, vox, 14000 if fast else 46000, crop_near)
     good = check(v, f, F, axes, vox)
     rim(F, axes, vox)

@@ -220,11 +220,12 @@ def cache():  # three boxes under a tarpaulin that has slipped off one of them
     def tarp(u, v):
         x, y = -1.30 + 2.02 * u, -0.72 + 1.80 * v
         z = 0.02
-        for cx, cy, hx, hy, top in ((-0.55, 0.15, 0.40, 0.40, 0.76), (0.28, 0.22, 0.40, 0.40, 0.76), (-0.18, 0.20, 0.32, 0.32, 1.32)):
-            out = math.hypot(max(abs(x - cx) - hx, 0), max(abs(y - cy) - hy, 0))
-            z = max(z, top * max(0.0, 1 - out / (0.20 + 0.10 * top)) ** 0.8)
+        for cx, cy, hx, hy, top in ((-0.55, 0.15, 0.43, 0.43, 0.79), (0.28, 0.22, 0.43, 0.43, 0.79), (-0.18, 0.20, 0.36, 0.36, 1.36)):
+            out = math.hypot(max(abs(x - cx) - hx, 0), max(abs(y - cy) - hy, 0))  # it hangs steep from the edges and spreads at the foot
+            fall = min(out / (0.13 + 0.09 * top), 1.0)
+            z = max(z, top * (1 - fall) ** 0.55 if fall < 0.8 else top * 0.41 * (1 - fall) / 0.2)
         return (x, y, z + 0.02 + 0.018 * math.sin(9 * u + 5 * math.sin(6 * v)) * (1 if z < 0.7 else 0.4))
-    cloth(p, tarp, 40, 36, CANVAS, 0.012)
+    cloth(p, tarp, 42, 38, CANVAS, 0.012)
     for x, y in ((-1.12, -0.42), (-1.15, 0.85), (0.60, -0.46)):
         stone(p, x, y, 0.02, 0.26, 0.22, 0.17, r)
     return p.build()

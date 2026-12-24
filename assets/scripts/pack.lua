@@ -166,6 +166,11 @@ function P.died(how, at)
         forge.log("pack: what was carried is gone")
         return "gone"
     end
+    -- Where nobody gets down to alive it is no use: then it lies where one last stood, at the edge.
+    local deep = DROPS and DROPS.at and DROPS.at(at)
+    if deep and P.safe and (at.y < deep.floor + 7.0 or at.y < P.safe.y - 7.0) and LAND.placeOf(P.safe) == LAND.placeOf(at) then at = P.safe end
+    local _, d = forge.physics.raycast(vec3(at.x, at.y + 0.2, at.z), vec3(0, -1, 0), 4.0)
+    if d then at = vec3(at.x, at.y + 0.2 - d, at.z) end -- (on the ground, not at the height of one's belt)
     m.left = { at = at, land = P.land(), things = things, gear = gear } -- (one body waits: an older one is lost)
     P.showLeft()
     return fate
