@@ -7,7 +7,7 @@ local AMBER, BLUE = vec3(16, 6.4, 0.9), vec3(0.6, 2.4, 7.0)
 local P, LAMP = D.places, D.lamps
 
 local function fresh()
-    return { lamps = {}, felled = {}, parts = {}, talk = {}, got = {}, boot = 0, stones = 0, trunk = false, bag = false, soil = 0, till = 0, gate = false, mast = false, pins = 3, harvester = false, away = false, home = {}, clock = 0.0 }
+    return { lamps = {}, felled = {}, parts = {}, talk = {}, got = {}, boot = 0, stones = 0, trunk = false, bag = false, soil = 0, till = 0, gate = false, mast = false, pins = 3, harvester = false, away = false, home = {}, clock = 0.0, hour = "night" }
 end
 WOOD_MEM = WOOD_MEM and WOOD_MEM.felled and WOOD_MEM or fresh()
 local function M() return WOOD_MEM end
@@ -113,9 +113,9 @@ local function updateGuide(dt, pp)
     if W.dark() < 3 and not m.away and COMBAT.quiet() > 3 then
         local gx, gz = alongRoute(guide.s)
         local d = math.sqrt((gx - pp.x) ^ 2 + (gz - pp.z) ^ 2)
-        if d < 26 then
-            want = 1
-            if d < 10 then guide.s = guide.s + dt * math.max(1.5, 5.2 - d * 0.25) end -- it keeps ahead, and waits
+        if d < 34 then
+            want = d > 6.5 and 1 or 0 -- (never to be caught: near it one sees nothing)
+            if d < 17 then guide.s = guide.s + dt * math.max(1.5, 8.0 - d * 0.36) end -- it keeps ahead, and waits
             if guide.s > ROUTE_LEN then guide.s = LOOP_AT + (guide.s - ROUTE_LEN) guide.rounds = (guide.rounds or 0) + 1 end
             guide.lost = 0
         else
@@ -130,8 +130,9 @@ local function updateGuide(dt, pp)
         local bob = 0.18 * math.sin(m.clock * 1.7) + 0.08 * math.sin(m.clock * 4.1)
         local at = vec3(a.x, a.y + bob, a.z)
         forge.scene.setPosition("Wood Guide", at)
-        forge.scene.setEmissive("Wood Guide", AMBER * (0.42 * guide.shown))
-        forge.render.light("wood_guide", at, AMBER * (0.75 * guide.shown * (0.9 + 0.1 * math.sin(m.clock * 9))), 11)
+        local flame = 0.80 + 0.12 * math.sin(m.clock * 9) + 0.08 * math.sin(m.clock * 23)
+        forge.scene.setEmissive("Wood Guide", AMBER * (0.20 * guide.shown * flame))
+        forge.render.light("wood_guide", at, AMBER * (0.13 * guide.shown * flame), 4.5)
     elseif guide.on then forge.scene.setPosition("Wood Guide", vec3(0, -80, 0)) forge.render.clear_light("wood_guide") end
     guide.on = guide.shown > 0.02
     -- the boot: the first time a warning, the second time a lie
@@ -147,10 +148,12 @@ local function updateGuide(dt, pp)
     elseif flat(pp, P.boot) > 14 then W.atBoot = false end
 end
 
--- ---- SPARK's thread: the way as it really is, for a while ----------------------------------------------------------------
-local TRAIL = 44
-local trail = nil
+-- ---- SPARK knows the way as it really is: asked (G), he flies a little ahead, waits, flies on, and comes back ----------------
+-- No line on the ground: one has to follow him, and he only goes three times before he wants to be asked again.
+local HOPS, AHEAD = 3, 10.0
+local lead = nil
 function W.askWay()
+    if lead or W.coming then return 0 end
     local g = QUESTS and QUESTS.goal() or nil
     local to = g and on(g.x, g.z) or nil
     if not to then -- the nearest lamp that burns, else the gate
@@ -160,43 +163,54 @@ function W.askWay()
     end
     local from = COMBAT.feet()
     local path = forge.nav and forge.nav.ready and forge.nav.path(from, to, 0.4) or nil
-    if not path then path = { from, to } end
-    local pts, left = {}, 0.8
-    for i = 2, #path do
-        local a, b = path[i - 1], path[i]
-        local l = flat(a, b)
-        while left < l and #pts < TRAIL do
-            local k = left / l
-            local x, z = a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k
-            pts[#pts + 1] = on(x, z, 0.75)
-            left = left + 1.7
-        end
-        left = left - l
-        if #pts >= TRAIL then break end
-    end
-    trail = { pts = pts, t = 0.0 }
+    if not path or #path < 2 then path = { from, to } end
+    lead = { path = path, s = 0.0, hop = 0, t = 0.0, long = 0.0 }
+    for i = 2, #path do lead.long = lead.long + flat(path[i - 1], path[i]) end
     M().asked = true
+    if QUESTS then QUESTS.asked = 9.0 end -- (the compass says it too, for as long as he shows it)
+    VOICE.clear(0.3)
     forge.audio.play("assets/sounds/chirp_hint.wav", 0.9)
-    return #pts
+    VAULT.sparkMood("ack", 0.45)
+    return lead.long
 end
-local function updateTrail(dt)
-    if not trail then return end
-    trail.t = trail.t + dt
-    local t = trail.t
-    local lit = 0
-    for i = 1, TRAIL do
-        local p = trail.pts[i]
-        local n = "Wood Trail " .. i
-        local born = i / 11 -- he flies some 19 m a second
-        local k = p and math.min(1, math.max(0, (t - born) * 5)) * math.min(1, math.max(0, 12 - t + i * 0.03)) or 0
-        if k > 0 then
-            forge.scene.setPosition(n, vec3(p.x, p.y + 0.10 * math.sin(t * 2.1 + i * 0.7), p.z))
-            forge.scene.setEmissive(n, BLUE * (k * (0.7 + 0.3 * math.sin(t * 5 - i * 0.8))))
-            if i % 9 == 4 then lit = lit + 1 forge.render.light("wood_trail_" .. lit, p, BLUE * (0.5 * k), 5.5) end
-        else forge.scene.setPosition(n, vec3(0, -80, 0)) end
+local function alongLead(s)
+    for i = 2, #lead.path do
+        local a, b = lead.path[i - 1], lead.path[i]
+        local l = flat(a, b)
+        if s <= l or i == #lead.path then
+            local k = math.min(s / math.max(l, 1e-6), 1)
+            return a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k
+        end
+        s = s - l
     end
-    if t > 14 then for i = 1, 5 do forge.render.clear_light("wood_trail_" .. i) end trail = nil end
 end
+local function updateLead(dt, pp)
+    if not lead then return end
+    local d = VAULT.drone
+    local l = lead
+    l.t = l.t + dt
+    local x, z = alongLead(l.s)
+    local there = math.sqrt((x - pp.x) ^ 2 + (z - pp.z) ^ 2)
+    if l.hop == 0 or there < 4.5 and l.hop < HOPS then
+        l.hop, l.t = l.hop + 1, 0.0
+        l.s = math.min(l.s + (l.hop == 1 and AHEAD or AHEAD - 1.0), l.long)
+        x, z = alongLead(l.s)
+        if l.hop > 1 then forge.audio.play("assets/sounds/chirp_hint.wav", 0.45, 1.15) end
+    elseif l.hop >= HOPS and there < 4.5 or l.t > 9.0 or FOES.fighting() or l.s >= l.long and there < 4.5 then
+        lead = nil
+        if d.lure and d.lure.wood then d.lure = nil end
+        VAULT.sparkMood("happy", 0.6)
+        return
+    end
+    local ax, az = alongLead(math.min(l.s + 4.0, l.long))
+    local waits = l.t > 2.2 -- he looks round for whoever dawdles
+    d.lure = { wood = true, at = vec3(x, y(x, z) + 1.75 + 0.12 * math.sin(l.t * 3), z), look = waits and l.t % 3 < 1.4 and pp or vec3(ax, y(ax, az) + 1.7, az) }
+    if math.random() < dt * 9 then -- what he leaves behind him, for a second
+        local a = forge.scene.getPosition(d.name)
+        forge.fx.burst(vec3(a.x, a.y - 0.15, a.z), 1, vec3(0.5, 1.6, 4.6))
+    end
+end
+W.leading = function() return lead end
 
 -- ---- machines ----------------------------------------------------------------------------------------------------------------
 W.CAMPS = {
@@ -295,7 +309,7 @@ end
 local function onBram()
     local m = M()
     if speaking then return W.next() end
-    if not m.talk.bram then W.talk("bram", { "hb.1", "hb.2", "hb.3" }, function() m.talk.bram = 1 QUESTS.begin("wood_line") end)
+    if not m.talk.bram then W.talk("bram", { "hb.1", "hb.2", "hb.3", "hb.rest" }, function() m.talk.bram = 1 QUESTS.begin("wood_line") end)
     elseif W.lineWhole() and not m.talk.line then W.talk("bram", { "hb.done", "hb.legs1", "hb.legs2" }, function() m.talk.line = true m.home.bram = true PACK.mem().plans.drum = true PACK.mem().hearts.winch = true forge.hud.toast("A plan: DRUM LEGS", 4.0) VOICE.say("h.legs", { p = 2, once = true, after = 3 }) VAULT.autosave() end)
     elseif m.talk.line and not m.talk.page then W.talk("bram", { "hb.page" }, function() m.talk.page = true end)
     else W.talk("bram", { "hb.3" }) end
@@ -357,6 +371,7 @@ end
 local function quests()
     if not QUESTS then return end
     QUESTS.open_lands.wood = true
+    QUESTS.shy.wood = true
     local here0 = QUESTS.here
     QUESTS.here = function() return LAND.id() == "wood" and "wood" or here0() end
     local function lamp(l) return { id = l.id, text = l.name, place = { l.at.x, l.at.z }, known = function() return M().asked or W.dark() > 0 end, done = function() return M().lamps[l.id] == true end } end
@@ -409,8 +424,7 @@ function W.dress()
         put("Wood Fuse " .. l.id, "wood_fuse", f, {}, "srf_junction")
         Interact.add({ id = "fuse_" .. l.id, pos = f + vec3(0, 1.0, 0), radius = 2.4, prompt = "E  Pull the fuse", enabled = function() return LAND.id() == "wood" and not M().lamps[l.id] and not FOES.fighting() end, use = function() W.pull(l.id) end })
     end
-    put("Wood Guide", "end_spark", vec3(0, -80, 0), { shadow = false, size = vec3(0.62, 0.62, 0.62) })
-    for i = 1, TRAIL do put("Wood Trail " .. i, "end_spark", vec3(0, -80, 0), { shadow = false, size = vec3(0.55, 0.55, 0.55) }) end
+    put("Wood Guide", "end_spark", vec3(0, -80, 0), { shadow = false, size = vec3(0.17, 0.17, 0.17) })
     -- the end of the line
     local yaw = 180
     put("Wood Station", "end_station", off(S, 0, 6), { yaw = yaw, collider = "mesh" })
@@ -480,7 +494,7 @@ function W.dress()
     PACK.mem().free.wood = true -- (SPARK has been here before us)
     Interact.add({ id = "capsule_wood", pos = vec3(t.x, t.y + 1.1, t.z), radius = 3.0, body = "Tube wood Solid", prompt = "E  The capsule", enabled = function() return LAND.id() == "wood" end,
         use = function() BOOK.opened("wood") forge.hud.open_book("body") end })
-    Interact.add({ id = "w_chair", pos = off(S, -3.0, -6.9, 0.7), radius = 2.0, prompt = "E  Sit for a while", enabled = function() return LAND.id() == "wood" and forge.scene.exists("Wood Chair") end, use = W.sit })
+    Interact.add({ id = "w_chair", pos = off(S, -3.0, -6.9, 0.7), radius = 2.0, prompt = function() return W.restWord() end, enabled = function() return LAND.id() == "wood" and not speaking and not W.resting() and not FOES.fighting() and forge.scene.exists("Wood Chair") end, use = function() W.sit() end })
     -- finds
     for i, q in ipairs(W.SPOTS) do
         local s = { id = "h_" .. i, land = "wood", kind = q[1], n = q[2], at = on(q[3], q[4], 0.02), plan = q[5] }
@@ -542,21 +556,6 @@ function W.unplug()
     W.knocks = 0.0
     VAULT.autosave()
 end
-function W.sit() -- in the chair by the stove: the light goes, or comes back
-    W.evening = (W.evening or 0) > 0.5 and 0 or 1
-    W.seated = 0.0
-    if W.evening == 1 then W.say(M().home.wren and "hw.music" or "hb.2") end
-end
-local function sitting(dt) -- one looks out of the door for as long as the light takes
-    W.seated = W.seated + dt
-    local c = off(S, -3.0, -6.9, 1.25)
-    local t = W.seated
-    local v = forge.player.velocity()
-    if t > 13 or t > 1.0 and v:length() > 0.8 then W.seated = nil forge.hud.set_bars(0) return end
-    forge.hud.set_bars(math.min(t, 1) * 0.5)
-    forge.camera.shot(vec3(c.x, c.y + 0.02 * math.sin(t * 0.8), c.z + 0.6), vec3(c.x + 2.5 + 0.12 * t, c.y + 0.25, c.z - 9), 58)
-end
-
 -- ---- every frame ----------------------------------------------------------------------------------------------------------------------------------
 function W.update(dt, pp)
     local m = M()
@@ -568,24 +567,23 @@ function W.update(dt, pp)
     if not m.greeted and m.clock > 5 then m.greeted = true VOICE.say("h.in", { p = 2, once = true }) end
     updateGuide(dt, pp)
     if forge.input.pressed("g") and not CINEMA.active then W.askWay() end
-    updateTrail(dt)
+    updateLead(dt, pp)
     updateCamps(dt, pp)
     BOSS.update(dt, pp)
     updateDrops(dt, pp)
     updateTill(dt)
     gestures()
-    if W.seated then sitting(dt) end
     if pp.y - 0.9 < D.water - 1.15 and not CINEMA.active then VAULT.respawn("water", D.water) return end -- the lake is deep
     -- the lamps breathe; the one in the hollow turns
     for _, l in ipairs(W.LAMPS) do
         if not m.lamps[l.id] and flat(pp, l.at) < 120 then
             local k = 0.85 + 0.15 * math.sin(m.clock * 2.2 + l.at.x)
-            forge.render.light("wood_lamp_" .. l.id, l.top, AMBER * (3.2 * k), 30)
+            forge.render.light("wood_lamp_" .. l.id, l.top, AMBER * (1.15 * k), 18)
             if flat(pp, l.at) < 14 then VOICE.say("h.near", { once = true, p = 2 }) end
         end
     end
     forge.render.light("wood_stove", off(S, -4.6, -7.0, 0.8), vec3(7, 3.0, 0.8) * (0.8 + 0.2 * math.sin(m.clock * 7.3)) * (m.talk.bram and 1 or 0.15), 7)
-    local late = W.evening == 1 and 1.6 or 1.0
+    local late = W.dim() and 1.6 or 1.0
     if m.home.wren then forge.render.light("wood_string", off(S, 1, -5.4, 2.8), vec3(5.0, 3.4, 1.6) * late, 9 * late) end
     -- the lake cabin: stones in the basket
     if m.stones < 3 and flat(pp, P.cabin_lake) < 30 then
@@ -658,14 +656,6 @@ function W.resume()
     forge.player.set_yaw(0, 0)
     forge.view.set("third")
 end
-function W.arrive() -- out of the cabin: the picture comes back, and one stands on Bram's platform
-    W.build()
-    forge.player.teleport(off(S, -0.5, -2.6, 1.05)) -- up from the platform, in at the hall's south door
-    forge.player.set_yaw(0, -2)
-    forge.view.set("third")
-    W.fade = 1.0
-    PACK.mem().map = true
-end
 local update = W.update
 function W.update(dt, pp)
     if W.fade then
@@ -694,6 +684,6 @@ function W.load(text)
         elseif WOOD_MEM[k] ~= nil or k == "asked" or k == "greeted" or k == "crossed" then WOOD_MEM[k] = value(v) end
     end
 end
-function W.reset() WOOD_MEM = fresh() speaking, trail = nil, nil guide.s, guide.shown = 6, 0 W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil W.evening, W.seated = 0, nil BOSS.reset() end
+function W.reset() WOOD_MEM = fresh() speaking, lead = nil, nil guide.s, guide.shown = 6, 0 W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil BOSS.reset() end
 W.tube = function(from) return from and flat(from, P.yard) < 40 and REBORN.tubes.wood_gate or REBORN.tubes.wood end
 quests()

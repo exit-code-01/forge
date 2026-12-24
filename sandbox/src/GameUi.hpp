@@ -83,6 +83,12 @@ public:
     void console(ImDrawList* draw, ImVec2 display, const std::vector<std::string>& lines) const;
     // The card before the title; at: 0..1 through its time.
     void nameCard(ImDrawList* draw, ImVec2 display, float at) const;
+    // The mark of a save being written, lower right: a tube with light running round it.
+    // clock: seconds; label: beside it, or "".
+    void savingMark(ImDrawList* draw, ImVec2 centre, float radius, float clock, float alpha,
+                    const std::string& label) const;
+    // The card about that mark; at: 0..1 through its time.
+    void savingCard(ImDrawList* draw, ImVec2 display, float at, float clock) const;
     // Three marks on black, as dark as the game shows them at this brightness (a power).
     void brightnessMarks(float power) const;
     // Every control the player has learnt (their actions, separated by spaces) with its key

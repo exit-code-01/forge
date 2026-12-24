@@ -132,6 +132,8 @@ s.water.1 | 1.00 | They boarded that one up. And still you found it.
 s.water.2 | 1.00 | So it is the little one who carries you now. How long can it?
 s.water.3 | 1.00 | How many bodies did they leave you? I never counted. I should have.
 s.void.1 | 1.00 | I did not push you. I would never push you.
+s.hit.1 | 1.00 | You jumped. I watched you do it.
+s.hit.2 | 1.00 | I know how far down it is. You could have asked me.
 @ KEEPER 0.48
 lift.in | Eleven years. Tell me what you see up there. Tell me everything.
 @ KEEPER 0.52
@@ -158,14 +160,15 @@ d.e | It is dark in there. I left it dark for a reason.
 d.k1 | One. You are good at opening things. That is what worried them.
 d.k2 | You are tired, Seven. I remember everything that you have forgotten.
 d.out | Open the gate, then. I am already on the other side.
-@ KEEPER 0.55
-k.gap | 0.58 | It is broken there. Good. Stay on this side, where I can see you.
-k.plan | 0.52 | Put that down, Seven. That was never meant for you.
-k.lock1 | 0.55 | Leave the capsule alone. Please. You do not know what it keeps out.
-k.lock2 | 1.00 | Get out of my line.
-k.lock3 | 0.50 | Oh, Seven. You have no idea what you have just opened.
-k.legs | 0.52 | Take them off. I am asking you. I have never asked you for anything.
-k.cross | 1.00 | Nobody was supposed to walk on those again.
+# (once it is out, KEEPER has one voice only, at the dam and in the wood: never again the kind one)
+@ KEEPER 1.00
+k.gap | It is broken there. Good. Stay on this side, where I can see you.
+k.plan | Put that down, Seven. That was never meant for you.
+k.lock1 | Leave the capsule alone. Please. You do not know what it keeps out.
+k.lock2 | Get out of my line.
+k.lock3 | Oh, Seven. You have no idea what you have just opened.
+k.legs | Take them off. I am asking you. I have never asked you for anything.
+k.cross | Nobody was supposed to walk on those again.
 @ WREN 0
 w.k1 | That was not the caravan. Something just went out through my tower! Seven... what did we let out?
 w.k2 | It went east, over the old dam. And the caravan is right there. The rail cart has power again. Go!
@@ -199,26 +202,26 @@ b.9 | If it knows your name out there, do not answer.
 e.1 | There you are, Seven.
 e.2 | I have left a light on for you.
 
-# ---- the Hollow Wood. From the lamps KEEPER uses the voice of the first rooms again.
-@ KEEPER 0.05
+# ---- the Hollow Wood. KEEPER says kind words, in the voice it has now.
+@ KEEPER 1.00
 h.in | There you are. I have lit the path for you.
 h.fork | Mind the boot. It hangs just at eye level.
-h.boot2 | 0.06 | There were two boots, Seven. One at each turning.
-h.boot3 | 0.10 | You are tired. That is why it looks the same.
-h.back | 0.10 | That is where he has been. You have it backwards.
-h.away | 0.12 | You are walking away from the light. Why would you do that?
-h.near | 0.12 | This one is old, and it means well. Please leave it burning.
-h.out1 | 0.32 | I could have dimmed it for you. You only had to ask.
-h.out2 | 0.46 | Please. Leave me the last one. I cannot see you in the dark.
-h.out3 | 1.00 | Now I can only see you from up here. Get down, Seven. There is something on that hill that I cannot stop.
-h.gate | 1.00 | I did not build that gate to keep you out. I built it to keep something in.
-h.yard | 1.00 | Get down, Seven. It throws the whole tree.
-h.harv | 1.00 | I asked it to stop. It has not listened to me for years.
-h.harvend | 1.00 | You could have walked away. You could always have walked away.
-h.legs | 0.30 | Those are a ferryman's legs. Give them back to him. Please.
-h.broken.1 | 0.15 | They were told to keep the wood tidy. I am sorry. I will tell them again.
-h.broken.2 | 0.20 | You see why I wanted you inside.
-h.broken.3 | 0.25 | I counted the pieces. They are all there. Come back.
+h.boot2 | There were two boots, Seven. One at each turning.
+h.boot3 | You are tired. That is why it looks the same.
+h.back | That is where he has been. You have it backwards.
+h.away | You are walking away from the light. Why would you do that?
+h.near | This one is old, and it means well. Please leave it burning.
+h.out1 | I could have dimmed it for you. You only had to ask.
+h.out2 | Please. Leave me the last one. I cannot see you in the dark.
+h.out3 | Now I can only see you from up here. Get down, Seven. There is something on that hill that I cannot stop.
+h.gate | I did not build that gate to keep you out. I built it to keep something in.
+h.yard | Get down, Seven. It throws the whole tree.
+h.harv | I asked it to stop. It has not listened to me for years.
+h.harvend | You could have walked away. You could always have walked away.
+h.legs | Those are a ferryman's legs. Give them back to him. Please.
+h.broken.1 | They were told to keep the wood tidy. I am sorry. I will tell them again.
+h.broken.2 | You see why I wanted you inside.
+h.broken.3 | I counted the pieces. They are all there. Come back.
 @ WREN 0
 hw.1 | Seven! You took the scenic way as well? I followed the cable. It only goes one place.
 hw.2 | I could stay here. There is a roof. Well, most of a roof.
@@ -234,6 +237,7 @@ hw.idle | Three carts, six radios. You'd think somebody would pick up.
 hb.1 | End of the line. I painted that sign myself. Long time ago.
 hb.2 | Stove's cold. Sit anyway. I have two cabins out there, stuck. One by the lake, one over the hollow.
 hb.3 | I would go. But somebody has to hold the brake.
+hb.rest | It's dark yet. Take the chair. The wood will still be there when it's light.
 hb.stone | One more stone. About the size of my head.
 hb.lake | There she swings. Good girl.
 hb.bag | That one had somebody in it, the night it stopped. There's a bag. Still warm. Oh. The heater's on.

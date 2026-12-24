@@ -114,8 +114,8 @@ local HOT, ARC = vec3(9.0, 3.0, 0.3), vec3(1.6, 3.2, 9.0)
 local LINES = { -- by place, then by cause; said in turn. The very first death of a run has a line of its own.
     vault = { hit = { "x.hit.1", "x.hit.2", "fall.2" }, void = { "x.void.1", "fall.3", "x.void.2" }, lava = { "x.lava.1", "x.lava.2" } },
     valley = { short = { "v.short.1", "v.short.2" }, scorch = { "v.short.1", "v.short.2" }, void = { "v.void.1", "v.void.2" }, stuck = { "v.void.2" } },
-    dam = { water = { "s.water.1", "s.water.2", "s.water.3" }, void = { "s.void.1" } },
-    wood = { broken = { "h.broken.1", "h.broken.2", "h.broken.3" } },
+    dam = { water = { "s.water.1", "s.water.2", "s.water.3" }, void = { "s.void.1" }, hit = { "s.hit.1", "s.hit.2" } },
+    wood = { hit = { "s.hit.2" }, broken = { "h.broken.1", "h.broken.2", "h.broken.3" } },
     yard = {},
 }
 local turn, bodies, lastDeath, lastWord = {}, 30, -1000.0, -1000.0
@@ -373,6 +373,7 @@ function R.die(how, from, to, tube, level)
             if free then tube.ring = BLUE end -- it is ours now
             if forge.body then forge.body.hide(false) end
             R.woken(tube)
+            VAULT.autosave() -- (a new body: from here it goes on)
         end }
     if forge.body then forge.body.hide(true) forge.view.mood({}) end
     CINEMA.play(scene)
@@ -380,7 +381,25 @@ function R.die(how, from, to, tube, level)
     return true
 end
 
+-- A long fall onto something hard, at the dam and beyond: from the crest to the plaza, not from a roof.
+local FAR = 6.2
+local top, last = nil, nil
+local function falls(dt, pp)
+    local jumped = last and (pp - last):length() > 3.0 + 40.0 * dt -- (somebody was put somewhere)
+    last = pp
+    if pp.x < 560 or CINEMA.active or jumped or HOOK and HOOK.pulling() then top = nil return end
+    if CAPSULE and CAPSULE.burst.t < 0.05 then top = pp.y end -- (the burst holds one against the fall)
+    if not forge.player.grounded() then top = math.max(top or pp.y, pp.y) return end
+    local fell = top and top - pp.y or 0.0
+    top = nil
+    if fell > FAR then
+        forge.log(string.format("reborn: fell %.1f m", fell))
+        VAULT.respawn("hit")
+    end
+end
+
 function R.update(dt, pp)
+    falls(dt, pp)
     for key, t in pairs(R.tubes) do
         if t.back > 0 and not CINEMA.active then
             t.back = t.back - dt

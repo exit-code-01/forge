@@ -36,6 +36,7 @@ void ChaseCamera::update(const ChaseInput& in, forge::Camera& camera) {
         m_wide = wide;
         m_kick = m_kickSpeed = glm::vec3(0.0f);
     }
+    m_pivot += in.ride * dt; // (in a moving cabin the camera moves with it, and does not trail)
     const float level = toward(0.035f, dt);
     m_pivot.x += (in.head.x - m_pivot.x) * level;
     m_pivot.z += (in.head.z - m_pivot.z) * level;

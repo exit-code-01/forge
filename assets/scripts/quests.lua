@@ -420,7 +420,7 @@ local function push(pp)
         if mem(t).st == 2 then
             head = head .. "  (done)"
         elseif Q.open_lands[Q.here() or ""] then
-            local g = Q.goal(pp)
+            local g = Q.told() and Q.goal(pp)
             if g then lines[#lines + 1] = math.floor(math.sqrt((g.x - pp.x) ^ 2 + (g.z - pp.z) ^ 2) + 0.5) .. " m" end
         end
     elseif not M().quiet then
@@ -433,13 +433,18 @@ local function push(pp)
     end
 end
 
+-- In open country the way is not written on the sky: only when one has asked for it, and for a while.
+Q.shy = {}      -- lands where it is so
+Q.asked = 0.0   -- seconds left
+function Q.told() return not Q.shy[Q.here() or ""] or Q.asked > 0 end
+
 -- What the map marks, but of the places to go only the nearest: that one keeps to the compass's edge.
 function Q.compassMarks(pp)
     local marks = {}
     for _, k in ipairs(BOOK and BOOK.marksAt and BOOK.marksAt(pp) or {}) do
         if k.kind ~= "goal" then marks[#marks + 1] = k end
     end
-    local g = Q.goal(pp)
+    local g = Q.told() and Q.goal(pp)
     if g then marks[#marks + 1] = { kind = "goal", x = g.x, z = g.z, label = g.text } end
     return marks
 end
@@ -458,6 +463,7 @@ end
 
 local slow = 0
 function Q.update(dt, pp)
+    Q.asked = math.max(0.0, Q.asked - dt)
     local quiet = Q.settle -- (just loaded: what was already true is not news)
     Q.settle = false
     for _, p in ipairs(P.list) do

@@ -312,22 +312,10 @@ def hall():
                 hbox(P, o, a, n, s0 + 0.02, s1 - 0.02, z - 0.018, z + 0.018, -0.002, 0.03, WHITE, 0)
             for s in (s0 + 0.03, s1 - 0.03):
                 hbox(P, o, a, n, s - 0.025, s + 0.025, z0, z1, -0.004, 0.038, WHITE, 0)
-    # the sliding door: two leaves run back on their rail outside the north wall
+    # the sliding door's rail outside the north wall; its leaves are wood_hall_leaf
     hbox(P, V(0, HY, 0), V(1, 0, 0), V(0, 1, 0), -3.35, 3.35, 2.93, 3.01, 0.11, 0.17, RUST)
     for x in (-3.2, -1.7, 1.7, 3.2):
         P.box((x, HY + 0.075, 2.99), (0.06, 0.12, 0.05), IRON, 0.004)
-    for s in (-1, 1):
-        cx = s * 2.34
-        y = HY + 0.14
-        for i in range(8):
-            P.box((cx - 0.73 + i * 0.2085, y, 1.46), (0.2, 0.035, 2.66), GREEN, 0.004)
-        for z in (0.32, 1.45, 2.6):
-            P.box((cx, y + 0.032, z), (1.66, 0.03, 0.14), TIMBER, 0.005)
-        P.box((cx, y + 0.03, 0.885), (0.12, 0.022, 1.45), TIMBER, 0.004, 1, ry(s * 52))
-        for dx in (-0.55, 0.55):
-            P.box((cx + dx, y, 2.84), (0.04, 0.05, 0.2), IRON, 0.004)
-            P.cyl((cx + dx, y - 0.05, 2.93), (cx + dx, y + 0.04, 2.93), 0.055, IRON, n=10)
-        P.ring((cx - s * 0.68, y + 0.06, 1.15), (0, 1, 0), 0.07, 0.012, RUST, 12, 5)
     # roof: rusty sheet on rafters and purlins, tie beams high over one's head
     slope = math.atan2(RIDGE - EAVE, HY)
     for side in (-1, 1):
@@ -427,6 +415,42 @@ def hall():
     P.cable((0, 0, RIDGE - 0.15), (0, 0, 3.42), 0, 0.008)
     P.cyl((0, 0, 3.42), (0, 0, 3.24), 0.05, GREEN, r2=0.24, n=16, caps=False)
     P.blob((0, 0, 3.28), (0.055, 0.055, 0.075), GLASS, 0, 0, 2)
+    return P.build()
+
+
+def hall_leaf():
+    """One leaf of the north door, seen from outside; origin under its middle. Hangs 14 cm before the wall."""
+    P = Model("wood_hall_leaf", 5)
+    for i in range(8):
+        P.box((-0.73 + i * 0.2085, 0, 1.46), (0.2, 0.035, 2.66), GREEN, 0.004)
+    for z in (0.32, 1.45, 2.6):
+        P.box((0, 0.032, z), (1.66, 0.03, 0.14), TIMBER, 0.005)
+    P.box((0, 0.03, 0.885), (0.12, 0.022, 1.45), TIMBER, 0.004, 1, ry(52))
+    for dx in (-0.55, 0.55):
+        P.box((dx, 0, 2.84), (0.04, 0.05, 0.2), IRON, 0.004)
+        P.cyl((dx, -0.05, 2.93), (dx, 0.04, 2.93), 0.055, IRON, n=10)
+    for x in (-0.68, 0.68):
+        P.ring((x, 0.06, 1.15), (0, 1, 0), 0.07, 0.012, RUST, 12, 5)
+    return P.build()
+
+
+def hall_door():
+    """One wing of the south door: origin at the foot of its hinge, the wing along +x. The same from both sides."""
+    P = Model("wood_hall_door", 6)
+    w, h, z0 = 1.18, 2.40, FL + 0.015
+    n = 6
+    for i in range(n):
+        P.box((0.01 + (i + 0.5) * w / n, 0, z0 + h / 2), (w / n - 0.006, 0.036, h), GREEN, 0.004)
+    for y, k in ((0.031, 1), (-0.031, -1)):
+        for z in (0.28, 1.20, 2.12):
+            P.box((0.01 + w / 2, y, z0 + z), (w - 0.03, 0.026, 0.13), TIMBER, 0.005)
+        P.box((0.01 + w / 2, y, z0 + 0.74), (1.24, 0.022, 0.10), TIMBER, 0.004, 1, ry(-38))
+        P.box((w - 0.10, y * 1.5, z0 + 1.06), (0.05, 0.03, 0.22), IRON, 0.006)
+        P.ring((w - 0.10, y * 2.3, z0 + 1.02), (0, 1, 0), 0.055, 0.010, RUST, 12, 5)
+        for z in (0.28, 2.12):
+            P.box((0.20, y * 1.45, z0 + z), (0.36, 0.008, 0.05), IRON, 0.002)
+    for z in (0.28, 2.12):
+        P.cyl((0, 0, z0 + z - 0.07), (0, 0, z0 + z + 0.07), 0.022, IRON, n=10)
     return P.build()
 
 
@@ -1654,7 +1678,7 @@ def fallen():
     return P.build()
 
 
-PIECES = dict(hall=hall, hall_glass=hall_glass, stove=stove, chair=chair, chest=chest, board=board, bench=bench, string=string, relief=relief, sign=sign,
+PIECES = dict(hall=hall, hall_glass=hall_glass, hall_leaf=hall_leaf, hall_door=hall_door, stove=stove, chair=chair, chest=chest, board=board, bench=bench, string=string, relief=relief, sign=sign,
               lamp=lamp, lamp_eye=lamp_eye, fuse=fuse, gate=gate, gate_leaf=gate_leaf, mill=mill, deck=deck, flume=flume, glasshouse=glasshouse,
               glasshouse_panes=glasshouse_panes, potting=potting, soil=soil, mast=mast, boot=boot, lookout=lookout, basket=basket, ballast=ballast, fallen=fallen)
 

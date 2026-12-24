@@ -1319,6 +1319,7 @@ int main() {
             bool shot = false; // for the next frame
             bool on = false;   // this frame's picture is one
             float bars = 0.0f;
+            bool offersSkip = true; // a journey is not a film: nothing to skip
             float lids = 1.0f;
             std::vector<std::string> console; // what UNIT-7 reads inside its eye
         } cinema;
@@ -1367,6 +1368,7 @@ int main() {
         };
         // The name card before the title: seconds it has been up, below 0 = over.
         float cardTime = autoPlay ? -1.0f : 0.0f;
+        bool noteCard = false; // the second card: what the mark of a save looks like
         float cardMelt = 0.0f; // 1 .. 0: the black of the card over the menu coming up
         MenuScreen menuScreen = MenuScreen::Main;
         int menuSel = 0;
@@ -1816,6 +1818,9 @@ int main() {
         // An autosave failure says so once per failure streak (a toast);
         // the next checkpoint simply tries again.
         bool autosaveFailShown = false;
+        constexpr float kSaveMark = 2.6f; // seconds: long enough to be seen, the file is written at once
+        float saveMark = 0.0f;
+        float saveClock = 0.0f;
         script.onWriteSave = [&](const std::string& slot, const std::string& text) {
             lastWriteOk = false;
             if (!validSlotName(slot)) {
@@ -1869,6 +1874,7 @@ int main() {
             }
             slotsDirty = true;
             lastWriteOk = true;
+            saveMark = kSaveMark;
             FORGE_INFO("game saved: {}", path.string());
             return true;
         };
@@ -1914,7 +1920,12 @@ int main() {
             cinema.console = lines;
         };
         script.onTeach = [&](const std::vector<std::string>& actions) { lesson.wanted = actions; };
-        script.onSetBars = [&](float amount) { cinema.bars = std::clamp(amount, 0.0f, 1.0f); };
+        script.onSetBars = [&](float amount) {
+            cinema.bars = std::clamp(amount, 0.0f, 1.0f);
+            if (cinema.bars <= 0.0f) {
+                cinema.offersSkip = true;
+            }
+        };
         script.onSay = [&](const std::string& speaker, const std::string& text, float seconds,
                            bool voiced) {
             sayLine = {speaker, text, std::max(seconds, 0.1f), std::max(seconds, 0.1f), voiced};
@@ -2078,6 +2089,10 @@ int main() {
             player.chargeTime = 0.0f;
             audio.play("assets/sounds/grab.wav");
             return true;
+        });
+        script.expose("hud.offer_skip", [&](const Args& a) -> Value { // until the bars are gone
+            cinema.offersSkip = a[0].truth();
+            return {};
         });
         script.expose("hud.hull", [&](const Args& a) -> Value { // 0..1, how visible
             hull.share = a[0].number(1.0f);
@@ -2758,7 +2773,7 @@ int main() {
                             sandbox::BodyInput in;
                             in.dt = dt;
                             in.feet = physics.characterPosition() - glm::vec3(0.0f, 0.9f, 0.0f);
-                            in.velocity = physics.characterVelocity();
+                            in.velocity = physics.characterVelocity() - physics.characterCarry();
                             if (unit.acting()) { // its own way is no walk
                                 in.velocity -= unit.push();
                             }
@@ -2807,7 +2822,9 @@ int main() {
                         chase.update({.dt = dtReal,
                                       .head = physics.characterPosition() + glm::vec3(0, 0.62f, 0),
                                       .look = look,
-                                      .velocity = physics.characterVelocity(),
+                                      .velocity =
+                                          physics.characterVelocity() - physics.characterCarry(),
+                                      .ride = physics.characterCarry(),
                                       .sprint = sprintLean,
                                       .aims = sight.aims || player.holding,
                                       .fights = sight.fights},
@@ -3165,9 +3182,12 @@ int main() {
                         draw->AddRectFilled({0.0f, 0.0f}, {all.x, barTall}, IM_COL32(0, 0, 0, 255));
                         draw->AddRectFilled({0.0f, all.y - barTall}, all, IM_COL32(0, 0, 0, 255));
                         gameUi.console(draw, all, cinema.console);
-                        gameUi.legend(
-                            draw, {all.x - 104.0f, all.y - std::max(0.5f * barTall, 26.0f) - 8.0f},
-                            {{"SPACE", "skip"}});
+                        if (cinema.offersSkip) {
+                            gameUi.legend(
+                                draw,
+                                {all.x - 104.0f, all.y - std::max(0.5f * barTall, 26.0f) - 8.0f},
+                                {{"SPACE", "skip"}});
+                        }
                     }
                     if (sayLine.left > 0.0f) {
                         if (!sayLine.voiced || settings.subtitles) {
@@ -3318,6 +3338,17 @@ int main() {
                 // Every row is clickable AND keyboard driven: Up/Down (W/S)
                 // select, Enter activates, Left/Right (A/D) adjust sliders and
                 // toggles, Esc backs out (handled at the top of the frame).
+                saveClock = std::fmod(saveClock + dt, 1000.0f);
+                if (saveMark > 0.0f) {
+                    saveMark -= dt;
+                    const float a = std::clamp(
+                        std::min((kSaveMark - saveMark) / 0.15f, saveMark / 0.5f), 0.0f, 1.0f);
+                    const ImVec2 all = ImGui::GetIO().DisplaySize;
+                    const bool low = (cinema.bars > 0.02f || cinema.on) && cinema.offersSkip;
+                    gameUi.savingMark(ImGui::GetForegroundDrawList(),
+                                      {all.x - 40.0f, all.y - (low ? 84.0f : 44.0f)}, 15.0f,
+                                      saveClock, a, "SAVING");
+                }
                 menuToastLeft = std::max(menuToastLeft - dt, 0.0f);
                 if (playMode && gameState == GameState::Title) {
                     script.runString("if STORY then STORY.title(" + std::to_string(dt) + ") end");
@@ -3330,7 +3361,8 @@ int main() {
                 }
                 if (playMode && gameState == GameState::Title && cardTime >= 0.0f) {
                     cardTime += dt;
-                    constexpr float kCard = 4.2f;
+                    // First the engine's name, then what the mark of a save looks like.
+                    const float kCard = noteCard ? 5.6f : 4.2f;
                     const bool skip = input.wasKeyPressed(forge::Key::Space) ||
                                       input.wasKeyPressed(forge::Key::Enter) ||
                                       input.wasKeyPressed(forge::Key::Escape) ||
@@ -3338,8 +3370,18 @@ int main() {
                     const ImVec2 all = ImGui::GetIO().DisplaySize;
                     ImGui::GetForegroundDrawList()->AddRectFilled({0.0f, 0.0f}, all,
                                                                   IM_COL32(0, 0, 0, 255));
-                    gameUi.nameCard(ImGui::GetForegroundDrawList(), all, cardTime / kCard);
-                    if (cardTime > kCard || (skip && cardTime > 0.3f)) {
+                    if (noteCard) {
+                        gameUi.savingCard(ImGui::GetForegroundDrawList(), all, cardTime / kCard,
+                                          saveClock);
+                    } else {
+                        gameUi.nameCard(ImGui::GetForegroundDrawList(), all, cardTime / kCard);
+                    }
+                    const bool done =
+                        cardTime > kCard || (skip && cardTime > (noteCard ? 1.2f : 0.3f));
+                    if (done && !noteCard) {
+                        noteCard = true;
+                        cardTime = 0.0f;
+                    } else if (done) {
                         cardTime = -1.0f;
                         cardMelt = 1.0f;
                     }

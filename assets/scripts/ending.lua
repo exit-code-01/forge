@@ -2,7 +2,8 @@
 --
 -- Included after spillway.lua it puts itself round SPILLWAY's onStart, update, reset and resume; without
 -- the include nothing of it exists, and CROSSING has no end. Its steps:
---   wait -> talk -> open (the cabin's door) -> shut -> ride (dusk, mist, forest) -> black -> card -> win
+--   wait -> talk -> open (the cabin's door) -> shut -> ride (dusk, mist, forest) -> black -> the wood's own
+--   station (wood_home.lua). Without the wood: black -> card -> win. A journey, not a film: it cannot be skipped.
 -- One local frame for everything, as in tools/blender/build_station.py: x across the pier, h over the
 -- terrace, f the way the cable runs. Half way, in mist where nothing can be seen, the whole line jumps
 -- to a place of its own (FAR): what lies round the dam and what lies round the forest never meet.
@@ -513,34 +514,34 @@ local function update(dt, pp)
     elseif m.phase == "ride" then
         m.drop = smooth(0, 9, m.t)
         m.spin = 160.0 + 100 * smooth(0, 8, m.t)
+        forge.hud.offer_skip(false)
         forge.hud.set_bars(0.42 * smooth(0.4, 2.4, m.t)) -- the task list and the counters are over
         if m.t > 1.6 then speakOnce("b.9") end
         if m.t > 1.5 and not m.waved and m.clip ~= "Pull" then m.waved = true bram("Wave", false, 0.5) end
         ride(dt, pp)
         if m.far then forestLights() end
-        if m.t > 24.2 and not m.cut then speakOnce("e.1") end
-        if m.t > 29.7 and not m.cut then speakOnce("e.2") end -- (the last of it over black)
-        if not m.cut and m.t > 2.5 and forge.input.pressed("space") then m.cut = m.t VOICE.clear(0.3) end -- (the bars offer it)
-        local fade = max(smooth(27.4, 32.6, m.t), m.cut and smooth(m.cut, m.cut + 0.8, m.t) or 0.0)
+        if m.t > 24.2 then speakOnce("e.1") end
+        if m.t > 29.7 then speakOnce("e.2") end -- (the last of it over black)
+        local fade = smooth(28.4, 32.6, m.t)
         if fade > 0 then forge.hud.set_fade(fade) end
-        if m.t > 35.8 or (m.cut and m.t > m.cut + 1.0) then go("card") forge.hud.set_fade(1.0) end
+        if m.t > (WOOD and not E.stop and 32.8 or 35.8) then go("card") forge.hud.set_fade(1.0) end
     elseif m.phase == "card" then
         ride(dt, pp)
         forge.hud.set_fade(1.0)
+        if WOOD and not E.stop then -- the line goes on: in the dark, while she is still speaking, the wood is made ready
+            if m.t > 0.3 and not m.made then m.made = true WOOD.build() end
+            if m.t > 2.4 then
+                go("won") -- (this ride is over, the next one is the end of the same)
+                local lx, lh, lf = localOf(forge.player.position())
+                local f = CAB.f + m.s
+                WOOD.comeIn(vec3(lx - CAB.x, lh - (cable(f) - OVER), lf - f))
+            end
+            return
+        end
         if m.t > 0.6 and not m.carded then
             m.carded = true
             forge.audio.play("assets/sounds/gong.wav", 0.7, 0.5)
             forge.hud.say("", "S A F E K E E P I N G", 2.6)
-        end
-        if WOOD and not E.stop then -- the line goes on: behind the card the wood is made ready
-            if m.t > 1.2 and not m.made then m.made = true WOOD.build() end
-            if m.t > 3.6 or (m.t > 1.6 and forge.input.pressed("space")) then
-                go("won") -- (this ride is over)
-                forge.hud.set_bars(0.0)
-                if HUM.end_line then forge.audio.set_volume(HUM.end_line, 0) end
-                WOOD.arrive()
-            end
-            return
         end
         if m.t > 3.5 and not m.carded2 then m.carded2 = true forge.hud.say("", "TO BE CONTINUED", 3.8) end
         if m.t > 7.6 or (m.t > 2.6 and forge.input.pressed("space")) then
@@ -593,6 +594,35 @@ function Z.resume(cp)
     still()
     if Missions.status("crossing") == 2 then open(true) M().doorK = 1.0 end -- he has said it all; the cabin waits
 end
+
+-- The same cabin on another line (wood_home.lua): o the middle of that pier at its floor's height less DECK, yaw its
+-- direction, f along it, top the cable's height over o. Returns its own frame: at(x, h, f) of its floor.
+function E.hang(o, yaw, f, top, ptch, roll, doorK, lamp)
+    local c, s = cos(rad(yaw)), sin(rad(yaw))
+    local function there(x, h, g) return vec3(o.x + c * x - s * g, o.y + h, o.z - s * x - c * g) end
+    local px, pr = rad(ptch), rad(roll)
+    local x, h, ff = CAB.x + OVER * sin(pr), top - OVER * cos(px) * cos(pr), f + OVER * sin(px)
+    local rot = vec3(ptch + roll * math.tan(rad(yaw)), yaw, roll / c)
+    for i, n in ipairs(HULL) do
+        forge.scene.setPosition(n, there(x, h, i > 2 and ff - 1.02 * doorK or ff))
+        forge.scene.setRotation(n, rot)
+    end
+    for _, w in ipairs(WALLS) do
+        local solid = w[1] ~= "Door" or doorK < 0.95
+        forge.scene.setPosition("End Cab " .. w[1], solid and there(x + w[2], h + w[3], ff + w[4]) or near(CAB.x, -60, CAB.f))
+        forge.scene.setRotation("End Cab " .. w[1], vec3(0, yaw, 0))
+    end
+    forge.render.light("end_cab", there(x, h + 2.0, ff + 0.1), vec3(3.6, 2.5, 1.25) * lamp, 4.2)
+    return function(a, b, g) return there(x + a, h + b, ff + g) end
+end
+function E.unhang() -- the cabin back at the dam, or out of the way
+    for _, w in ipairs(WALLS) do forge.scene.setRotation("End Cab " .. w[1], vec3(0, YAW, 0)) end
+    forge.render.clear_light("end_cab")
+    if M().phase ~= "won" then placeCabin(0) return end
+    for _, n in ipairs(HULL) do forge.scene.setPosition(n, AWAY) end
+    for _, w in ipairs(WALLS) do forge.scene.setPosition("End Cab " .. w[1], near(CAB.x, -60, CAB.f)) end
+end
+E.CAB, E.DECK, E.OVER = CAB, DECK, OVER
 
 -- For tests: into the cabin and `secs` into the ride at once (freeze: stay there).
 function E.rideAt(secs, freeze)

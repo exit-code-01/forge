@@ -20,7 +20,8 @@ struct ChaseInput {
     float dt = 0.0f;
     glm::vec3 head{0.0f};
     glm::vec3 look{0.0f, 0.0f, -1.0f}; // where the player looks
-    glm::vec3 velocity{0.0f};
+    glm::vec3 velocity{0.0f}; // its own; what carries it (a cabin) is `ride`
+    glm::vec3 ride{0.0f};
     float sprint = 0.0f; // 0..1
     bool aims = false;   // closer, over the shoulder
     bool fights = false; // a little further back

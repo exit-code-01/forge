@@ -57,6 +57,19 @@ def shift(x, semis):
     return (o / np.maximum(total, 0.3))[:L]
 
 
+def pitch(x):
+    """The middle of a voice's notes, in Hz."""
+    w, notes = 1600, []
+    for i in range(0, len(x) - w, 800):
+        g = x[i:i + w] * np.hanning(w)
+        if np.sqrt((g ** 2).mean()) > 0.15 * np.abs(x).max() * 0.35:
+            a = np.fft.irfft(np.abs(np.fft.rfft(g, 8192)) ** 2)[:w]
+            q = SR // 260 + int(np.argmax(a[SR // 260:SR // 55]))
+            if a[q] > 0.35 * a[0]:
+                notes.append(SR / q)
+    return float(np.median(notes))
+
+
 def chorus(x, ms, depth, rate):
     t = np.arange(len(x))
     return np.interp(t - SR * (ms + depth * np.sin(2 * np.pi * rate * t / SR)) / 1000, t, x, left=0)
@@ -131,8 +144,9 @@ def wren(k, text, _):  # a cheerful tinkerer; his loudspeaker is good, he built 
 def bram(k, text, _):
     """An old freight unit that speaks when it must: slow, low, gravel in it, out of a tin chest."""
     style = 0.65 * k.get_voice_style("bm_lewis") + 0.35 * k.get_voice_style("am_onyx")
+    style = np.broadcast_to(style[45:100].mean(0, keepdims=True), style.shape).astype(np.float32)  # (the model has another shade for every length of text)
     x = trim(np.asarray(k.create(text, voice=style, speed=0.80, lang="en-gb")[0], np.float64))
-    x = shift(x, -2.5)
+    x = shift(x, 12 * np.log2(79.0 / pitch(x)))  # every line on the same note, long or short
     t = np.arange(len(x)) / SR
     rasp = low(np.abs(rng.standard_normal(len(x))), 55)  # the loudness trembles, never twice alike
     rough = x * (0.72 + 0.56 * rasp / max(rasp.max(), 1e-6)) * (1 + 0.22 * np.sign(np.sin(2 * np.pi * 27 * t)))

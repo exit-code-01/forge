@@ -66,16 +66,32 @@ function W.stand(p, up) return vec3(p.x, W.y(p.x, p.z) + (up or 1.0), p.z) end
 local shown = nil
 function W.dark() local n = 0 for _ in pairs(WOOD_MEM.lamps) do n = n + 1 end return n end
 local function mix(a, b, k) return a * (1 - k) + b * k end
-local late = 0.0 -- 0 the pale morning .. 1 evening: it comes while one sits by the stove (W.sit)
+-- Three hours of the day; W.hour() says which it is (wood_home.lua), and one goes over into the next.
+local HOURS = {
+    morning = { key = vec3(5.2, 4.3, 3.1), dir = vec3(0.62, 0.42, 0.52), zenith = vec3(0.20, 0.28, 0.42), horizon = vec3(0.70, 0.68, 0.62), ground = vec3(0.10, 0.11, 0.09),
+                up = vec3(0.36, 0.42, 0.48), down = vec3(0.10, 0.10, 0.07), fog = vec3(0.46, 0.49, 0.50), sun = 5.0, thick = 1.0 },
+    evening = { key = vec3(2.3, 0.95, 0.34), dir = vec3(-0.80, 0.20, 0.45), zenith = vec3(0.035, 0.055, 0.13), horizon = vec3(0.52, 0.24, 0.13), ground = vec3(0.03, 0.033, 0.027),
+                up = vec3(0.085, 0.11, 0.19), down = vec3(0.03, 0.025, 0.025), fog = vec3(0.155, 0.125, 0.145), sun = 5.0, thick = 1.0 },
+    night = { key = vec3(0.66, 0.86, 1.32), dir = vec3(0.45, 0.62, -0.50), zenith = vec3(0.012, 0.020, 0.044), horizon = vec3(0.078, 0.100, 0.150), ground = vec3(0.014, 0.018, 0.027),
+              up = vec3(0.130, 0.172, 0.275), down = vec3(0.036, 0.046, 0.064), fog = vec3(0.052, 0.068, 0.100), sun = 0.8, thick = 0.80 },
+}
+local was, goes, turn = "night", "night", 1.0 -- from which hour to which, 0..1
 local function mood(k) -- k: 0 all lamps burn .. 1 all dark
-    local e = late * late * (3 - 2 * late)
-    forge.render.set_light(mix(vec3(5.2, 4.3, 3.1) * (0.75 + 0.45 * k), vec3(2.3, 0.95, 0.34), e), mix(vec3(0.62, 0.42, 0.52), vec3(-0.80, 0.20, 0.45), e))
-    forge.render.set_sky({ zenith = mix(vec3(0.20, 0.28, 0.42), vec3(0.035, 0.055, 0.13), e), horizon = mix(vec3(0.70, 0.68, 0.62), vec3(0.52, 0.24, 0.13), e), ground = vec3(0.10, 0.11, 0.09) * (1 - 0.7 * e), sun_size = 1.6, sun_intensity = 5.0, sun_halo = 0.5 })
-    forge.render.set_ambient(mix(vec3(0.36, 0.42, 0.48), vec3(0.085, 0.11, 0.19), e), mix(vec3(0.10, 0.10, 0.07), vec3(0.03, 0.025, 0.025), e))
-    forge.render.set_fog(mix(vec3(0.46, 0.49, 0.50), vec3(0.155, 0.125, 0.145), e), 0.0075 - 0.0035 * k)
+    local e = turn * turn * (3 - 2 * turn)
+    local A, B = HOURS[was], HOURS[goes]
+    local function m(n) return mix(A[n], B[n], e) end
+    forge.render.set_light(m("key") * (goes == "night" and 1.0 or 0.75 + 0.45 * k), m("dir"))
+    forge.render.set_sky({ zenith = m("zenith"), horizon = m("horizon"), ground = m("ground"), sun_size = 1.6, sun_intensity = m("sun"), sun_halo = 0.5 })
+    forge.render.set_ambient(m("up"), m("down"))
+    forge.render.set_fog(m("fog"), (0.0075 - 0.0035 * k) * m("thick"))
     local mine = PACK and PACK.wears("lantern") and 0.5 or 1.0 -- (it keeps off whoever carries one)
-    forge.render.set_mist((0.050 * (1 - k) + 0.004) * mine, -4.0, 0.16)
+    forge.render.set_mist((0.050 * (1 - k) + 0.004) * mine * m("thick"), -4.0, 0.16)
     forge.render.set_view_distance(340 + 160 * k)
+end
+function W.setHour(h, atOnce) -- the light follows in some twelve seconds, or at once
+    if h == goes and not atOnce then return end
+    was, goes, turn = atOnce and h or goes, h, atOnce and 1.0 or 0.0
+    W.moodDue = true
 end
 
 LAND.define({ id = "wood",
@@ -84,6 +100,7 @@ LAND.define({ id = "wood",
         W.build()
         forge.world.show(true)
         shown = W.dark() / 3
+        W.setHour(W.hour(), true)
         mood(shown)
         if forge.nav then forge.nav.ready = true end
         COMBAT.enter()
@@ -100,20 +117,22 @@ LAND.define({ id = "wood",
     tube = function(from) return W.tube and W.tube(from) end,
     update = function(dt, pp)
         local want = W.dark() / 3
-        local hour = W.evening or 0
-        if math.abs(want - shown) > 0.001 or math.abs(hour - late) > 0.001 then
+        if math.abs(want - shown) > 0.001 or turn < 1 or W.moodDue then
+            W.moodDue = nil
             shown = shown + (want > shown and 1 or -1) * math.min(dt * 0.12, math.abs(want - shown))
-            late = late + (hour > late and 1 or -1) * math.min(dt * 0.085, math.abs(hour - late)) -- (some twelve seconds)
+            turn = math.min(1, turn + dt * 0.085)
             mood(shown)
         end
         if W.update then W.update(dt, pp) end
     end })
 
 forge.include("assets/scripts/wood_life.lua") -- lamps, machines, people
+forge.include("assets/scripts/wood_home.lua") -- the end of the line: coming in, the hall's doors, resting
 
 function W.open(place) -- from the title's test places
     W.build()
-    if not place and W.arrive then return W.arrive() end
+    if place == "cabin" then W.comeIn() forge.view.set("third") return end
+    if not place then return W.arrive() end
     forge.player.teleport(W.stand(D.places[place or "station"]))
     forge.player.set_yaw(0, 0)
     forge.view.set("third")

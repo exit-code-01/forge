@@ -657,6 +657,51 @@ void GameUi::nameCard(ImDrawList* draw, ImVec2 display, float at) const {
     line(m_light, 46.0f, y - 18.0f, "FORGE", 14.0f + 5.0f * at, 1.0f);
 }
 
+void GameUi::savingMark(ImDrawList* draw, ImVec2 centre, float radius, float clock, float alpha,
+                        const std::string& label) const {
+    draw->AddCircleFilled(centre, radius * 1.42f, IM_COL32(8, 9, 11, static_cast<int>(150.0f * alpha)),
+                          40);
+    draw->AddCircle(centre, radius, white(0.16f * alpha), 48, radius * 0.13f);
+    // The light, and what it leaves behind it.
+    const float head = clock * 4.4f;
+    constexpr int kTail = 18;
+    for (int i = 0; i < kTail; ++i) {
+        const float back = static_cast<float>(i) / static_cast<float>(kTail);
+        const float a = head - back * 3.6f;
+        draw->PathArcTo(centre, radius, a - 0.21f, a, 4);
+        draw->PathStroke(amber(alpha * (1.0f - back) * (1.0f - back)), 0, radius * 0.17f);
+    }
+    // The tube, with somebody in it.
+    const float w = radius * 0.30f;
+    const float h = radius * 0.54f;
+    draw->AddRect({centre.x - w, centre.y - h}, {centre.x + w, centre.y + h}, white(0.80f * alpha),
+                  w, 0, radius * 0.10f);
+    const float breath = 0.55f + 0.35f * std::sin(clock * 5.0f);
+    draw->AddRectFilled({centre.x - w * 0.42f, centre.y - h * 0.44f},
+                        {centre.x + w * 0.42f, centre.y + h * 0.62f}, amber(breath * alpha),
+                        w * 0.35f);
+    if (!label.empty()) {
+        const float size = radius * 0.86f;
+        const ImVec2 s = measure(m_semibold, size, label, 1.6f);
+        write(draw, m_semibold, size, {centre.x - radius * 1.75f - s.x, centre.y - s.y * 0.5f},
+              white(0.86f * alpha), label, 1.6f);
+    }
+}
+
+void GameUi::savingCard(ImDrawList* draw, ImVec2 display, float at, float clock) const {
+    const float alpha = std::clamp(std::min(at / 0.12f, (1.0f - at) / 0.10f), 0.0f, 1.0f);
+    const ImVec2 mid{display.x * 0.5f, display.y * 0.5f};
+    savingMark(draw, {mid.x, mid.y - 62.0f}, 27.0f, clock, alpha, "");
+    const auto line = [&](ImFont* font, float size, float y, const std::string& text,
+                          float strength) {
+        const float w = measure(font, size, text).x;
+        write(draw, font, size, {mid.x - w * 0.5f, y}, white(strength * alpha), text);
+    };
+    line(m_regular, 21.0f, mid.y + 6.0f, "This game saves by itself.", 0.95f);
+    line(m_regular, 17.0f, mid.y + 40.0f,
+         "While you see this mark, do not close the game or switch off.", 0.72f);
+}
+
 void GameUi::brightnessMarks(float power) const {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 at = ImGui::GetCursorScreenPos();

@@ -1474,6 +1474,14 @@ function dronePlan(p)
             end
         end
     end
+    local lure = drone.lure -- something he wants to do himself: looking roughly there is enough
+    if lure and lure.station and not drone.station then
+        local lx, ly, lz = lure.look.x - eye.x, lure.look.y - eye.y, lure.look.z - eye.z
+        local l = math.sqrt(lx * lx + ly * ly + lz * lz)
+        if l < 13.0 and (lx * dir.x + ly * dir.y + lz * dir.z) / math.max(l, 0.01) > (l < 4 and 0.80 or 0.93) then
+            return { ok = true, station = lure.station, word = lure.word }
+        end
+    end
     if not hit then return { ok = false, word = "too far away" } end
     if hit.y < p.y - 2.2 and p.x < 200 then return { ok = false, word = "nothing to stand on down there" } end
     if (hit.x - p.x) ^ 2 + (hit.z - p.z) ^ 2 < 2.6 then return { ok = true, back = true, station = hit, word = "come back" } end
@@ -1662,6 +1670,8 @@ local function updateDrone(dt)
                       p.z + math.sin(a) * 1.6)
     elseif hint17.active then
         target = HINT17_POS -- lowest priority: hover in front of the caged battery
+    elseif drone.lure then
+        target = drone.lure.at -- (a location has something for him: capsule.lua, wood_life.lua)
     else
         -- cruise ABOVE the walls toward a spot beside/ahead of the player
         -- (a location module may lift the cruise height: terraces, shafts)
@@ -1683,9 +1693,11 @@ local function updateDrone(dt)
     local speed = (drone.station or drone.parkedAt or drone.celebrateT > 0) and 9.0 or drone.speed
     -- the further behind, the faster: he keeps up with a sprint and is never missing for long
     local behind = math.sqrt((target.x - at.x) ^ 2 + (target.z - at.z) ^ 2)
+    if behind > 120.0 and not drone.carrying then at = target end -- (somebody was put somewhere else altogether)
     if behind > 5.0 and not drone.carrying then speed = math.min(speed + (behind - 5.0) * 1.6, 40.0) end
-    local nextPos = moveTowards(at, target, speed * dt)
-    nextPos.y = nextPos.y + math.sin(droneTime * 3.0) * 0.02 -- idle bob
+    local goal = moveTowards(at, target, speed * dt)
+    -- (a copy: once there, what comes back IS the target, and it must not wander with him)
+    local nextPos = vec3(goal.x, goal.y + math.sin(droneTime * 3.0) * (goal == target and 0.06 or 0.02), goal.z) -- idle bob
     if drone.sagT > 0 then
         -- catch reaction: sag under the momentum, two recovery bobs
         drone.sagT = drone.sagT - dt
@@ -1727,6 +1739,10 @@ local function updateDrone(dt)
         wantYaw = yawToward(mx, mz)
     else
         wantYaw = yawToward(p.x - at.x, p.z - at.z)
+        if drone.lure and not drone.station and not drone.parkedAt and not drone.lure.back then
+            wantYaw = yawToward(drone.lure.look.x - at.x, drone.lure.look.z - at.z)
+            eyeScale = 1.15
+        end
         if hintMode then -- look at the pane
             wantYaw = yawToward(-7.8 - at.x, -253.1 - at.z)
         end
@@ -2409,6 +2425,7 @@ VAULT = {
     isWon = function() return won end,
     cp = function() return curCp end,
     autosave = function() autosave() end,
+    sparkMood = function(mood, secs) droneMood, droneMoodT = mood, secs end, -- "happy", "ack", "no", "flinch"
     -- A module checkpoint (respawn point). Past the facility, the LATEST one
     -- reached is what Continue resumes (sub-areas are not a line).
     setCp = function(n, quiet)

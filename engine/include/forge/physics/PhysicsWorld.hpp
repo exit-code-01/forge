@@ -188,6 +188,8 @@ public:
     // Extra velocity applied on the NEXT moveCharacter only (re-push per frame).
     void pushCharacter(const glm::vec3& velocity);
     [[nodiscard]] glm::vec3 characterVelocity() const;
+    // The part of it that is the moving ground's (a lift, a cabin): no step of one's own.
+    [[nodiscard]] glm::vec3 characterCarry() const;
     [[nodiscard]] glm::vec3 characterPosition() const; // capsule center
     [[nodiscard]] bool characterGrounded() const;
     // Respawn/checkpoint warp (VAULT week 6): hard-set the capsule center and

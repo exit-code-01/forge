@@ -141,7 +141,8 @@ function P.wears(id) return M().legs == id or M().gear[id] == true end
 -- Something worn may take this death: then nothing happened but that it is used up.
 function P.guard(how)
     for id in pairs(M().gear) do
-        if P.PLANS[id].guards == how then
+        local g = P.PLANS[id].guards
+        if g == how or g == "broken" and how == "hit" then -- (the plate is for falls as well)
             M().gear[id] = nil
             forge.log("pack: " .. id .. " took a death by " .. how)
             return P.PLANS[id].name
@@ -150,6 +151,7 @@ function P.guard(how)
 end
 function P.died(how, at)
     local m, fate = M(), FATE[how] or "gone"
+    if how == "hit" and at and at.x > 560 then fate = "left" end -- (the vault's shafts swallow it, a fall outdoors does not)
     if fate == "keep" then return fate end
     local things, any = none(), next(m.gear) ~= nil
     for _, k in ipairs(P.KINDS) do things[k], m.have[k] = m.have[k], 0 any = any or things[k] > 0 end

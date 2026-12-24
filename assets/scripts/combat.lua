@@ -333,7 +333,7 @@ function C.update(dt, pp)
     if hold then
         if down("lmb") and not holding then hold = hold + dt else hold = down("lmb") and hold or nil end
     end
-    if pressed("c") then wants.dodge = T.buffer end
+    if pressed("c") and not (CAPSULE and CAPSULE.takes()) then wants.dodge = T.buffer end
 
     -- Guard: the glove open before the face
     local g = down("rmb") and not holding and (not act or act.kind == "charge") and rearm <= 0

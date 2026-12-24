@@ -83,5 +83,5 @@ function PLACE_OPEN(id)
     if TITLE and TITLE.stop then TITLE.stop() end
     resetGame()
     VAULT.testing = true -- nothing that happens here is saved by itself (scene.lua)
-    if id == "yard" then YARD.open() elseif id == "wood" and WOOD then WOOD.open() end
+    if id == "yard" then YARD.open() elseif id == "wood" and WOOD then WOOD.open("cabin") end
 end

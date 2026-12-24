@@ -112,7 +112,8 @@ local function updateLock(dt, pp)
             forge.audio.play("assets/sounds/zap.wav", 0.9, 0.7)
             forge.audio.play("assets/sounds/chirp_sad.wav", 0.9)
             forge.fx.burst(vec3(C.LOCK.x, C.LOCK.y + 0.8, C.LOCK.z + 0.3), 50, vec3(9.0, 3.8, 0.5))
-            forge.hud.toast("He was thrown out. Send him in again.", 4.0)
+            m.hurt = 3.4 -- he needs a moment (C.spark)
+            VAULT.sparkMood("flinch", 0.9)
             say("k.lock2")
             forge.log("capsule: SPARK thrown out")
         elseif m.k >= 1.0 then
@@ -129,6 +130,85 @@ local function updateLock(dt, pp)
     forge.scene.setEmissive("Tube Lock Eye", vec3(5.0 * (1 - m.k) + 0.4 * m.k, 2.1 * (1 - m.k) + 1.4 * m.k, 0.3 * (1 - m.k) + 5.0 * m.k) * wave)
     if live or m.k > 0 then REBORN.setRing(TUBE, vec3(0.9 * (live and 1 - m.k or 0), 0.38 * (live and 1 - m.k or 0), 0.95 * m.k) * wave) end
 end
+
+-- ---- SPARK knows what is to be done, and cannot say it --------------------------------------------------
+-- He goes from the lock to the cell and back until somebody follows him; sits over the cradle when the cell is
+-- carried; darts at the cut once it is live; and after he has been thrown out, once more.
+local IN = vec3(C.LOCK.x, 9.8, C.LOCK.z + 0.6)
+local EYE = vec3(C.LOCK.x + 0.1, C.LOCK.y + 0.75, C.LOCK.z)
+local show = { t = 0.0, chirp = 2.0, at = "lock" }
+local function chirp(dt, every, sound, mood)
+    show.chirp = show.chirp - dt
+    if show.chirp > 0 then return end
+    show.chirp = every * (0.8 + 0.4 * math.random())
+    forge.audio.play_at("assets/sounds/" .. (sound or "chirp_hint") .. ".wav", forge.scene.getPosition(VAULT.drone.name), 0.7, 0.95 + 0.15 * math.random())
+    VAULT.sparkMood(mood or "happy", 0.6)
+end
+local function lure(want) -- (only ever takes back what was set here)
+    local d = VAULT.drone
+    if want or d.lure and d.lure.capsule then d.lure = want end
+end
+local function updateSpark(dt, pp)
+    local m, d = M(), VAULT.drone
+    show.t = show.t + dt
+    local here = pp.y > 7.5 and pp.x > 758 and pp.x < C.GAP.a and pp.z < -26 and pp.z > -40
+    if C.free(TUBE) or not here or CINEMA.active or not PACK.mem().plans.strider then m.step = nil return lure(nil) end
+    local live, cell = VAULT.socketFilled("s_lock"), forge.scene.getPosition(CELL)
+    local t = show.t
+    if m.hurt then -- thrown out: behind one's back first, shaking his head
+        m.hurt = m.hurt - dt
+        m.step = "hurt"
+        if m.hurt <= 0 then m.hurt = nil show.chirp = 0.2 return end
+        if m.hurt < 2.4 then chirp(dt, 1.3, "beep_no", "no") end
+        local a = pp - C.LOCK
+        local l = math.max(a:length(), 0.1)
+        return lure({ capsule = true, at = vec3(pp.x + a.x / l * 0.9, pp.y + 1.0, pp.z + a.z / l * 0.9), look = EYE })
+    end
+    if d.station then -- sent somewhere: if it was to the lock and the line is dead, he says so
+        if not live and sparkIn() then
+            m.dead = (m.dead or 0) + dt
+            if m.dead > 0.9 then
+                m.dead = nil
+                d.station = nil
+                VAULT.sparkMood("no", 1.0)
+                forge.audio.play("assets/sounds/beep_no.wav", 0.8)
+                PROMPT = { text = "The line is dead", left = 2.2 }
+                show.t, show.at = 5.4, "lock" -- and goes to look at the cell at once
+            end
+        end
+        return
+    end
+    m.dead = nil
+    if live then
+        local eager = m.thrown and 1.7 or 1.0
+        local k = math.sin(t * 2.6 * eager)
+        m.step = m.thrown and "again" or "live"
+        chirp(dt, m.thrown and 2.6 or 4.2)
+        local eye, dir = forge.player.look()
+        local v = EYE - eye
+        local l = v:length()
+        if l < 9.0 and (v.x * dir.x + v.y * dir.y + v.z * dir.z) / math.max(l, 0.1) > 0.90 then -- whoever looks at what he is doing
+            PROMPT = { text = m.thrown and "F  Once more" or "F  Send SPARK in", left = 0.12 }
+        end
+        if k > 0.92 and math.random() < dt * 20 then forge.fx.burst(vec3(C.LOCK.x + 0.25, C.LOCK.y + 0.6, C.LOCK.z + 0.25), 3, vec3(0.6, 1.8, 6.0)) end
+        -- in to the cut, out again, and a look back at whoever is watching
+        return lure({ capsule = true, at = vec3(C.LOCK.x + 0.15 * math.sin(t * 1.9), 9.95 + 0.12 * math.sin(t * 3.1), C.LOCK.z + 1.15 - 0.45 * k),
+                      look = EYE, back = k < -0.35, station = vec3(IN.x, IN.y, IN.z), word = m.thrown and "once more" or "into the line" })
+    end
+    if forge.player.holding() == CELL then
+        m.step = "carry"
+        chirp(dt, 3.0)
+        return lure({ capsule = true, at = vec3(C.SEAT.x, C.SEAT.y + 0.95 + 0.16 * math.sin(t * 4.0), C.SEAT.z + 0.1), look = pp })
+    end
+    if show.t > 6.0 then show.t = 0.0 show.at = show.at == "lock" and "cell" or "lock" show.chirp = 1.6 end
+    m.step = show.at
+    local goal = show.at == "lock" and EYE or cell
+    local far = show.at == "lock" and 0.85 or 0.75
+    chirp(dt, 2.6)
+    lure({ capsule = true, at = vec3(goal.x + far * math.sin(t * 1.5), goal.y + (show.at == "lock" and 0.75 or 0.95) + 0.1 * math.sin(t * 3.3), goal.z + math.abs(far * math.cos(t * 1.5))),
+           look = goal, back = t % 6.0 > 4.4 })
+end
+C.updateSpark = updateSpark -- (tests)
 
 -- ---- stepping in: this body is set aside, another one is made ---------------------------------------
 function C.stepIn(key, part)
@@ -211,11 +291,13 @@ function C.dash(dir) -- also for tests
     forge.camera.shake(0.10)
     return true
 end
+-- C in a fight is a step aside, on these legs too. In the air, and while nobody fights, it is the burst.
+function C.takes() return PACK.wears("strider") and (not forge.player.grounded() or not (FOES and FOES.fighting())) end
 local LASTS = 0.30
 local function updateBurst(dt, pp)
     burst.cool = burst.cool - dt
     if forge.player.grounded() and burst.t > LASTS then burst.air = false end
-    if forge.input.pressed("c") and not (COMBAT and COMBAT.owns()) then C.dash() end
+    if forge.input.pressed("c") and (C.takes() or not (COMBAT and COMBAT.owns())) then C.dash() end
     if burst.t <= LASTS then
         burst.t = burst.t + dt
         local k = 1 - 0.35 * burst.t / LASTS
@@ -232,7 +314,13 @@ function C.hint() -- on the crest, in place of the dam's own line
     if not m.plans.strider then return "The crest has given way. Too far to jump" end
     if m.legs == "strider" then return "Across: jump, then the burst" end
     if m.made.strider or C.free(TUBE) then return "The capsule by the stairs is open" end
-    return "A plan for legs. The capsule by the stairs could print them, but it is locked"
+    local step = M().step -- (what he is showing, half said)
+    if step == "again" then return "He was thrown out. He does not look finished" end
+    if step == "hurt" then return "Something in there threw him out" end
+    if step == "live" then return "The lock's line is live again. SPARK cannot keep still" end
+    if step == "carry" then return "There is an empty cradle beside the lock" end
+    if step == "cell" then return "SPARK keeps going back to that cell" end
+    return "The capsule by the stairs could print them. A lock sits on its line, and the line is cut"
 end
 
 function C.update(dt, pp)
@@ -258,6 +346,7 @@ function C.update(dt, pp)
         forge.scene.setEmissive("Plan Coil Glow", vec3(4.0, 1.7, 0.25) * (0.7 + 0.3 * math.sin(m.calm * 2.1)))
     end
     updateLock(dt, pp)
+    updateSpark(dt, pp)
     if m.after then m.after = m.after - dt if m.after <= 0 then m.after = nil say("k.lock3") end end
     if pp.y > 8.0 and pp.z < -28 then
         if pp.x > 812 and pp.x < C.GAP.a and not PACK.mem().plans.strider then say("k.gap", 2) end
@@ -266,6 +355,7 @@ function C.update(dt, pp)
 end
 function C.reset()
     CAPSULE_MEM = fresh()
+    lure(nil)
     burst.t, burst.cool, burst.air = 1.0, 0.0, false
     if C.built then
         VAULT.sendHome({ name = CELL, pos = C.CELL })

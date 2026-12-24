@@ -686,6 +686,8 @@ void PhysicsWorld::pushCharacter(const glm::vec3& velocity) { m_impl->characterP
 
 glm::vec3 PhysicsWorld::characterVelocity() const { return m_impl->characterLastVelocity; }
 
+glm::vec3 PhysicsWorld::characterCarry() const { return m_impl->characterCarry; }
+
 glm::vec3 PhysicsWorld::characterPosition() const {
     const JPH::RVec3 p = m_impl->character->GetPosition();
     return {p.GetX(), p.GetY(), p.GetZ()};
