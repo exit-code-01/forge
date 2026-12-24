@@ -202,7 +202,7 @@ local function updateGuide(dt, pp)
             guide.lost = 0
         else
             guide.lost = guide.lost + dt
-            if guide.lost > 4 and d < 60 then VOICE.say("h.away", { once = true, p = 2 }) end
+            if guide.lost > 4 and d < 60 and m.greeted and not W.coming and flat(pp, S) > 24 then VOICE.say("h.away", { once = true, p = 2 }) end
         end
         W.guideAt = vec3(gx, y(gx, gz) + 1.5, gz)
     end
@@ -710,7 +710,7 @@ function W.update(dt, pp)
         speaking.left = speaking.left - dt
         if speaking.left <= 0 then W.next() end
     end
-    if not m.greeted and m.clock > 5 then m.greeted = true VOICE.say("h.in", { p = 2, once = true }) end
+    if not m.greeted and not W.coming and flat(pp, S) > 15 and pp.z < S.z - 8 then m.greeted = true VOICE.say("h.in", { p = 2, once = true }) end
     updateGuide(dt, pp)
     if forge.input.pressed("g") and not CINEMA.active then W.askWay() end
     updateLead(dt, pp)

@@ -380,6 +380,10 @@ def dam():
     for x, z in ((764.35, face(764.35, 9) + 0.12), (839.8, face(839.8, 9) + 0.12), (839.8, back(839.8) + 0.17), (760.3, back(760.3) + 0.17)):  # end posts
         p.ebox(x - 0.32, x + 0.32, 8.7, 10.25, z - 0.32, z + 0.32, DAM, 0.05, 2)
         p.ebox(x - 0.40, x + 0.40, 10.2, 10.38, z - 0.40, z + 0.40, DAM, 0.05, 2)
+    # both ends run on into the rock: no way round them into the lake
+    for x0, x1, z0, z1 in ((755.6, 760.1, -34.62, -34.24), (839.75, 840.30, -36.70, -34.90)):
+        p.ebox(x0, x1, 7.6, 9.86, z0, z1, DAM, 0.04, 1)
+        p.ebox(x0 - 0.05, x1 + 0.05, 9.84, 10.0, z0 - 0.07, z1 + 0.07, DAM, 0.03, 1)
     for g in GATES:  # piers under the hoist houses, their lake-side pair stands in the water
         z = back(g) + 0.62
         for s in (-1, 1):

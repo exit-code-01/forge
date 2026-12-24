@@ -2188,4 +2188,37 @@ Heights come from the ground itself; rays through 8,000 tree trunks took 52 s.
 
 **Quests** (`quests.lua`) are data on top of the missions; the journal lists people first and never says main or
 side. A thin compass and the distance to the next known place show in open lands only.
-Suites `nav` (28), `quests` (34), `wood` (46).
+Suites `nav` (28), `quests` (34), `wood`.
+
+## ADR-048: After the first play-through: one journey, one voice, things that are there
+
+**The cabin ride is a journey, not a film.** It cannot be skipped (`forge.hud.offer_skip(false)`), shows no title
+card, and goes dark only while the wood is built. `ENDING.hang` then carries the same cabin over the last 52 m of
+the wood's own line (`wood_home.lua`), by night, with the player in it. The body, the steps and the chase camera
+use the character's velocity WITHOUT that of the ground it stands on (`PhysicsWorld::characterCarry`): it walked
+on the spot in every moving cabin before.
+
+**Hours.** The wood has a night, a morning and an evening (`WOOD.setHour`); the hour is in the save. The chair by
+the stove goes from one to the next, mends the hull and saves. Saves from before this start in the morning.
+
+**The game says when it saves.** A mark at the lower right for 2.6 s after each file, and a card at the start that
+shows it. Files were and are written whole and then renamed, so the mark warns more than it must. New: a save after
+every rebirth and every rest.
+
+**A drone that wants something.** `drone.lure = { at, look, station, word }`: SPARK flies there by himself when he
+has nothing to do, and a look near it is enough for F. The lock on the crest uses it for four states (look at the
+cell, look at the cradle, let me in, once more); G in the wood uses it to lead three hops of ten metres instead of
+drawing the way on the ground. The compass shows a goal in the wood only while he does.
+
+**The broken crest** is a shaft: the lake runs over what is left of its side (`spl_breach_slick`, dark, and
+`spl_breach_fall`, white, `tools/gen_dam_water.py`) and a row of sheet piles keeps it off the hall. The piles also
+do what an invisible wall did before: nobody walks round the gap over the roof. The other invisible walls on the
+crest are gone; rails, hoists and catwalks collide with their own triangles. A fall of more than 6.2 m onto
+something hard ends a body, at the dam and beyond (`reborn.lua`).
+
+**The wood is solid.** Scattered logs, root plates and rocks have boxes (`Species.box`), props their own triangles.
+Plants bend away from the player (one vec4 in the frame uniform, `wind.glsl`), rustle, and bushes slow one down
+(`forge.world.brush`, `forge.player.wade`).
+
+**KEEPER's voice** changes once, at the tower, and never back: the kind voice in the wood read as a mistake.
+Suites `pack` (49) and `wood` (68) hold the checks for all this.
