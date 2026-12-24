@@ -877,8 +877,9 @@ void ScriptEngine::bindScene() {
         read("voice", v.voice);
         read("flash", v.flash);
         each(*t, "rows", [&](const sol::table& r) {
-            v.rows.push_back({text(r, "name"), text(r, "value"), static_cast<int>(number(r["state"])),
-                              number(r["fresh"]), truth(r["typing"])});
+            v.rows.push_back({text(r, "name"), text(r, "value"),
+                              static_cast<int>(number(r["state"])), number(r["fresh"]),
+                              truth(r["typing"])});
         });
         if (const sol::object cells = (*t)["cells"]; cells.get_type() == sol::type::table) {
             const sol::table c = cells.as<sol::table>();

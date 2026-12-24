@@ -94,7 +94,8 @@ void spot(ImDrawList* draw, ImVec2 c, float radius, ImU32 middle) {
     constexpr int kSides = 18;
     const ImVec2 low = draw->GetClipRectMin();
     const ImVec2 high = draw->GetClipRectMax();
-    if (c.x + radius < low.x || c.x - radius > high.x || c.y + radius < low.y || c.y - radius > high.y) {
+    if (c.x + radius < low.x || c.x - radius > high.x || c.y + radius < low.y ||
+        c.y - radius > high.y) {
         return;
     }
     const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
@@ -235,9 +236,10 @@ void Painter::power(float left, float right) const {
     heat = std::max(heat + 0.5f * v.hit, 0.12f);
     const float x0 = left - 60.0f * v.leave;
     words(x0, 112.0f, 17.0f, "POWER", amber(0.80f * alpha), 5.0f, true);
-    constexpr float kTall = 142.0f;
-    const float end = number(static_cast<int>(shown + 0.5f), x0 + 7.0f, 156.0f, kTall, heat);
-    percent(end + 2.0f, 156.0f + kTall * 0.56f, kTall * 0.44f, heat * 0.9f);
+    const float tall = std::min(142.0f, 0.158f * (right - left)); // (a 4:3 picture has less room)
+    const float top = 298.0f - tall;
+    const float end = number(static_cast<int>(shown + 0.5f), x0 + 7.0f, top, tall, heat);
+    percent(end + 2.0f, top + tall * 0.56f, tall * 0.44f, heat * 0.9f);
 
     // The bar: cells that light one by one, the last of them unsure.
     const float y0 = 338.0f;
@@ -258,7 +260,8 @@ void Painter::power(float left, float right) const {
         }
         box(x + 1.5f, mid - half, x + step - 1.5f, mid + half, amber(0.075f * alpha));
         if (on > 0.0f) {
-            box(x - 1.0f, mid - half - 5.0f, x + step + 1.0f, mid + half + 5.0f, amber(0.10f * on * alpha));
+            box(x - 1.0f, mid - half - 5.0f, x + step + 1.0f, mid + half + 5.0f,
+                amber(0.10f * on * alpha));
             box(x + 1.5f, mid - half, x + step - 1.5f, mid + half, amber(0.92f * on * alpha));
         }
     }
@@ -280,7 +283,8 @@ void Painter::power(float left, float right) const {
             const float a = std::max(x, 0.0f);
             const float b = std::min(x + len, reach);
             if (b > a) {
-                box(a, mid - half * 0.36f - 3.0f, b, mid + half * 0.36f + 3.0f, pale(0.16f * v.fed * alpha));
+                box(a, mid - half * 0.36f - 3.0f, b, mid + half * 0.36f + 3.0f,
+                    pale(0.16f * v.fed * alpha));
                 box(a, mid - half * 0.36f, b, mid + half * 0.36f, pale(0.95f * v.fed * alpha));
             }
         }
@@ -301,7 +305,8 @@ void Painter::rows(float left, float right) const {
         const float off = v.leave * (70.0f + 26.0f * static_cast<float>(n));
         const float a = alpha * (1.0f - v.leave);
         if (r.fresh > 0.0f) { // it has just been settled
-            box(left - 10.0f + off, y - 4.0f, right + off, y + kSize + 7.0f, amber(0.22f * r.fresh * a));
+            box(left - 10.0f + off, y - 4.0f, right + off, y + kSize + 7.0f,
+                amber(0.22f * r.fresh * a));
         }
         const float end = words(left + off, y, kSize, r.name, amber(0.95f * a), 2.6f, true);
         const bool lit = std::fmod(v.clock * 3.4f, 1.0f) < 0.55f;
@@ -314,11 +319,13 @@ void Painter::rows(float left, float right) const {
         }
         if (r.state == 2) { // it failed: a block, so that it is seen from the couch
             const float w = wide(kSize, r.value, 2.6f, true);
-            box(value - 7.0f + off, y - 2.0f, value + w + 5.0f + off, y + kSize + 4.0f, alarm((lit ? 0.95f : 0.30f) * a));
+            box(value - 7.0f + off, y - 2.0f, value + w + 5.0f + off, y + kSize + 4.0f,
+                alarm((lit ? 0.95f : 0.30f) * a));
             words(value + off, y, kSize, r.value, lit ? ink(0, 0, 0, a) : alarm(a), 2.6f, true);
         } else if (!r.value.empty()) {
             const float stop = words(value + off, y, kSize, r.value,
-                                     r.state == 1 ? amber(0.62f * a) : pale(0.96f * a), 2.6f, r.state == 0);
+                                     r.state == 1 ? amber(0.62f * a) : pale(0.96f * a), 2.6f,
+                                     r.state == 0);
             if (r.state == 1 && lit) {
                 box(stop + 2.0f, y + 2.0f, stop + 11.0f, y + kSize, amber(0.7f * a));
             }
@@ -391,11 +398,12 @@ void Painter::voice() const {
         const float body = std::exp(-w * w * 4.5f);
         const float y = std::sin(x * 0.050f - t * 11.0f) * 0.55f +
                         std::sin(x * 0.113f + t * 17.0f) * 0.30f * (0.4f + loud) +
-                        std::sin(x * 0.021f + t * 4.0f) * 0.45f + std::sin(x * 0.21f - t * 43.0f) * 0.24f * loud;
+                        std::sin(x * 0.021f + t * 4.0f) * 0.45f +
+                        std::sin(x * 0.21f - t * 43.0f) * 0.24f * loud;
         line.push_back(at(x, mid + y * body * tall));
     }
     const int n = static_cast<int>(line.size());
-    band(draw, line, 30.0f + 34.0f * loud, amber((0.05f + 0.12f * loud) * alpha));
+    band(draw, line, 30.0f + 34.0f * loud, amber((0.045f + 0.075f * loud) * alpha));
     band(draw, line, 9.0f, amber((0.12f + 0.22f * loud) * alpha));
     draw->AddPolyline(line.data(), n, amber((0.55f + 0.45f * loud) * alpha), 0, 2.4f);
     draw->AddPolyline(line.data(), n, pale(0.8f * loud * alpha), 0, 1.3f);
@@ -458,7 +466,8 @@ void drawBootScreen(ImDrawList* draw, ImVec2 all, const GameUi& ui, const forge:
                 draw->PushClipRect({0.0f, y}, {all.x, next}, true);
                 p.paint();
                 if (std::abs(p.shift) > 8.0f) {
-                    draw->AddRectFilled({0.0f, y}, {all.x, y + 1.5f}, pale(0.5f * v.torn * v.alpha));
+                    draw->AddRectFilled({0.0f, y}, {all.x, y + 1.5f},
+                                        pale(0.5f * v.torn * v.alpha));
                 }
                 draw->PopClipRect();
                 y = next;
@@ -482,7 +491,7 @@ void drawBootScreen(ImDrawList* draw, ImVec2 all, const GameUi& ui, const forge:
     if (v.flash > 0.02f) {
         draw->AddRectFilled({0.0f, 0.0f}, all, ink(255, 150, 44, v.flash));
         const ImVec2 c{0.5f * all.x, 0.5f * all.y};
-        const float core = std::max(1.4f * v.flash - 0.4f, 0.0f); // (gone before its rim could show)
+        const float core = std::max(1.4f * v.flash - 0.4f, 0.0f); // (its rim never shows)
         spot(draw, c, 0.70f * all.x, ink(255, 226, 170, core));
         spot(draw, c, 0.34f * all.x, ink(255, 244, 220, core * core));
     }

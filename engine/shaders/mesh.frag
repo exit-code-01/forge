@@ -645,13 +645,14 @@ vec2 ringSlope(vec2 p, vec2 at, float age, float strength, float blur) {
 }
 
 // How bright the letters are where x (metres from the word's middle) falls among them.
-float letterLight(float x, vec3 a, vec3 b, vec3 c, vec3 d) {
+// soft: metres over which one gives way to the next.
+float letterLight(float x, float soft, vec3 a, vec3 b, vec3 c, vec3 d) {
     float light[11] = float[](a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y);
     // Half way between one letter and the next (title.lua: WIDE, GAP).
     const float kEnd[10] = float[](-3.99, -2.99, -2.07, -1.15, -0.21, 0.71, 1.63, 2.59, 2.99, 3.97);
     float seen = light[0];
     for (int i = 1; i < 11; ++i) {
-        seen = mix(seen, light[i], smoothstep(-0.17, 0.17, x - kEnd[i - 1]));
+        seen = mix(seen, light[i], smoothstep(-soft, soft, x - kEnd[i - 1]));
     }
     return seen;
 }
@@ -723,9 +724,10 @@ vec3 stillWater(GpuMaterial mat, vec3 v, float viewDist, out float covered) {
         float shape = inside * textureLod(uTextures[mat.tex.x], vec2(uv.x, 1.0 - uv.y), level).r;
         // the lit air round the tubes
         float glow = 0.045 * exp(-2.4 * abs(uv.y - 0.5) - 1.6 * max(abs(hit.x) - 4.4, 0.0));
-        float light = letterLight(hit.x, lettersA, lettersB, lettersC, lettersD) * 4.0;
+        float light = letterLight(hit.x, 0.17, lettersA, lettersB, lettersC, lettersD) * 4.0;
+        float round_ = letterLight(hit.x, 0.90, lettersA, lettersB, lettersC, lettersD) * 4.0;
         vec3 tone = mix(vec3(2.5, 3.1, 4.0), vec3(11.0, 4.7, 0.7), lettersD.z);
-        color += tone * (light * (shape + glow) * kShare[i] * smoothstep(0.0, 0.05, abs(r.z)));
+        color += tone * ((light * shape + round_ * glow) * kShare[i] * smoothstep(0.0, 0.05, abs(r.z)));
     }
     color *= mirrors;
 

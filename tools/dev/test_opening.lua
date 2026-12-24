@@ -1,5 +1,5 @@
 -- tools/dev/test_opening.lua - New Game until the player holds the controls (title.lua, boot.lua, story.lua).
--- cp tools/dev/test_opening.lua build/_run/<dir>/build/_cmd.lua ; about 90 s; 24 lines "T> PASS", then "T> DONE".
+-- cp tools/dev/test_opening.lua build/_run/<dir>/build/_cmd.lua ; about 2 minutes; 24 lines "T> PASS", then "T> DONE".
 -- Played once to its end, then skipped at every stage: what is left behind must be the same each time.
 local Q = {}
 local function log(s) forge.log("T> " .. s) end
