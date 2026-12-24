@@ -602,30 +602,35 @@ def hall():  # the turbine hall's street front (plane z = -6) and its roof edge
         x = 829.0 + k * 1.3
         p.cyl(E(x, 7.4, -7.4), E(x, 8.25, -7.4), 0.05, METAL, n=8)
         p.lathe([(0.05, 0), (0.13, 0.03), (0.05, 0.10), (0.13, 0.13), (0.05, 0.20), (0.13, 0.23), (0.05, 0.30), (0.03, 0.42), (0, 0.42)], "pbr_painted_metal.white", at=E(x, 8.2, -7.4), n=12)
-    # where the roof meets the dam: a strip of lead over the joint, and a fence toward the terrace
+    # where the roof meets the dam: a strip of lead over the joint; and a fence toward the terrace and the far crest
     p.along(lambda x: face(x, 7.4), 813.7, 840.1, 2.2, 7.0, 7.56, -0.10, 1.75, STEEL, 0.02)
-    z = -28.2
-    while z < -6.4:
-        p.cyl(E(839.72, 7.4, z), E(839.72, 10.35, z), 0.035, OXIDE, n=8)
-        z += 2.17
-    for y in (7.75, 9.95):
-        p.beam(E(839.72, y, -28.4), E(839.72, y, -6.3), 0.05, OXIDE)
-    for k in range(140):
-        z = -28.32 + k * 0.158
-        p.beam(E(839.72, 7.62, z), E(839.72, 10.22 + 0.05 * (k % 2), z), 0.022, OXIDE)
-    # arms and barbed wire on top of it: from the skylight one could jump the bars
-    z = -28.2
-    while z < -6.4:
-        p.beam(E(839.72, 10.30, z), E(839.40, 11.55, z), 0.05, OXIDE)
-        z += 2.17
-    for i in range(5):
-        y, x = 10.50 + 0.25 * i, 839.67 - 0.064 * i
-        sagging = [E(x, y - 0.05 * math.sin((k % 4) / 4 * math.pi), -28.2 + k * 2.17 / 4) for k in range(41)]
-        for a, b in zip(sagging, sagging[1:]):
-            p.beam(a, b, 0.016, RUST)
-        for k in range(87):
-            z = -28.1 + k * 0.25
-            p.beam(E(x - 0.04, y - 0.03, z), E(x + 0.04, y + 0.03, z + 0.03), 0.010, RUST)
+    # bars with arms and barbed wire on top: from the skylight one could jump the bars alone. Along the roof's end, and
+    # along the dam as far as the sheet piles, where the kerb is a jump high
+    def bars(a, b, lean):
+        a, b, lean = Vector(a), Vector(b), Vector(lean)
+        at = lambda t, y, out=0.0: E(a.x + (b.x - a.x) * t + lean.x * out, y, a.y + (b.y - a.y) * t + lean.y * out)
+        length = (b - a).length
+        n = max(1, round(length / 2.17))
+        for k in range(n + 1):
+            p.cyl(at(k / n, 7.4), at(k / n, 10.35), 0.035, OXIDE, n=8)
+            p.beam(at(k / n, 10.30), at(k / n, 11.55, 0.32), 0.05, OXIDE)
+        for y in (7.75, 9.95):
+            p.beam(at(0, y), at(1, y), 0.05, OXIDE)
+        m = round(length / 0.158)
+        for k in range(m):
+            t = (k + 0.5) / m
+            p.beam(at(t, 7.62), at(t, 10.22 + 0.05 * (k % 2)), 0.022, OXIDE)
+        for i in range(5):
+            y, out = 10.50 + 0.25 * i, 0.05 + 0.064 * i
+            line = [at(k / (4 * n), y - 0.05 * math.sin((k % 4) / 4 * math.pi), out) for k in range(4 * n + 1)]
+            for q, w in zip(line, line[1:]):
+                p.beam(q, w, 0.016, RUST)
+            for k in range(round(length / 0.25)):
+                c = at((k + 0.4) * 0.25 / length, y, out)
+                p.beam(c + Vector((-0.04, -0.02, -0.03)), c + Vector((0.04, 0.02, 0.03)), 0.010, RUST)
+    bars((839.90, -28.2), (839.90, -5.30), (-1, 0))
+    bars((831.35, -27.75), (839.90, -27.75), (0, 1))
+    bars((831.35, -29.10), (831.35, -27.75), (-1, 0))
     # downpipes
     for x in (823.05 - 0.9, 837.7):
         p.cyl(E(x, 1.3, -5.60), E(x, 6.9, -5.60), 0.07, RUST, n=10)

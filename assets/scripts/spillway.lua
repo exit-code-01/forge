@@ -1188,16 +1188,16 @@ for _, q in ipairs({
     { "d_camp", "scrap", 2, 816.6, 1.0, 14.6 }, { "d_boat", "scrap", 2, 789.6, 1.0, 17.2, "collar" }, { "d_case", "wire", 1, 832.6, 1.0, 23.6 },
     { "d_gen", "wire", 2, 812.8, 1.0, 29.6 }, { "d_sign", "scrap", 1, 803.4, 1.0, 27.2 }, { "d_step", "scrap", 1, 765.7, 1.0, 1.8 },
     { "d_trunk", "wire", 2, 786.8, 1.0, 25.6 }, { "d_lip", "scrap", 1, 807.4, 1.0, -2.6 }, { "d_hall", "wire", 1, 816.0, 1.0, -25.4 },
-    { "d_hall2", "scrap", 2, 836.6, 1.0, -9.4 }, { "d_hoist", "scrap", 2, 779.6, 9.0, -32.7 }, { "d_hoist2", "glass", 1, 792.4, 9.0, -32.7 },
-    { "d_hut", "wire", 1, 805.5, 9.06, -35.9 }, { "d_deck", "scrap", 1, 812.6, 9.0, -30.0 }, { "d_terr", "scrap", 2, 846.0, 9.0, -32.4, nil, "strider" }, { "d_terr2", "glass", 1, 857.6, 9.0, -31.4, nil, "strider" },
-    { "d_e1", nil, 0, 797.0, 1.0, 20.0 }, { "d_e2", nil, 0, 828.0, 1.0, 5.0 }, { "d_e3", nil, 0, 771.0, 1.0, 22.0 }, { "d_e4", nil, 0, 785.0, 9.0, -29.8 },
+    { "d_hall2", "scrap", 2, 836.6, 1.0, -9.4 }, { "d_hoist", "scrap", 2, 777.2, 9.0, -33.6 }, { "d_hoist2", "glass", 1, 792.4, 9.0, -32.7 },
+    { "d_hut", "wire", 1, 805.5, 9.06, -35.9 }, { "d_deck", "scrap", 1, 811.6, 9.0, -31.8 }, { "d_terr", "scrap", 2, 846.0, 9.0, -32.4, nil, "strider" }, { "d_terr2", "glass", 1, 857.6, 9.0, -31.4, nil, "strider" },
+    { "d_e1", nil, 0, 797.0, 1.0, 20.0 }, { "d_e2", nil, 0, 828.0, 1.0, 5.0 }, { "d_e3", nil, 0, 771.0, 1.0, 22.0 }, { "d_e4", nil, 0, 786.0, 9.0, -31.2 },
     { "d_e5", nil, 0, 800.0, 9.0, -32.5 }, { "d_e6", nil, 0, 778.0, 1.0, 9.0 },
     -- in plain sight on the way to the gap: all the Strider costs, and it is the way across
-    { "d_trolley", "scrap", 3, 782.5, 9.0, -29.6 }, { "d_chain", "wire", 2, 780.0, 9.0, -29.4 }, { "d_chest", "scrap", 2, 815.0, 9.0, -31.5 }, { "d_chest2", "wire", 2, 816.0, 9.0, -31.3 },
+    { "d_trolley", "scrap", 3, 783.4, 9.0, -31.7 }, { "d_chain", "wire", 2, 779.8, 9.0, -31.0 }, { "d_chest", "scrap", 2, 815.0, 9.0, -31.5 }, { "d_chest2", "wire", 2, 816.0, 9.0, -31.3 },
     -- off the path (spillway_places.lua)
     { "d_shelf", "glass", 1, 756.3, 12.3, -20.6 }, { "d_wood", "scrap", 1, 750.2, 12.6, -13.0 }, { "d_cove", "scrap", 2, 757.3, 8.9, -41.6 }, { "d_ledge", "wire", 2, 756.3, 6.4, 5.4 },
-    { "d_alley", "scrap", 2, 842.6, 1.2, -9.4 }, { "d_alley2", "wire", 1, 843.4, 1.6, -16.6 }, { "d_cleft", "glass", 1, 813.6, 1.7, 38.2 }, { "d_cache", "scrap", 2, 838.2, 1.2, 31.8 },
-    { "d_race", "scrap", 1, 786.0, 5.8, -11.2 }, { "d_pole", "wire", 2, 860.2, 9.2, -25.0, nil, "strider" }, { "d_e7", nil, 0, 753.8, 12.4, -24.6 }, { "d_e8", nil, 0, 843.0, 2.4, 24.6 },
+    { "d_alley", "scrap", 2, 842.6, 1.2, -9.4 }, { "d_alley2", "wire", 1, 843.4, 1.6, -16.6 }, { "d_cleft", "glass", 1, 812.2, 3.4, 37.0 }, { "d_cache", "scrap", 2, 838.2, 1.2, 31.8 },
+    { "d_race", "scrap", 1, 786.0, 5.8, -11.2 }, { "d_pole", "wire", 2, 860.2, 9.2, -25.0, nil, "strider" }, { "d_e7", nil, 0, 753.8, 11.9, -24.6 }, { "d_e8", nil, 0, 843.0, 3.6, 24.6 },
 }) do PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "dam", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]), plan = q[7], past = q[8] } end -- (past: only after the gap was crossed)
 
 function Z.wrenLine() -- what Wren says on the Surface once the signal is sent

@@ -109,6 +109,17 @@ function SURFACE_DRESS(K)
     put("srf_stone_small_c", 416, ground(416, -1.6) - 0.04, -1.6, 50, 1.2, "mesh")
     put("srf_stone_small_c", 400, ground(400, -38) - 0.04, -38, 10, 1.0, "mesh")
 
+    -- ---- small places off the path, each with something to find (surface.lua, PACK_SPOTS; models: build_dam_places.py)
+    for _, q in ipairs({
+        { "spl_shelter", 397.0, -45.4, 8.0, 4 },    -- somebody slept in the cleft of the north wall
+        { "spl_handcart", 440.2, 36.2, 4.0, 150 },  -- the south-east corner
+        { "spl_lookout", 364.9, 32.6, 4.0, 88 },    -- the far bank: a seat over the ravine
+        { "spl_cache", 440.6, -8.4, 5.0, -70 },     -- beside the rubble in the east wall
+        { "spl_chest", 354.9, 13.2, 7.0, 84 },      -- and in the west wall
+    }) do
+        put(q[1], q[2], ground(q[2], q[3], q[4]) - 0.03, q[3], q[5], 1.0, "mesh")
+    end
+
     -- ---- inside the head-house: the facility's own panels, floor and lamps (the first room up here)
     local function piece(model, x, y, z, yaw, sx, sy, sz)
         if not forge.scene.has_model(model) then return end
