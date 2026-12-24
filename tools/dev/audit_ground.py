@@ -264,12 +264,12 @@ def look(log, land, out):
         note("void", "", (x, y, z), "the ground ends", (x, y, z))
     for name, o, d, hit in walls:
         ok = False
-        for up in (0.0, 0.25, -0.25):
-            p, n, k, t = vt.ray_cast(Vector((o[0], o[1] + up, o[2])) - Vector(d) * 0.05, Vector(d), hit + 0.45)
-            ok = ok or p is not None
+        at = [o[k] + d[k] * hit for k in range(3)]
+        for ahead in (0.0, 0.35):
+            ok = ok or vt.find_nearest(Vector(at) + Vector(d) * ahead, 0.5)[0] is not None
         if not ok:
-            at = [o[k] + d[k] * hit for k in range(3)]
-            note("wall", name, at, "bumps into nothing to see", o)
+            q = vt.find_nearest(Vector(at), 6.0)
+            note("wall", name, at, "bumps into nothing to see for %.1f m" % (q[3] if q[0] is not None else 6), o)
 
     feet = [q for q in nodes if q[3] == "o"]
     dirs8 = [(math.cos(a * math.pi / 4), 0, math.sin(a * math.pi / 4)) for a in range(8)]
@@ -307,7 +307,7 @@ def look(log, land, out):
                     e = ents[back[0]]
                     note("back", f'{e["name"]} ({e["mesh"]})', back[1], "seen from its missing side", (x, y, z))
                 if p is None:
-                    if pitch < 0:
+                    if pitch < 0 and all(see((eye[0] + j, eye[1] + j, eye[2] - j), d)[0] is None for j in (-0.03, 0.03)):  # (not just a joint)
                         far = (eye[0] + d[0] * 25, eye[1] + d[1] * 25, eye[2] + d[2] * 25)
                         note("nothing", "", (x, y, z), f"looking {math.degrees(math.atan2(d[0], -d[2])):.0f} deg, pitch {pitch}: nothing there", far)
                     continue
@@ -333,11 +333,17 @@ def draw(land, out):
     dry = np.array([(q[0], q[2], q[1], q[5]) for q in nodes if q[3] != "w"])
     wet = np.array([(q[0], q[2]) for q in nodes if q[3] == "w"] or [(np.nan, np.nan)])
     steep = np.array([(q[0], q[2]) for q in nodes if q[3] == "s"] or [(np.nan, np.nan)])
+    rim = os.path.join(ROOT, "assets", "scripts", "%s_rim.lua" % dict(dam="spillway", valley="surface")[land])
     w, h = np.ptp(dry[:, 0]) + 16, np.ptp(dry[:, 1]) + 16
     fig, ax = plt.subplots(figsize=(18, max(6, 18 * h / w)), dpi=100)
     ax.scatter(wet[:, 0], wet[:, 1], s=5, c="#9ec7ea", marker="s", linewidths=0)
     p = ax.scatter(dry[:, 0], dry[:, 1], s=7, c=dry[:, 2], cmap="viridis", marker="s", linewidths=0)
     ax.scatter(steep[:, 0], steep[:, 1], s=1, c="k", linewidths=0)
+    if os.path.exists(rim):
+        for q in re.findall(r"\{ ([-\d., ]+) \}", open(rim).read()):
+            x, _, z, hx, _, _, yaw = (float(t) for t in q.split(","))
+            c, s_ = math.cos(math.radians(yaw)) * hx, -math.sin(math.radians(yaw)) * hx
+            ax.plot([x - c, x + c], [z - s_, z + s_], color="red", lw=1)
     fig.colorbar(p, ax=ax, fraction=0.02, pad=0.01, label="height, m")
     tint = dict(void="red", wall="magenta", ghost="orange", sink="brown", nothing="black", back="gray")
     for i, r in enumerate(rows):

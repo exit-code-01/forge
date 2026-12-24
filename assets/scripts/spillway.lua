@@ -257,6 +257,12 @@ local function prop(name, pos, scale, tex, solid, mesh, opts)
     K.box(name, pos, scale, tex, solid, false, mesh, opts)
     count = count + 1
 end
+-- an unseen collider: behind the rock, or inside a model
+local function back(name, x0, x1, y0, y1, z0, z1)
+    forge.scene.spawn(name, vec3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5), vec3(0.001, 0.001, 0.001),
+                      vec3((x1 - x0) * 0.5, (y1 - y0) * 0.5, (z1 - z0) * 0.5), "metal", false)
+    count = count + 1
+end
 local ROCK = vec3(0.70, 0.58, 0.50)
 local ROCK2 = vec3(0.58, 0.48, 0.44)
 local ROCK3 = vec3(0.48, 0.40, 0.38)
@@ -280,19 +286,19 @@ local function buildGround()
     -- The canyon is one set of meshes, spl_terr_* (tools/gen_dam_rock.py), placed by spillway_dress.lua: its
     -- triangles are the walls. These boxes stand unseen inside the rock, in case something gets through.
     -- (a gap for the rail tunnel, z 29.6 .. 33.4)
-    blk("Spl Cliff S", 730, 880, -4, 10, 50, 62, "concrete", ROCK2)
-    blk("Spl Cliff W", 730, 750, -4, 10, -200, 29.6, "concrete", ROCK)
-    blk("Spl Cliff W2", 730, 750, -4, 10, 33.4, 62, "concrete", ROCK)
+    back("Spl Cliff S", 730, 880, -4, 10, 50, 62)
+    back("Spl Cliff W", 730, 746, -4, 8, -200, 29.6)
+    back("Spl Cliff W2", 730, 750, -4, 10, 33.4, 62)
     blk("Spl Tunnel N", 640, 759.4, -1, 5, 29.2, 29.6, "metal_dark")
     blk("Spl Tunnel S", 640, 759.4, -1, 5, 33.4, 33.8, "metal_dark")
     blk("Spl Tunnel Bed", 636, 760, -1.0, 0.78, 29.6, 33.4, "concrete", CONC2)
     for i = 0, 19 do
         forge.scene.spawn("Spl Tunnel " .. i, vec3(643 + i * 6, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_tunnel")
     end
-    forge.scene.spawn("Spl Portal", vec3(760, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_portal")
+    forge.scene.spawn("Dress Col Spl Portal", vec3(760, 1.04, 31.5), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_portal", { collider = "mesh" })
     blk("Spl Tunnel End", 634, 640, -1.0, 6.0, 29.0, 34.0, "metal_dark")
-    blk("Spl Cliff E", 872, 890, -4, 14, -200, 62, "concrete", ROCK)
-    blk("Spl Cliff E2", 853, 872, -4, 10, -20, 50, "concrete", ROCK)
+    back("Spl Cliff E", 872, 890, -4, 14, -200, 62)
+    back("Spl Cliff E2", 853, 872, -4, 10, -19, 50)
     -- the dam is spl_dam (tools/blender/build_dam.py), an arch in front of and over this core
     -- (between x 822 and 830.5 the crest has given way: the lake falls into the shaft behind it, build_dam.py)
     blk("Spl Dam", 760, 820.2, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
@@ -337,8 +343,8 @@ local function buildWest()
     end
     waterSlab("Spl Water W", 766, 782, -23.9, -9, WY)
     -- the sluice gate at the dam end (a dark frame in the face: where the water goes)
-    blk("Spl Sluice Frame", 770, 778, -3.5, 4.5, -27.9, -27.7, "metal_dark", nil, false)
-    blk("Spl Sluice Slab", 771, 777, -3.5, 3.8, -27.7, -27.6, "metal", vec3(0.5, 0.45, 0.4), false)
+    blk("Spl Sluice Frame", 770, 778, -3.5, 4.5, -27.9, -27.7, "metal_dark")
+    blk("Spl Sluice Slab", 771, 777, -3.5, 3.8, -27.7, -27.6, "metal", vec3(0.5, 0.45, 0.4))
     -- the counterweight: a frame, the plate, a gauge post with three lamps
     blk("Spl Plate Frame", PLATE.x - 1.7, PLATE.x + 1.7, 0.9, 1.04, PLATE.z - 1.7, PLATE.z + 1.7, "metal_dark")
     prop("Spl Plate W", vec3(PLATE.x, 1.07, PLATE.z), vec3(3.0, 0.06, 3.0), "metal_orange", true, "plate")
@@ -360,6 +366,7 @@ local function buildCentre()
     for i = 1, 3 do -- three docks hang from beams across the gorge, between guide poles; each hook has a plate to hit
         local z = SLOT_Z[i]
         forge.scene.spawn("Spl Gantry " .. i, vec3(SLOT_X, 0, z), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_gantry")
+        back("Spl Gantry Beam " .. i, SLOT_X - 6.4, SLOT_X + 6.4, 5.05, 5.47, z - 0.28, z + 0.28) -- it carries whoever walks out on it
         forge.scene.spawn("Spl Jam " .. i, vec3(SLOT_X, DOCK_UP, z), vec3(0.001, 0.001, 0.001), vec3(1.3, 0.15, 1.1), "metal", false,
                           nil, { kinematic = true })
         forge.scene.spawn("Spl Dock " .. i, vec3(SLOT_X, DOCK_UP, z), vec3(1, 1, 1), vec3(0, 0, 0), "", false, "spl_dock")
@@ -423,7 +430,7 @@ local function buildCrown()
     prop("Spl Crown Lamp", vec3(762.0, 5.0, -6.4), vec3(0.4, 0.3, 0.2), "metal_red", false, "lamp")
     forge.scene.setEmissive("Spl Crown Lamp", vec3(1.8, 0.1, 0.05))
     blk("Spl Winch Base", 760.2, 763.0, GY, 1.8, -4.4, -0.4, "metal_dark", nil, true, "spl_winch_base")
-    prop("Spl Winch Drum", vec3(760.7, 2.5, -2.4), vec3(0.5, 0.5, 3.4), "metal_orange", false, "spl_winch_drum")
+    prop("Spl Winch Drum", vec3(760.7, 2.5, -2.4), vec3(0.5, 0.5, 3.4), "metal_orange", true, "spl_winch_drum")
     for _, s in ipairs(SEATS) do
         prop(s.name, vec3(s.seat.x, s.seat.y + 0.1, s.seat.z), vec3(1.0, 0.9, 1.0), "metal_yellow", false, "socket")
     end
@@ -467,7 +474,7 @@ local function buildYard()
     for id, sh in pairs(SHUTTERS) do
         local x, dam = sh[1], sh[2]
         local y, z = dam and 1.04 or railY(x), dam and STATION.z or CART.z
-        model("Spl Shutter Frame " .. id, "spl_shutter_frame", vec3(x, y, z))
+        model("Spl Shutter Frame " .. id, "spl_shutter_frame", vec3(x, y, z), nil, dam and { collider = "mesh" } or nil)
         model("Spl Shutter " .. id, "spl_shutter", vec3(x, y + 3.75, z))
         setShutter(id, (id == "A") and 0 or 1)
     end
@@ -542,6 +549,8 @@ local WATERS = {
     { id = "c", x0 = 794, x1 = 806, z0 = -15.2, z1 = -6.0, level = function() return WY end, lane = true },
     { id = "e", x0 = 818, x1 = 834, z0 = -23.0, z1 = -11.0, level = function() return WY end },
     { id = "fall", x0 = 787, x1 = 794, z0 = -16.6, z1 = -9.0, level = function() return WY end },
+    -- the sill the lake runs over at the broken crest: nobody stands in that, or hops across on it
+    { id = "sill", x0 = 821.3, x1 = 831.4, z0 = -37.6, z1 = -34.5, level = function() return 8.6 end },
     -- the shaft behind the broken crest (whoever stands on something down there does not get out either), then the
     -- lake, right up to the dam's back
     { id = "breach", x0 = 821.0, x1 = 831.6, z0 = -34.9, z1 = -28.9, level = function() return Z.POOL end, deep = 1.6 },
@@ -1180,10 +1189,16 @@ for _, q in ipairs({
     { "d_gen", "wire", 2, 812.8, 1.0, 29.6 }, { "d_sign", "scrap", 1, 803.4, 1.0, 27.2 }, { "d_step", "scrap", 1, 765.7, 1.0, 1.8 },
     { "d_trunk", "wire", 2, 786.8, 1.0, 25.6 }, { "d_lip", "scrap", 1, 807.4, 1.0, -2.6 }, { "d_hall", "wire", 1, 816.0, 1.0, -25.4 },
     { "d_hall2", "scrap", 2, 836.6, 1.0, -9.4 }, { "d_hoist", "scrap", 2, 779.6, 9.0, -32.7 }, { "d_hoist2", "glass", 1, 792.4, 9.0, -32.7 },
-    { "d_hut", "wire", 1, 805.5, 9.06, -35.9 }, { "d_deck", "scrap", 1, 812.6, 9.0, -30.0 }, { "d_terr", "scrap", 2, 846.0, 9.0, -32.4 }, { "d_terr2", "glass", 1, 857.6, 9.0, -31.4 },
+    { "d_hut", "wire", 1, 805.5, 9.06, -35.9 }, { "d_deck", "scrap", 1, 812.6, 9.0, -30.0 }, { "d_terr", "scrap", 2, 846.0, 9.0, -32.4, nil, "strider" }, { "d_terr2", "glass", 1, 857.6, 9.0, -31.4, nil, "strider" },
     { "d_e1", nil, 0, 797.0, 1.0, 20.0 }, { "d_e2", nil, 0, 828.0, 1.0, 5.0 }, { "d_e3", nil, 0, 771.0, 1.0, 22.0 }, { "d_e4", nil, 0, 785.0, 9.0, -29.8 },
     { "d_e5", nil, 0, 800.0, 9.0, -32.5 }, { "d_e6", nil, 0, 778.0, 1.0, 9.0 },
-}) do PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "dam", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]), plan = q[7] } end
+    -- in plain sight on the way to the gap: all the Strider costs, and it is the way across
+    { "d_trolley", "scrap", 3, 782.5, 9.0, -29.6 }, { "d_chain", "wire", 2, 780.0, 9.0, -29.4 }, { "d_chest", "scrap", 2, 815.0, 9.0, -31.5 }, { "d_chest2", "wire", 2, 816.0, 9.0, -31.3 },
+    -- off the path (spillway_places.lua)
+    { "d_shelf", "glass", 1, 756.3, 12.3, -20.6 }, { "d_wood", "scrap", 1, 750.2, 12.6, -13.0 }, { "d_cove", "scrap", 2, 757.3, 8.9, -41.6 }, { "d_ledge", "wire", 2, 756.3, 6.4, 5.4 },
+    { "d_alley", "scrap", 2, 842.6, 1.2, -9.4 }, { "d_alley2", "wire", 1, 843.4, 1.6, -16.6 }, { "d_cleft", "glass", 1, 813.6, 1.7, 38.2 }, { "d_cache", "scrap", 2, 838.2, 1.2, 31.8 },
+    { "d_race", "scrap", 1, 786.0, 5.8, -11.2 }, { "d_pole", "wire", 2, 860.2, 9.2, -25.0, nil, "strider" }, { "d_e7", nil, 0, 753.8, 12.4, -24.6 }, { "d_e8", nil, 0, 843.0, 2.4, 24.6 },
+}) do PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "dam", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]), plan = q[7], past = q[8] } end -- (past: only after the gap was crossed)
 
 function Z.wrenLine() -- what Wren says on the Surface once the signal is sent
     if Missions.status("crossing") == 2 then return "You did it. The valley is open again." end

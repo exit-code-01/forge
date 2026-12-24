@@ -757,6 +757,26 @@ def check(m, v, f, F, axes, vox):
     return not bad
 
 
+def limit(x, z):  # how high one is meant to get, place by place (gen_rim.py)
+    L = np.full_like(x, 4.0)
+    box = lambda r, grow: (x > r[0] - grow) & (x < r[1] + grow) & (z > r[2] - grow) & (z < r[3] + grow)
+    for r, up in ((LEDGE, 5.9), (TERRACE, 3.9), (SHELF, 7.8), (MESA, 5.6), (LOOKOUT, 7.0)):
+        L = np.where(box(r, 1.6), np.maximum(L, up), L)
+    return np.where(box((388.0, 397.0, -31.0, -25.0), 0.5), np.maximum(L, 6.4), L)
+
+
+def rim(F, axes, vox):
+    import gen_rim
+    xs, ys, zs = axes
+    X, Z = np.meshgrid(xs.astype(np.float32), zs.astype(np.float32), indexing="ij")
+    B = F.copy()
+    B[np.ix_((xs > 395.6) & (xs < 404.4), ys < 5.0, (zs > 31.6) & (zs < 41.4))] = -1  # the head-house
+    seeds = ((400, 25), (382, -22), (360, -20), (431, -26), (417, 18), (438, 25), (359.8, -30.2))
+    ravine = lambda x, y, z: y < -0.8 or 361 < x < 385 and abs(z) > 40  # (one falls in there, and the wall goes on down)
+    gen_rim.rim(F, B, axes, vox, limit(X, Z), np.full_like(X, -0.75), seeds, seeds, skip=ravine,
+                path=os.path.join(ROOT, "assets", "scripts", "surface_rim.lua"), var="SURFACE_RIM", by="tools/gen_terrain.py", what="valley")
+
+
 PIECES = ["srf_terr_ramps", "srf_terr_ravine", "srf_terr_ground", "srf_terr_outcrops", "srf_terr_cliffs", "srf_terr_cliffs_e", "srf_terr_cliffs_s", "srf_terr_cliffs_w"]
 
 
@@ -831,6 +851,7 @@ def main():
     f, kind, fn = f[ok], kind[ok], fn[ok]
     print("after the cuts:", len(f), "from", thin, {a: int((kind == i).sum()) for i, a in enumerate(MATS)})
     good = check(m, v, f, F, axes, vox)
+    rim(F, axes, vox)
     nrm = corner_normals(v, f)
     # pieces: small enough to be culled, and the ramps grip better than the rest
     q = v[f].mean(1)

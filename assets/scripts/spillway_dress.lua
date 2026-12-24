@@ -9,6 +9,9 @@
 
 forge.include("assets/scripts/spillway_green.lua") -- SPILLWAY_GREEN: what grows, and where
 
+forge.include("assets/scripts/spillway_rim.lua") -- SPILLWAY_RIM: where the canyon stops one
+
+forge.include("assets/scripts/spillway_places.lua") -- SPILLWAY_PLACES: off the path
 forge.include("assets/scripts/spillway_camp.lua") -- SPILLWAY_CAMP: what the crew left
 
 local function lcg(seed) -- deterministic scatter
@@ -19,6 +22,9 @@ local function lcg(seed) -- deterministic scatter
     end
 end
 
+-- half the trunk's width at breast height, at scale 1
+local TRUNK = { srf_tree_pine_a = 0.42, srf_tree_pine_b = 0.24, srf_tree_tall = 0.30, srf_tree_dead = 0.30, srf_tree_oak = 0.30 }
+
 function SPILLWAY_DRESS(K)
     local n = 0
     local missing = {}
@@ -27,7 +33,7 @@ function SPILLWAY_DRESS(K)
         if model:find("rock") or model:find("stone") or model:find("cliff") then return 0.9 end
         if model:find("spl_dam") then return 0.85 end
     end
-    -- col = { hx, hy, hz, cy } world axes, "mesh" for the model's own triangles
+    -- col = { hx, hy, hz, cy } in the model's own axes, "mesh" for the model's own triangles
     local function put(model, x, y, z, yaw, s, col, sy)
         if not forge.scene.has_model(model) then
             missing[model] = (missing[model] or 0) + 1
@@ -47,7 +53,7 @@ function SPILLWAY_DRESS(K)
         if col then
             n = n + 1
             forge.scene.spawn("Dress Col spl " .. n, vec3(x, y + col[4], z), vec3(0.001, 0.001, 0.001),
-                              vec3(col[1], col[2], col[3]), "metal", false)
+                              vec3(col[1], col[2], col[3]), "metal", false, nil, { yaw = yaw })
         end
     end
 
@@ -55,6 +61,9 @@ function SPILLWAY_DRESS(K)
     -- bump into the triangles you see
     for _, m in ipairs({ "ground", "gorge", "south", "west", "east", "abut_w", "abut_e", "lake_w", "lake_e" }) do
         put("spl_terr_" .. m, 800, 0, 0, 0, 1, "mesh")
+    end
+    for i, r in ipairs(SPILLWAY_RIM) do -- close before the rock, so that no ledge of it leads out of the canyon
+        forge.scene.spawn("Dress Col spl rim " .. i, vec3(r[1], r[2], r[3]), vec3(0.001, 0.001, 0.001), vec3(r[4], r[5], r[6]), "metal", false, nil, { yaw = r[7] })
     end
     -- what grows on it: placed by the generator, on turf only, never on paving or beside the rails
     for _, g in ipairs(SPILLWAY_GREEN) do
@@ -66,6 +75,10 @@ function SPILLWAY_DRESS(K)
             forge.scene.spawn("Dress spl " .. n, vec3(g[2], g[3], g[4]), vec3(g[6], g[6], g[6]), vec3(0, 0, 0), "", false, g[1],
                               { yaw = g[5], shadow = shades and true or false,
                                 draw_distance = not tree and (g[1]:find("grass") and 45 or 90) or nil })
+            local r = TRUNK[g[1]]
+            if r and g[4] > -62 then -- (the boughs give way, the trunk does not)
+                forge.scene.spawn("Dress Col spl trunk " .. n, vec3(g[2], g[3] + 3.0, g[4]), vec3(0.001, 0.001, 0.001), vec3(r * g[6], 3.4, r * g[6]), "metal", false, nil, { yaw = g[5] })
+            end
         end
     end
 
@@ -78,7 +91,7 @@ function SPILLWAY_DRESS(K)
     put("spl_stains", 800, 0, 0, 0, 1)
     -- (one may jump over the crest's rails, on either side; what then happens is spillway.lua's and reborn.lua's)
     for _, p in ipairs({ { 816.0, -23.8 }, { 836.0, -23.8 }, { 816.0, -9.0 }, { 836.0, -9.0 } }) do
-        put("spl_pier", p[1], GY, p[2], 0, 1.0, { 0.46, 3.0, 0.46, 3.0 })
+        put("spl_pier", p[1], GY, p[2], 0, 1.0, "mesh")
     end
     -- the turbine runner: sunk in the bay so the hub and blades break the water
     -- (named, because it turns: spillway.lua, updateTurbine)
@@ -101,13 +114,13 @@ function SPILLWAY_DRESS(K)
         end
     end
 
-    put("spl_winch_frame", 760.7, 1.8, -2.4, 0, 1)
+    put("spl_winch_frame", 760.7, 1.8, -2.4, 0, 1, "mesh")
 
     -- ---- the works in the sub-areas: buttresses, drains, rails, lamp posts (they carry the plaza's lights,
     -- spillway.lua, spl_lamp1..6)
     for _, z in ipairs({ -11.5, -17.0, -22.0 }) do -- inside the drain chamber, footed under the water
-        put("spl_buttress", 766.0, -4.0, z, 90, 1.0, nil, 1.70)
-        put("spl_buttress", 782.0, -4.0, z, -90, 1.0, nil, 1.70)
+        put("spl_buttress", 766.0, -4.0, z, 90, 1.0, "mesh", 1.70)
+        put("spl_buttress", 782.0, -4.0, z, -90, 1.0, "mesh", 1.70)
     end
     for _, d in ipairs({ { 766.0, -14.2, 90 }, { 782.0, -19.4, -90 } }) do
         put("spl_drains", d[1], 0.2, d[2], d[3], 1.0, nil)
@@ -121,17 +134,20 @@ function SPILLWAY_DRESS(K)
     end
 
     SPILLWAY_CAMP.build(put)
+    SPILLWAY_PLACES.build(put)
+    -- from the skylight a jump clears the roof's fence: this stands in its bars and the wire on top
+    forge.scene.spawn("Dress Col spl roof fence", vec3(839.74, 10.6, -17.3), vec3(0.001, 0.001, 0.001), vec3(0.05, 3.2, 11.1), "metal", false)
 
     -- ---- the plaza: a salvage yard left by the caravan's last crew
-    put("srf_container", 834.6, GY, 27.4, 8, 1.0, { 0.95, 1.4, 1.80, 1.4 })
-    put("srf_generator", 811.5, GY, 31.6, 0, 0.8, { 0.84, 0.64, 1.12, 0.64 })
-    put("srf_sign", 806.5, GY, 28.0, 180, 1.0, nil)
+    put("srf_container", 834.6, GY, 27.4, 8, 1.0, { 0.88, 1.4, 1.75, 1.4 })
+    put("srf_generator", 811.5, GY, 31.6, 0, 0.8, { 1.14, 0.65, 0.76, 0.65 })
+    put("srf_sign", 806.5, GY, 28.0, 180, 1.0, { 0.59, 0.77, 0.05, 0.77 })
 
     -- ---- the caravan, on the terrace at the dam's far end (y = 9)
     -- (its west and north sides are the cable station's: ending.lua)
-    put("srf_container", 847.0, 9.0, -28.6, 94, 1.0, { 1.80, 1.4, 0.98, 1.4 })
-    put("srf_barrels", 856.5, 9.0, -29.0, 60, 1.0, { 0.82, 0.53, 0.74, 0.53 })
-    put("srf_sign", 843.4, 9.0, -27.6, 200, 1.0, nil)
+    put("srf_container", 847.0, 9.0, -28.6, 94, 1.0, { 0.88, 1.4, 1.75, 1.4 })
+    put("srf_barrels", 856.5, 9.0, -29.0, 60, 1.0, { 0.81, 0.53, 0.74, 0.53 })
+    put("srf_sign", 843.4, 9.0, -27.6, 200, 1.0, { 0.59, 0.77, 0.05, 0.77 })
 
     local list, skipped = {}, 0
     for m, k in pairs(missing) do

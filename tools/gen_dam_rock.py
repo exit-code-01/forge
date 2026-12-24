@@ -14,7 +14,10 @@ Two parts: the foot of the dam (the plaza, the rock on both sides of the gorge, 
 
 WHAT MUST STAY (spillway.lua and tools/dev/test_spillway.lua count on it; check() fails the run otherwise):
 the hide and the terrace at their heights (CONTRACT), clear air over the stairs, the crest, the rails, the
-gorge and the plate (AIR), and no way out of the canyon on foot. The paving, the dam and the concrete of the
+gorge and the plate (AIR), and no way out of the canyon on foot. The last is not left to the rock alone: its
+beds are ledges, and a jump of 1.5 m climbs any of them. rim() (gen_rim.py) draws a line round every place one may stand,
+a hand's breadth before the rock at body height, and writes it as upright colliders to
+assets/scripts/spillway_rim.lua. tools/dev/audit_ground.py checks the result in the running game. The paving, the dam and the concrete of the
 three sub-areas are not rock: spillway.lua and tools/blender/build_dam.py build them.
 """
 import os
@@ -52,6 +55,27 @@ AIR = [(760.02, 764, 1.3, 12.0, -7.0, -0.2), (760.05, 764, 9.3, 12, -29.0, -23.0
        (636, 759.0, 0.8, 4.9, 29.9, 33.1), (767.5, 831, 1.15, 12, 1.0, 24.0), (760.1, 840, 9.3, 14, -37, -28.2)]
 
 
+# ---- places off the path, cut out of the west wall. Each is a union of capsules (x, z, x, z, radius) in plan.
+# THE SHOULDER: from the crest's west end up to a wooded shelf over the stairs, and down to a cove on the lake.
+SHOULDER = [(761.0, -30.4, 755.0, -30.2, 2.7), (755.5, -28.5, 753.6, -23.0, 3.2), (753.4, -23.5, 752.8, -14.0, 4.9), (757.0, -23.0, 757.0, -13.0, 3.4),
+            (754.0, -31.0, 753.4, -39.0, 1.9), (754.4, -43.0, 760.5, -43.4, 4.6)]
+SHELF_Z = (-27.6, -10.2)  # its cliff over the stairs stands straight between these
+FENCE_X = 747.7           # west of it the ground climbs on, too densely grown to walk (the fence: spillway_places.lua)
+WOOD = (733.0, FENCE_X + 1.0, -30.5, -10.6)
+GROUND = [(760, -30.5, 9.0), (760, -28.2, 9.0), (757.6, -31, 9.25), (754, -31.5, 9.8), (753.6, -36, 9.5), (753.5, -39, 9.2), (756, -44, 8.98), (759.2, -43.5, 8.55),
+          (763, -43, 7.2), (750.4, -43.5, 9.6), (755.6, -27.4, 10.9), (753.6, -23.4, 12.2), (752, -12, 12.6), (757.5, -20, 12.3), (749, -20, 12.6), (757, -12, 12.45), (749, -12, 12.8)]
+# THE LEDGE over the yard, and the steps up to it from the spur beside the winch: x0, x1, z0, z1, top
+LEDGE = [(755.0, 4.9, 755.0, 8.2, 3.5)]
+LEDGE_Y = 6.4
+STAIR = [(759.2, 762.6, 13.4, 16.6, 2.2), (758.6, 762.2, 10.2, 13.8, 3.3), (756.0, 759.6, 9.9, 13.0, 4.4), (753.4, 756.6, 9.6, 12.6, 5.4)]
+# THE ALLEY between the hall and the east wall
+ALLEY = (838.0, 844.3, -19.6, 0.0)
+
+
+def capsules(x, z, parts):
+    return np.minimum.reduce([gt.seg(x, z, p[:2], p[2:4]) - p[4] for p in parts])
+
+
 class Maps:
     pass
 
@@ -80,6 +104,7 @@ def build_maps():
     terrace = -rrect(x, z, 836, 863.6, -48, -26.2, 1.5)
     lake = np.minimum(np.minimum(w - np.abs(x - c), -33.0 - z), z + 168.0)
     ring = smax(smax(plaza, terrace, 0.6), lake, 2.5)
+    ring = smax(ring, -rrect(x, z, *ALLEY, 1.2), 0.8)
     # headlands and coves, held back where something stands or runs along the wall
     head = 3.4 * n2(x, z, 13.0, 11) + 1.5 * n2(x, z, 5.0, 13) + 1.5
     hold = np.zeros_like(x)
@@ -104,7 +129,23 @@ def build_maps():
     m.top = top * (1 - sun) + sun * (13.2 + 2.6 * e + 2.2 * n2(x, z, 6.5, 28))
     for tx, tz, th, tr in ((746, -46, 11, 13), (874, -34, 9, 13), (846, 46, 7, 13), (742, -100, 8, 18), (858, -92, 10, 17), (826, -176, 14, 26)):
         m.top = m.top + th * sstep(1 - np.hypot(x - tx, z - tz) / tr)
-    m.top = np.clip(m.top, 11.0, 37.5 - 0 * far)
+    horn = sstep((761.5 - x) / 1.5) * sstep((x - 733) / 3) * np.minimum(sstep((z + 14.5) / 3.5), sstep((3.4 - z) / 2.2))  # between shelf and ledge: nobody
+    m.top = np.maximum(m.top, horn * (17.2 + 1.2 * n2(x, z, 4.0, 91)))  # gets from the yard round the crown gate
+    over = sstep((x - 838) / 3) * np.minimum(sstep((z + 29) / 4), sstep((-5 - z) / 4))  # over alley and terrace: no bench within a jump
+    m.h1, m.h2, m.upper = m.h1 + 14 * horn + 11 * over, m.h2 + 14 * horn + 11 * over, m.upper * (1 - horn)
+    m.calm = 1 - 0.6 * horn
+    from scipy.interpolate import RBFInterpolator
+    q = np.array(GROUND)
+    sx, sz = x[::8, ::8], z[::8, ::8]
+    h = RBFInterpolator(q[:, :2], q[:, 2], smoothing=0.4)(np.stack([np.clip(sx, FENCE_X, 764), np.clip(sz, -46, -10)], -1).reshape(-1, 2)).reshape(sx.shape)
+    g = np.stack([(x - MX0) / MAP / 8, (z - MZ0) / MAP / 8])
+    west = np.clip(FENCE_X - x, 0, None)
+    m.sg = ndimage.map_coordinates(h, g, order=1, mode="nearest") + 0.36 * west + (0.10 + 0.05 * np.minimum(west, 8)) * n2(x, z, 3.2, 93) * sstep((x * -1 + 759) / 2)
+    m.sg = np.where((x > 757.0) & (z > -34.4) & (z < -26.5), np.maximum(m.sg, 9.03), m.sg)  # (flush with the crest's deck)
+    m.sd = np.minimum(capsules(x, z, SHOULDER), rrect(x, z, *WOOD, 2.0)) + 0.35 * n2(x, z, 3.0, 95) * sstep((759.5 - x) / 2)
+    m.shelf = np.minimum(z - SHELF_Z[0], SHELF_Z[1] - z)
+    m.ld = capsules(x, z, LEDGE) + 0.3 * n2(x, z, 2.6, 97)
+    m.path = capsules(x, z, [(761, -30.3, 755.5, -30, 0), (755.5, -30, 753.8, -24, 0), (753.8, -24, 755.4, -16, 0), (754.5, -31, 753.4, -39, 0), (753.4, -39, 757.0, -43, 0)])
     # ground: under the paving in the middle, over it toward the walls
     clear = np.minimum.reduce([rect_d(x, z, r) for r in CLEAR])
     free = sstep((clear - 0.2) / 2.0)
@@ -125,10 +166,11 @@ def build_maps():
     g = FLOOR + np.where(free > 0, soil * free - 0.45 * (1 - free), -0.45) + talus
     rails = 1 - sstep(rect_d(x, z, (757, 808, 29.9, 33.0)) / 0.8)
     g = np.where(rails > 0, np.minimum(g, FLOOR - 0.35 * rails), g)
-    g = np.where(z < -6.05, -4.3, g)
+    alley = (x > 839.0) & (z > -26.0)  # (beside the hall there is ground, too)
+    g = np.where((z < -6.05) & ~alley, -4.3, np.where((z < -6.05) & alley, FLOOR + 0.08 + np.clip(soil, 0, 0.3) + talus + 1.7 * sstep((-15.5 - z) / 4.5), g))
     g = np.where((z < -36) & (x < 868), 3.0 + 1.6 * n2(x, z, 9, 55), g)
     m.g = g
-    m.soil = np.where(z > -6.05, soil, -9)
+    m.soil = np.where((z > -6.05) | alley, soil, -9)
     m.clear = clear
 
     def bulge(r, seed, amp):
@@ -191,11 +233,29 @@ def field(m, x, y, z, rough=True):
     base = np.where(z < -38, LAKE, np.where(x > 838, np.where(z < -26, TERRACE_Y, FLOOR), np.where(x < 768, stair_y(z), FLOOR)))
     h = y - base
     free = 1 - hold * (1 - sstep((h - 2.8) / 3.0))  # smooth beside the stairs, the tunnel and the crest up to head height
-    amp = (0.80 + 1.25 * sstep((h - 2) / 8)) * (0.07 + 0.93 * free)
+    amp = (0.80 + 1.25 * sstep((h - 2) / 8)) * (0.07 + 0.93 * free) * at(m.calm, x, z)
     h1, h2, b1, b2, top = (at(a, x, z) for a in (m.h1, m.h2, m.b1, m.b2, m.top))
     set_back = 0.12 * np.clip(h, 0, None) * free + b1 * sstep((y - h1) / 1.1) + b2 * sstep((y - h2) / 1.4)
     wall = ring + at(m.upper, x, z) * sstep((h - 3.2) / 3.0) + set_back + 0.16 * (1 - free) - amp * n
     F = smin(F, smax(wall, (y - top) * 0.8, 0.9), 0.6)
+    # the places off the path: first the rock they lie on, then the air over them
+    sd, sg, sh = at(m.sd, x, z), at(m.sg, x, z), at(m.shelf, x, z)
+    front = np.where(z < -34.0, 766.0, np.where(z < -27.8, 760.35, 759.72 + 0.012 * np.clip(y - 1, 0, 12) - 0.10 * np.clip(n - 0.2, 0, 1)))  # upright, even leaning out: no foothold
+    F = smin(F, smax(smax(sd - 1.2, x - front, 0.2), (y - sg) * 0.95, 0.25), 0.15)
+    over = smax(sd + 0.10 * np.clip(y - sg, 0, 8) - 0.55 * (n - 0.1) - 0.15, (sg - y) * 0.95, 0.35)
+    F = smax(F, -over, 0.25)
+    F = np.where((sh > 0) & (x > 758.2) & (x < 766.0) & (y > sg + 0.4), np.maximum(F, np.minimum(sh, x - 758.2)), F)  # nothing stands up on the shelf's edge
+    ld = at(m.ld, x, z)
+    F = smin(F, smax(smax(ld - 0.8, x - 759.5 + 0.35 * n, 0.3), y - LEDGE_Y - 0.12 * n, 0.25), 0.2)
+    F = smax(F, -smax(ld + 0.10 * np.clip(y - LEDGE_Y, 0, 8) - 0.5 * (n - 0.1), LEDGE_Y + 0.12 * n - y, 0.3), 0.25)
+    for i, (x0, x1, z0, z1, t) in enumerate(STAIR):
+        q = rrect(x, z, x0, x1, z0, z1, 0.8)
+        F = smax(F, -smax(q + 0.3, t + 0.05 * n - y, 0.2), 0.15)
+    for i, (x0, x1, z0, z1, t) in enumerate(STAIR):
+        q = rrect(x, z, x0, x1, z0, z1, 0.8) + 0.25 * noise(x / 1.4, y / 1.1, z / 1.4, 410 + i)
+        F = smin(F, smax(q + 0.08 * np.clip(y, 0, 9), y - t - 0.06 * n, 0.15), 0.12)
+    F = np.where((x > 759.6) & (x < 770) & (z > -11.0) & (z < 1.0) & (y > 1.2), np.maximum(F, x - 759.85), F)  # clear of the gate and the winch
+    F = smin(F, np.maximum(rrect(x, z, 855.0, 878, -36.9, -14, 0.4), y - 8.9), 0.12)  # the terrace has ground as far as one sees
     # the rock beside the gorge; its walls stand steep over the water
     for d, t, r in ((m.mw, m.mw_t, MASS_W), (m.me, m.me_t, MASS_E)):
         d, t = at(d, x, z), at(t, x, z)
@@ -259,7 +319,10 @@ def masks(m, v, up):  # > 0 is turf, soil, rubble, dry grass, bleached rock, wet
     ring, talus, g = at(m.ring, x, z), at(m.talus, x, z), at(m.g, x, z)
     slope = (up - 0.80) * 5.0
     high = y > 4.6
-    floor = (y < g + 0.35) & (z > -6) & ~high
+    floor = (y < g + 0.35) & ((z > -6) | (x > 839.5) & (z > -26)) & ~high
+    sd, path = at(m.sd, x, z), at(m.path, x, z)
+    cove = (sd < 1.0) & (z < -38.0) & (y < 9.7)
+    shoulder = (sd < 1.0) & (x < 760.2) & (y > 8.0)
     turf = np.where(high, np.minimum(slope + 0.3 * fine, 1.0 + 1.6 * blob + 0.5 * fine), np.minimum(slope + 0.35 * fine, 0.35 + 1.7 * blob + 0.7 * fine))
     turf = np.where(floor, turf, np.where(high, turf, np.minimum(turf, 0.2 + 1.2 * blob)))
     rubble = np.where(floor, (talus - 0.45 - 0.45 * fine) * 1.6, -3.0)
@@ -267,9 +330,12 @@ def masks(m, v, up):  # > 0 is turf, soil, rubble, dry grass, bleached rock, wet
     turf = np.where((at(m.stone, x, z) < 0.35) & (y > g + 0.12) & ~high, -1.0, turf)
     turf = np.where((np.abs(x - 789) < 3.1) & (z < -9) & (z > -29) & (y < 8), -1.0, turf)  # the chute's bed
     terrace = (x > 839.5) & (z > -37) & (z < -25.5) & (y < 9.7) & (y > 8.6)
+    turf = np.where(shoulder & (z > -40), np.minimum(turf, (path - 0.75 + 0.45 * fine) * 1.4), turf)  # a trodden way
+    turf = np.where(cove, np.minimum(turf, 1.2 * (y - 9.35) * 3 + fine), turf)
+    rubble = np.where(cove, 0.9 + 0.8 * fine, rubble)  # shingle
     turf = np.where(terrace, np.minimum(turf, np.hypot((x - 850) / 1.6, z + 31.5) - 3.6 + fine), turf)
     soil = (up - 0.74 + 0.05 * fine) * 5.0
-    soil = np.where(floor | terrace, soil, np.minimum(soil, turf + 0.3 + 0.3 * fine))
+    soil = np.where(floor | terrace | shoulder, soil, np.minimum(soil, turf + 0.3 + 0.3 * fine))
     soil = np.where((at(m.stone, x, z) < 0.35) & (y > g + 0.2) & ~high, -1.0, soil)
     d = n2(x, z, 9.0, 309) * 2.2 - 0.25 + 0.5 * fine
     lake = (z < -37.5) & (y < 14)
@@ -337,7 +403,7 @@ def build(m, box, vox, target, crop):
     return v, f, kind, F, axes
 
 
-INSIDE = [(764.2, 783.6, -9, 5.5, -28.2, -5.9), (813.2, 841.0, -9, 7.4, -28.2, -6.1), (759.0, 841.0, -9, 8.9, -36.8, -28.2)]  # behind concrete
+INSIDE = [(764.2, 783.6, -9, 5.5, -28.2, -5.9), (813.2, 839.9, -9, 7.4, -28.2, -6.1), (760.2, 841.0, -9, 8.9, -36.8, -28.2)]  # behind concrete
 
 
 def crop_near(m, t):
@@ -347,15 +413,48 @@ def crop_near(m, t):
     for x0, x1, y0, y1, z0, z1 in INSIDE:
         keep &= ~((lo[:, 0] > x0) & (hi[:, 0] < x1) & (lo[:, 1] > y0) & (hi[:, 1] < y1) & (lo[:, 2] > z0) & (hi[:, 2] < z1))
     keep &= ~((hi[:, 1] < FLOOR - 0.12) & (c[:, 2] > -5.9))  # under the paving
-    keep &= ~((c[:, 2] < -37.5) & (hi[:, 1] < LAKE - 1.4)) & ~((c[:, 0] > 840) & (c[:, 2] < -26) & (hi[:, 1] < 8.4)) & (c[:, 2] > -60.6)
+    keep &= ~((c[:, 2] < -37.5) & (hi[:, 1] < LAKE - 1.4)) & ~((c[:, 0] > 840) & (c[:, 0] < 863) & (c[:, 2] < -26) & (hi[:, 1] < 8.4)) & (c[:, 2] > -60.6)
     x, z = c[:, 0].astype(np.float32), c[:, 2].astype(np.float32)
-    return keep & (at(m.ring, x, z) > -13.5)
+    wood = (c[:, 0] > 736.5) & (c[:, 0] < 762) & (c[:, 2] > -33) & (c[:, 2] < -8)
+    far_end = (c[:, 0] > 846) & (c[:, 2] > -46) & (c[:, 2] < -4) & (at(m.ring, x, z) > -24)  # one looks up at it from close by
+    return keep & ((at(m.ring, x, z) > -13.5) | wood | far_end)
 
 
 def crop_far(m, t):
     c = t.mean(1)
     x, z = c[:, 0].astype(np.float32), c[:, 2].astype(np.float32)
     return (t.max(1)[:, 1] > LAKE - 1.4) & (at(m.ring, x, z) > -19) & (c[:, 2] < -59.6)
+
+
+BUILT = ((758, 842, 1, -6, 37), (760, 764, 9, -29, -23), (760, 764, 1, -7, -5.5), (758, 842, 9, -37, -28), (782, 784, 5.6, -28, -6), (764, 766, 9.6, -28, -6), (814, 840, 7.5, -28, -6), (794, 806, 1, -28, -15.2))
+
+
+def limit(x, z):  # how high one is meant to get, place by place
+    L = np.full_like(x, 3.5)
+    L = np.where((x > 751) & (x < 764.5) & (z > 1.0) & (z < 14.2), 7.4, L)          # the ledge over the yard
+    L = np.where((x > 837) & (z > 18.0) & (z < 29.0), 6.0, L)                       # the rubble behind the container
+    L = np.where((x > 758) & (x < 842) & (z > -37.2) & (z < -5.8), 10.3, L)         # what is built
+    L = np.where((x > 839.5) & (z < -19.4), 11.4, L)                                # the terrace
+    L = np.where((x < 760.2) & (z < -9.0), np.where(z > -31.5, 14.6, 10.6), L)      # the shoulder and the cove
+    return L
+
+
+def rim(F, axes, vox):
+    import gen_rim
+    xs, ys, zs = axes
+    X, Z = np.meshgrid(xs.astype(np.float32), zs.astype(np.float32), indexing="ij")
+    G = F.copy()
+    k = ys > 10.0  # the fence of the shelf
+    side = np.where((Z > WOOD[2] - 1) & (Z < WOOD[3] + 1), X - FENCE_X, 99.0)
+    G[:, k, :] = np.minimum(G[:, k, :], side[:, None, :])
+    B = G.copy()
+    for x0, x1, y1, z0, z1 in BUILT:
+        B[np.ix_((xs > x0) & (xs < x1), ys < y1, (zs > z0) & (zs < z1))] = -1
+    for j in np.flatnonzero((zs < -6.9) & (zs > -23.1)):
+        B[np.ix_((xs > 760) & (xs < 764), ys < stair_y(zs[j]), [j])] = -1
+    gen_rim.rim(G, B, axes, vox, limit(X, Z), np.where(Z < -37.2, 8.1, -0.6), seeds=((800, 12), (762, -26), (850, -31.5)), wanted=((800, 12), (762, -26), (850, -31.5), (752.5, -18)),
+                skip=lambda x, y, z: x < 759.6 and 28.5 < z < 34.5 or z < -36.6 and 760 < x < 863,  # (the rail tunnel has walls; the lake)
+                path=os.path.join(gt.ROOT, "assets", "scripts", "spillway_rim.lua"), var="SPILLWAY_RIM", by="tools/gen_dam_rock.py", what="canyon")
 
 
 def check(v, f, F, axes, vox):
@@ -407,15 +506,10 @@ def check(v, f, F, axes, vox):
         S = np.array(list(seen))
         return np.stack([xs[S[:, 0]], ys[S[:, 2]], zs[S[:, 1]]], 1)
     P = reach(800.0, 12.0)
-    low = P[(P[:, 2] > -5) & (P[:, 0] > 759)]
-    print(f"  {len(P)} cells on foot; from the plaza up to {low[:, 1].max():.1f} m, in all up to {P[:, 1].max():.1f} m")
+    print(f"  {len(P)} cells on foot, were it not for the rim")
     for what, x, z, y in (("the hide", 761.3, 34.5, 2.8), ("the landing", 762, -26, 9), ("the terrace", 850, -31.5, 9), ("the station", 802, 30, 1), ("the tunnel mouth", 763, 31.5, 1), ("the plate", 771, -3, 1)):
         if not ((np.abs(P[:, 0] - x) < 1) & (np.abs(P[:, 2] - z) < 1) & (np.abs(P[:, 1] - y) < 0.8)).any():
             bad.append(f"no way on foot to {what}")
-    for name, out in (("the plaza", low[low[:, 1] > 9.4]), ("the crest", P[P[:, 1] > 12.0]), ("the shore", P[(P[:, 2] < -38.5)])):
-        if len(out):
-            k = out[np.argmax(out[:, 1])]
-            bad.append(f"a way out from {name}: {len(out)} cells, e.g. {np.round(out[0], 1)} .. {np.round(k, 1)}")
     for b in bad:
         print("  BROKEN:", b)
     return not bad
@@ -446,6 +540,9 @@ def green(m, v, f, kind):
                 rows.append((models[r.integers(len(models))], *np.round(p - [0, sink, 0], 2), int(r.integers(360)), round(float(r.uniform(*size)), 2)))
                 if len(placed) >= count:
                     break
+    sd, path, ld = (at(a, c[:, 0].astype(np.float32), c[:, 2].astype(np.float32)) for a in (m.sd, m.path, m.ld))
+    wood = (c[:, 0] < FENCE_X - 0.7) & (c[:, 0] > 736.8) & (c[:, 2] > -31.5) & (c[:, 2] < -9.5) & (c[:, 1] > 11.5) & (n[:, 1] > 0.75)
+    shelf = (sd < 0) & (c[:, 0] > FENCE_X + 0.2) & (c[:, 0] < 759.0) & (c[:, 1] > 8.9) & (n[:, 1] > 0.85)
     turf, soil = (kind == K("turf")) | (kind == K("dry")), (kind == K("soil")) | (kind == K("scree"))
     low, flat = c[:, 1] < 4.6, n[:, 1] > 0.93
     near = (c[:, 2] > -7) & (built > 0.8) & (c[:, 1] > 1.06)  # nothing sprouts from the paving
@@ -458,9 +555,21 @@ def green(m, v, f, kind):
     scatter(turf & ter & flat, 14, grass, 0.8, (0.7, 1.2))
     chute = (np.abs(c[:, 0] - 789) < 3.2) & (c[:, 2] < -9)
     scatter((c[:, 1] > 4.6) & (c[:, 1] < 17) & (n[:, 1] > 0.78) & (c[:, 2] > -29) & ~chute, 36, ["srf_bush_a", "srf_bush_large", "srf_bush_detailed"], 2.6, (1.0, 1.9), 0.12)
-    rim = (n[:, 1] > 0.80) & (c[:, 1] > 9.5) & ~ter & (ring > -11)
+    rim = (n[:, 1] > 0.80) & (c[:, 1] > 9.5) & ~ter & (ring > -11) & (sd > 1.0) & (ld > 1.0)
     scatter(rim & (c[:, 2] > -60), 19, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_pine_a", "srf_tree_tall", "srf_tree_dead"], 4.0, (1.0, 1.6), 0.25)
     scatter(rim & (c[:, 2] <= -60), 18, ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_tall"], 6.0, (1.2, 2.0), 0.4)
+    # the wood behind the shelf's fence, too dense to see far into; the shelf itself; the cove; the alley; the ledge
+    pines = ["srf_tree_pine_a", "srf_tree_pine_b", "srf_tree_tall"]
+    scatter(wood & (c[:, 0] < FENCE_X - 3.6), 20, pines, 2.1, (0.9, 1.45), 0.25)
+    scatter(wood & (c[:, 0] >= FENCE_X - 3.6), 11, pines[1:], 1.5, (0.8, 1.3), 0.2)
+    scatter(wood & (c[:, 0] > FENCE_X - 5), 30, ["srf_bush_a", "srf_bush_large", "srf_bush_detailed"], 0.9, (1.0, 1.9), 0.12)
+    scatter(shelf & turf & (path > 2.3) & (c[:, 0] < 752.5) & (c[:, 2] > -29), 3, pines[1:], 4.5, (1.1, 1.5), 0.2)
+    scatter(shelf & turf & (path > 0.9), 46, grass, 0.7, (0.8, 1.35))
+    scatter(shelf & turf & (path > 1.8) & (c[:, 0] < 754), 6, ["srf_bush_a", "srf_bush_detailed", "srf_plant_flat"], 1.8, (0.8, 1.3), 0.08)
+    beside = (c[:, 0] > 840.3) & (c[:, 0] < 845) & (c[:, 2] > -20) & (c[:, 2] < -6) & (c[:, 1] < 4) & flat
+    scatter(beside & turf, 18, grass, 0.7, (0.8, 1.3))
+    scatter(beside & turf & (c[:, 0] > 843), 3, ["srf_bush_a", "srf_bush_detailed"], 1.8, (0.8, 1.2), 0.08)
+    scatter((ld < -0.4) & (np.abs(c[:, 1] - LEDGE_Y) < 0.7) & (turf | soil) & flat, 14, grass, 0.6, (0.8, 1.2))
     path = os.path.join(gt.ROOT, "assets", "scripts", "spillway_green.lua")
     # The cable line (assets/scripts/ending.lua) leaves the terrace's edge at x 852, z -36.2, turned 24
     # degrees: no tree stands where the cabin goes by.
@@ -486,6 +595,7 @@ def main():
     vox = 1.0 if fast else 0.5
     v, f, kind, F, axes = build(m, NEAR, vox, 14000 if fast else 46000, crop_near)
     good = check(v, f, F, axes, vox)
+    rim(F, axes, vox)
     v2, f2, k2, _, _ = build(m, FAR, 2.0 if fast else 1.0, 6000 if fast else 17000, crop_far)
     q = v[f].mean(1)
     piece = np.full(len(f), 0, int)

@@ -184,8 +184,8 @@ def camp_small():  # what gives way under a foot: blankets, cards, a cup, papers
     return p.build()
 
 
-def boat():  # 4.7 m, on blocks, bow toward +X: old blue strakes, bare ribs where the hole was, new planks begun
-    p = bo.Prop("spl_boat")
+def boat_hull(p, holed):
+    """A clinker hull, bow toward +X, with rails, ribs, keel and two thwarts: the length and hull(t, s, side, out)."""
     L, B, D = 4.7, 0.86, 0.66
     n, strakes = 18, 7
 
@@ -199,7 +199,7 @@ def boat():  # 4.7 m, on blocks, bow toward +X: old blue strakes, bare ribs wher
         for k in range(strakes):
             s0, s1 = k / strakes, (k + 1.18) / strakes
             runs = [(0.0, 1.0, HULL)]
-            if side < 0 and 2 <= k <= 5:  # the hole, toward the viewer
+            if holed and side < 0 and 2 <= k <= 5:  # the hole, toward the viewer
                 runs = [(0.0, 0.30 + 0.03 * (k % 2), HULL), (0.66 - 0.04 * (k % 3), 1.0, HULL)]
                 if k == 2:
                     runs.append((0.27, 0.72, PALE))
@@ -237,6 +237,12 @@ def boat():  # 4.7 m, on blocks, bow toward +X: old blue strakes, bare ribs wher
         w = hull(t, 0.72, 1).y
         z = hull(t, 0.72, 1).z
         p.box((-L / 2 + L * t, 0, z), (0.24, 2 * w - 0.03, 0.03), PLANK, 0.004, 1)
+    return L, hull
+
+
+def boat():  # 4.7 m, on blocks: old blue strakes, bare ribs where the hole was, new planks begun
+    p = bo.Prop("spl_boat")
+    L, hull = boat_hull(p, True)
     for x in (-1.45, 0.75):  # blocks and shores
         p.box((x, 0, 0.0), (0.26, 0.60, 0.17), "pbr_wood_end", 0.012, 1)
         for side in (-1, 1):

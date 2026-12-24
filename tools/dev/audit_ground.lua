@@ -30,14 +30,15 @@ local LANDS = {
             SPILLWAY.mem().sl.latched, SPILLWAY.mem().sl.hold = true, 1e9
             DBG.resume(SPILLWAY.CP.crest)
         end,
-        start = function() local t = {} for _, k in ipairs({ "land", "plaza", "w", "c", "e", "crest" }) do t[#t + 1] = VAULT.checkpoints[SPILLWAY.CP[k]].pos end return t end,
-        later = { vec3(850.0, 9.9, -31.5) }, -- past the gap in the crest
-        doors = { "Spl Crown", "Spl Cage Door" },
+        stages = { function() return { VAULT.checkpoints[SPILLWAY.CP.plaza].pos } end, -- the crown gate shut
+            function() return { vec3(762.0, 9.95, -26.0), vec3(762.0, 9.95, -26.0) } end, -- the crest
+            function() return { vec3(850.0, 9.9, -31.5) } end }, -- past the gap in the crest
+        doors = { "Spl Cage Door", "Spl Crown" }, gate = vec3(762.0, 2.6, -6.75), -- (shut again for the first stage)
         water = function(p) for _, w in ipairs(SPILLWAY.WATERS) do if p.x >= w.x0 and p.x <= w.x1 and p.z >= w.z0 and p.z <= w.z1 and (not w.holds or w.holds(p)) then return w.level(), w.id end end end },
     valley = { x0 = 335, x1 = 465, z0 = -65, z1 = 65, top = 40,
         prepare = function() DBG.resume(VAULT.facilityCps + 1) end,
-        start = function() return { vec3(400, 1.0, 29), vec3(400, 1.0, 20), vec3(382, 1.0, -22) } end,
-        later = { vec3(360, 1.0, -22) }, -- past the ravine (the bridge is out)
+        stages = { function() return { vec3(400, 1.0, 29), vec3(400, 1.0, 20), vec3(382, 1.0, -22) } end,
+            function() return { vec3(360, 1.0, -22) } end }, -- past the ravine (the bridge is out)
         doors = {}, water = function() end },
 }
 local L = LANDS[A.land or "dam"]
@@ -136,14 +137,14 @@ local function visit(n)
         local to = vec3(ix * G, n.y, iz * G)
         local y = floorAt(to.x, to.z, n.y + 0.9)
         if y == nil then
-            if free(n, to, 0.6) then void(n, ix, iz) end
+            if not L.water(to) and free(n, to, 0.6) and free(to, n, 0.6) and floorAt(to.x + 0.03, to.z + 0.04, n.y + 0.9) == nil then void(n, ix, iz) end
         elseif y and y <= n.y + (n.k == "s" and -0.05 or STEP * 1.35) then -- (a slope of 44 degrees rises 0.48 on 0.5 m)
             if n.y - y > 0.6 then edge = true end
             if not known(ix, iz, y) and free(n, vec3(to.x, math.max(y, n.y), to.z), 0.62) and free(n, vec3(to.x, math.max(y, n.y), to.z), 1.4) then add(ix, iz, y, n, "w") end
         elseif n.k == "o" then
             edge = true
             local high = floorAt(to.x, to.z, n.y + 1.95)
-            if high and high <= n.y + JUMP and not known(ix, iz, high) then
+            if high and high <= n.y + JUMP and not known(ix, iz, high) and not ray(vec3(to.x, high + 1.6, to.z), DOWN, 1.4) then
                 local up = vec3(n.x, high, n.z)
                 if not ray(vec3(n.x, n.y + 0.9, n.z), vec3(0, 1, 0), high - n.y + 0.9) and free(up, vec3(to.x, high, to.z), 0.4) and free(up, vec3(to.x, high, to.z), 1.4) then add(ix, iz, high, n, "j") end
             end
@@ -158,7 +159,8 @@ local function visit(n)
             if y and y <= top and not known(ix, iz, y) then
                 local mid = vec3((n.x + x) * 0.5, n.y + math.min(rise(d * 0.5), 1.5), (n.z + z) * 0.5)
                 local over = vec3(x, math.max(y, top - 0.1), z)
-                if free(n, mid, 0.5) and free(mid, over, 0.4) and free(n, mid, 1.6) and free(mid, over, 1.6) then add(ix, iz, y, n, "j") end
+                if free(n, mid, 0.5) and free(mid, over, 0.4) and free(n, mid, 1.6) and free(mid, over, 1.6) and free(n, mid, 1.05) and free(mid, over, 1.0)
+                    and not ray(vec3(mid.x, mid.y + 1.6, mid.z), DOWN, 1.3) and not ray(vec3(over.x, over.y + 1.6, over.z), DOWN, 1.3) then add(ix, iz, y, n, "j") end
             end
         end
     end
@@ -191,9 +193,14 @@ local function audit()
     for _, d in ipairs(L.doors) do forge.scene.setPosition(d, vec3(0, -90, 0)) end
     for _ = 1, 20 do coroutine.yield() end
     dump()
-    for s, list in ipairs({ L.start(), L.later }) do
+    for s, list in ipairs(L.stages) do
         stage = s
-        for _, p in ipairs(list) do
+        if L.gate then
+            if s == 1 then forge.scene.spawn("Audit Gate", L.gate, vec3(0.001, 0.001, 0.001), vec3(2.0, 1.6, 0.15), "metal", false, nil, { kinematic = true }) end
+            if s == 2 then forge.scene.setPosition("Audit Gate", vec3(0, -90, 0)) end
+            for _ = 1, 30 do coroutine.yield() end
+        end
+        for _, p in ipairs(list()) do
             local ix, iz = math.floor(p.x / G + 0.5), math.floor(p.z / G + 0.5)
             local y = floorAt(ix * G, iz * G, p.y + 0.5)
             if y then add(ix, iz, y, nil, "w") end
