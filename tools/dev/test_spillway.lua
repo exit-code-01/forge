@@ -336,6 +336,7 @@ wait(1.0)
 chk("i1 Continue: the player is at the crest checkpoint", function() return P().y > 9.3 and math.abs(P().x - 762.0) < 3, fmt(P()) end)
 chk("i1 Continue: keys re-seated from the saved mission", function() return SPL.seatedCount() == 3, SPL.seatedCount() end)
 chk("i1 Continue: the crown gate is open again", function() return M().crownOpen == true end)
+chk("i1 Continue: what KEEPER has said is not said again", function() return VOICE.said("d.k2") and VOICE.said("d.out") and not (VOICE.speaking() or ""):find("^d%.") end)
 chk("i1 Continue: the module is active (no stale Surface state)", function() return M().here and M().arrived end)
 act(function() log("DONE") end)
 

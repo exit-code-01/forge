@@ -2221,4 +2221,4 @@ Plants bend away from the player (one vec4 in the frame uniform, `wind.glsl`), r
 (`forge.world.brush`, `forge.player.wade`).
 
 **KEEPER's voice** changes once, at the tower, and never back: the kind voice in the wood read as a mistake.
-Suites `pack` (49) and `wood` (68) hold the checks for all this.
+Suites `pack` (49) and `wood` (69) hold the checks for all this.

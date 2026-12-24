@@ -435,12 +435,9 @@ end
 
 -- ---- At the dam KEEPER is free, and has time. It comments, and asks one to turn round. ----
 local dam = { hallT = 0.0, idle = 0.0 }
-function S.updateDam(dt, pp)
-    if pp.x < 700 or not SPILLWAY then dam.hallT = 0.0 return end
+local function remarks(dt, pp, say)
     local m = SPILLWAY.mem()
-    if m.ride and m.ride.phase and m.ride.phase ~= "idle" and m.ride.phase ~= "done" then return end
-    local say = function(id, after) return VOICE.say(id, { p = 2, once = true, after = after or 0.6, ttl = 25.0 }) end
-    if pp.x > 780 and not (LAND and LAND.at(pp)) then say("d.in", 2.5) end
+    if pp.x > 780 then say("d.in", 2.5) end
     if m.sl and m.sl.latched then say("d.w", 1.0) end
     if SPILLWAY.lodgedCount() >= 1 then say("d.c", 1.4) end
     dam.hallT = (m.hallK or 0) > 0.8 and dam.hallT + dt or 0.0
@@ -450,6 +447,16 @@ function S.updateDam(dt, pp)
     if keys >= 1 then say("d.k1", 3.0) end
     if keys >= 2 then say("d.k2", 3.0) end
     if m.crownOpen then say("d.out", 4.0) end
+end
+function S.updateDam(dt, pp)
+    if pp.x < 700 or not SPILLWAY or LAND and LAND.at(pp) then dam.hallT = 0.0 return end -- (what lies beyond has words of its own)
+    local ride = SPILLWAY.mem().ride
+    if ride and ride.phase and ride.phase ~= "idle" and ride.phase ~= "done" then return end
+    remarks(dt, pp, function(id, after) VOICE.say(id, { p = 2, once = true, after = after or 0.6, ttl = 25.0 }) end)
+end
+-- A saved game goes on: what was so before was talked about before.
+function S.resumed(pp)
+    if SPILLWAY and pp.x >= 700 then remarks(0, vec3(800, pp.y, pp.z), function(id) VOICE.markSaid(id) end) end
 end
 
 -- ---- The shafts under Rooms 12 and 13: a lamp on rails goes round and looks after the

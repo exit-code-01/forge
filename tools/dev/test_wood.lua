@@ -56,6 +56,10 @@ chk("closed, the gate stops everybody", function()
     return not p or #p == 0, p and #p
 end)
 
+act(function() SPILLWAY.mem().crownOpen = true VOICE.reset() end) wait(0.6)
+chk("what KEEPER says at the dam it does not say here", function() return not VOICE.said("d.out") and not VOICE.said("d.in") end)
+act(function() SPILLWAY.mem().crownOpen = false end)
+
 -- the lying light
 act(function() noFoes() go(D.places.station, 0, -14) end) wait(1.0)
 untilC("an amber light walks ahead", function() return W.guideAt ~= nil and near(W.guideAt) < 26 end, 4)

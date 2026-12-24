@@ -2556,6 +2556,7 @@ function resumeAt(cp)
         SURFACE.resume(curCp)
     end
     if Missions then Missions.refresh() end
+    if STORY then STORY.resumed(checkpoints[curCp].pos) end
     forge.log("continue: resumed at checkpoint " .. curCp)
 end
 
