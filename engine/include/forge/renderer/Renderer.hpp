@@ -328,6 +328,9 @@ public:
     // height `base` (world y), and `thin` = by how much it thins out per metre up (0.2: gone after
     // some 15 m). density 0 = none.
     void setMist(float density, float base, float thin);
+    // Who walks through the plants: swaying ones within `radius` metres bend away from `feet`
+    // (common/wind.glsl). radius 0 = nobody.
+    void setWalker(const glm::vec3& feet, float radius);
     // Scene exposure multiplier applied before the ACES tone map (default 1).
     [[nodiscard]] bool hdr() const; // the window shows an HDR picture
     // The player's screen: 1 = as made, above lifts the dark parts, below sinks them.

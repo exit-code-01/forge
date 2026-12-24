@@ -678,6 +678,31 @@ local function sitting(dt) -- one looks out of the door for as long as the light
     forge.camera.shot(vec3(c.x, c.y + 0.02 * math.sin(t * 0.8), c.z + 0.6), vec3(c.x + 2.5 + 0.12 * t, c.y + 0.25, c.z - 9), 58)
 end
 
+-- ---- pushing through leaves: it rustles, bits fly, and a bush holds one back ----------------------------------------
+local brush = { next = 0, rustle = 0, bits = 0 }
+local LEAF = { bush = vec3(0.16, 0.26, 0.07), sapling = vec3(0.14, 0.24, 0.09), fern = vec3(0.22, 0.30, 0.08), weed = vec3(0.34, 0.32, 0.10) }
+local function updateBrush(dt, pp)
+    brush.next, brush.rustle, brush.bits = brush.next - dt, brush.rustle - dt, brush.bits - dt
+    if brush.next > 0 then return end
+    brush.next = 0.1
+    local feet = vec3(pp.x, pp.y - 0.9, pp.z)
+    local kind = forge.world.brush(feet, 0.25)
+    W.brushing = kind
+    if not kind then return end
+    local thick = kind == "bush" or kind == "sapling"
+    if thick then forge.player.wade(0.75) end
+    local v = forge.player.velocity()
+    if v.x * v.x + v.z * v.z < 0.6 then return end
+    if brush.rustle <= 0 then
+        brush.rustle = 0.3 + 0.15 * math.random()
+        sound("rustle_" .. math.random(3), thick and 0.7 or 0.4, 0.85 + 0.3 * math.random())
+    end
+    if brush.bits <= 0 then
+        brush.bits = 0.25
+        forge.fx.burst(vec3(feet.x, feet.y + (thick and 0.7 or 0.35), feet.z), thick and 5 or 2, LEAF[kind])
+    end
+end
+
 -- ---- every frame ----------------------------------------------------------------------------------------------------------------------------------
 function W.update(dt, pp)
     local m = M()
@@ -694,6 +719,7 @@ function W.update(dt, pp)
     BOSS.update(dt, pp)
     updateDrops(dt, pp)
     updateTill(dt)
+    updateBrush(dt, pp)
     gestures()
     if W.seated then sitting(dt) end
     if pp.y - 0.9 < D.water - 1.15 and not CINEMA.active then VAULT.respawn("water", D.water) return end -- the lake is deep

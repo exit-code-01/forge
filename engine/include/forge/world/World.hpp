@@ -23,7 +23,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace forge::world {
@@ -85,6 +87,16 @@ public:
         float trunkHigh = 3.0f;
         float shrink = 0.0f;                // the last metres over which it sinks away (grass)
         glm::vec3 tintA{1.0f}, tintB{1.0f}; // each copy somewhere in between
+        // A box for what lies (logs, rocks, roots), in the model's space at scale 1: half sizes
+        // and middle. It turns, grows and leans with the copy. No half sizes = none.
+        glm::vec3 box{0.0f}, boxAt{0.0f};
+        std::string soft;        // what one walks through and brushes past: its name, else empty
+        float softRadius = 0.0f; // how far from its middle one is in it, at scale 1
+    };
+    // The ground a box covers, for path finding.
+    struct Footprint {
+        float x = 0.0f, z = 0.0f, halfX = 0.0f, halfZ = 0.0f, yawDeg = 0.0f;
+        glm::vec3 copy{0.0f}; // the copy's own place, as clear() measures it
     };
     struct Copy {
         uint16_t species = 0;
@@ -102,6 +114,9 @@ public:
     void draw(const Eye& eye, std::vector<DrawItem>& out) const;
     // Every trunk with a collider, for path finding: x, z, radius.
     [[nodiscard]] std::vector<glm::vec3> trunks() const;
+    [[nodiscard]] std::vector<Footprint> boxes() const;
+    // The name of the soft plant one stands in (a ball of `radius` round `at`), else empty.
+    [[nodiscard]] std::string brush(const glm::vec3& at, float radius) const;
     // Takes away what stands within r (a felled tree). onlySpecies < 0: all. Returns how many.
     int clear(const glm::vec3& at, float r, int onlySpecies, PhysicsWorld& physics);
 
@@ -119,6 +134,7 @@ private:
         glm::vec3 lo{1e9f}, hi{-1e9f};
         std::vector<uint32_t> copies; // sorted by species
     };
+    std::map<std::pair<int, int>, size_t> m_grid; // which of m_cells covers a square
     std::vector<Species> m_species;
     std::vector<std::vector<std::vector<DrawItem>>> m_parts; // species, level: its items
     std::vector<float> m_reach;                              // species: radius at scale 1

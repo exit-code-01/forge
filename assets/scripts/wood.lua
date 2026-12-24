@@ -16,16 +16,16 @@ local function species()
         fir_young = { kit = "wood_fir_young", old = "srf_tree_pine_a", near = 24, mid = 55, far = 170, shadow = 40, trunk = 0.12, a = vec3(1.05, 1.08, 0.95), b = dark },
         beech = { kit = "wood_beech", old = "srf_tree_oak", near = 30, mid = 75, far = 280, shadow = 60, trunk = 0.28, a = vec3(1.1, 1.0, 0.75), b = vec3(0.95, 0.85, 0.6) },
         dead = { kit = "wood_dead", old = "srf_tree_dead", near = 32, mid = 80, far = 260, shadow = 60, trunk = 0.22, a = green, b = vec3(0.8, 0.78, 0.76) },
-        sapling = { kit = "wood_sapling", old = "srf_bush_a", near = 60, shadow = 25, a = green, b = dark },
-        fern = { kit = "wood_fern", old = "srf_plant_flat", near = 46, shrink = 8, shadow = 14, lean = 0.6, a = vec3(1.0, 1.0, 0.9), b = vec3(0.72, 0.78, 0.55) },
-        bush = { kit = "wood_bush", old = "srf_bush_a", near = 70, shrink = 6, shadow = 26, lean = 0.3, a = green, b = dark },
-        rock_big = { kit = "wood_rock_big", old = "srf_rock_large_a", near = 150, shadow = 50, lean = 0.5, trunk = 0.75, high = 1.0, a = vec3(1, 1, 1), b = vec3(0.75, 0.8, 0.72) },
-        rock_small = { kit = "wood_rock_small", old = "srf_stone_small_c", near = 60, shadow = 18, lean = 0.6, a = vec3(1, 1, 1), b = vec3(0.7, 0.74, 0.66) },
+        sapling = { kit = "wood_sapling", old = "srf_bush_a", near = 60, shadow = 25, soft = 0.45, a = green, b = dark },
+        fern = { kit = "wood_fern", old = "srf_plant_flat", soft = 0.4, near = 46, shrink = 8, shadow = 14, lean = 0.6, a = vec3(1.0, 1.0, 0.9), b = vec3(0.72, 0.78, 0.55) },
+        bush = { kit = "wood_bush", old = "srf_bush_a", soft = 0.55, near = 70, shrink = 6, shadow = 26, lean = 0.3, a = green, b = dark },
+        rock_big = { kit = "wood_rock_big", old = "srf_rock_large_a", near = 150, shadow = 50, lean = 0.5, box = { 0.95, 0.6, 0.78, 0, 0.45, 0 }, a = vec3(1, 1, 1), b = vec3(0.75, 0.8, 0.72) },
+        rock_small = { kit = "wood_rock_small", old = "srf_stone_small_c", box = { 0.3, 0.22, 0.24, 0, 0.15, 0 }, near = 60, shadow = 18, lean = 0.6, a = vec3(1, 1, 1), b = vec3(0.7, 0.74, 0.66) },
         stump = { kit = "wood_stump", old = "srf_stump_old", near = 80, shadow = 26, lean = 0.2, trunk = 0.35, high = 0.8, a = vec3(1, 1, 1), b = vec3(0.8, 0.8, 0.75) },
-        log = { kit = "wood_log", old = "srf_log_large", near = 90, shadow = 30, lean = 0.9, a = vec3(1, 1, 1), b = vec3(0.75, 0.8, 0.7) },
+        log = { kit = "wood_log", old = "srf_log_large", box = { 2.1, 0.28, 0.27, 0.15, 0.22, 0 }, near = 90, shadow = 30, lean = 0.9, a = vec3(1, 1, 1), b = vec3(0.75, 0.8, 0.7) },
         grass = { kit = "wood_grass", old = "srf_grass_patch_a", near = 34, shrink = 7, lean = 0.8, a = vec3(0.95, 1.0, 0.75), b = vec3(0.70, 0.85, 0.55) },
-        weed = { kit = "wood_weed", old = "srf_grass_leafs", near = 34, shrink = 7, lean = 0.6, a = vec3(1, 1, 1), b = vec3(0.75, 0.8, 0.6) },
-        root = { kit = "wood_root", old = "srf_roots_a", near = 60, shadow = 20, lean = 0.6, a = vec3(1, 1, 1), b = vec3(0.8, 0.85, 0.75) },
+        weed = { kit = "wood_weed", old = "srf_grass_leafs", soft = 0.3, near = 34, shrink = 7, lean = 0.6, a = vec3(1, 1, 1), b = vec3(0.75, 0.8, 0.6) },
+        root = { kit = "wood_root", old = "srf_roots_a", box = { 0.75, 0.5, 0.55, 0, 0.45, -0.2 }, near = 60, shadow = 20, lean = 0.6, a = vec3(1, 1, 1), b = vec3(0.8, 0.85, 0.75) },
     }
     local grow = { fir_a = 2.6, fir_b = 2.2, beech = 1.9, dead = 1.4 } -- the old models are small trees
     local out = {}
@@ -39,6 +39,9 @@ local function species()
             u[#u] = s.far
         end
         out[i] = { models = m, ["until"] = u, shadow = s.shadow or 0, lean = s.lean or 0, trunk = s.trunk or 0, trunk_high = s.high or 5.0, shrink = s.shrink or 0, tint_a = s.a, tint_b = s.b }
+        local b = s.box
+        if b then out[i].box, out[i].box_at = vec3(b[1], b[2], b[3]), vec3(b[4], b[5], b[6]) end
+        if s.soft then out[i].soft, out[i].soft_radius = name, s.soft end
     end
     return out
 end
@@ -49,15 +52,40 @@ function W.build() -- some seconds, once: behind the mist of the ride, or a blac
                               species = species() }) then return false end
     W.built = true
     if W.clearLines then W.clearLines() end
+    W.clearPaths()
     if forge.nav then
         forge.nav.build({ x0 = D.corner.x + 70, z0 = D.corner.z + 70, x1 = D.corner.x + 570, z1 = D.corner.z + 580, top = 110, bottom = -25, cell = 1.0 })
         for _, t in ipairs(forge.world.trunks()) do forge.nav.block_circle(t.x, t.y, t.z + 0.15) end
+        for _, b in ipairs(forge.world.boxes()) do forge.nav.block_box(b.x, b.z, b.hx, b.hz, b.yaw) end
         forge.nav.finish()
     end
     forge.scene.spawn("Wood Lake", vec3(D.corner.x + 320, D.water, D.corner.z + 610), vec3(640, 0.02, 180), none, "water", false, "", { shadow = false })
     if W.dress then W.dress() end
     forge.log("wood: built")
     return true
+end
+
+-- nothing that lies (log, rock, root) across a path or in the way of one of the places
+function W.clearPaths()
+    local function near(x, z, ax, az, bx, bz)
+        local dx, dz = bx - ax, bz - az
+        local k = math.max(0, math.min(1, ((x - ax) * dx + (z - az) * dz) / math.max(dx * dx + dz * dz, 1e-6)))
+        return (x - ax - dx * k) ^ 2 + (z - az - dz * k) ^ 2
+    end
+    for _, b in ipairs(forge.world.boxes()) do
+        local a = math.rad(b.yaw)
+        local hit = false
+        for k = -1, 1, 0.25 do -- along its length
+            local x, z = b.x + math.cos(a) * b.hx * k, b.z - math.sin(a) * b.hx * k
+            for _, path in pairs(D.paths) do
+                for i = 2, #path do
+                    if near(x, z, path[i - 1][1], path[i - 1][2], path[i][1], path[i][2]) < (b.hz + 0.7) ^ 2 then hit = true end
+                end
+            end
+            if hit then break end
+        end
+        if hit then forge.world.clear(b.at, 0.05) end
+    end
 end
 
 function W.y(x, z) return forge.world.height(x, z) or 0 end

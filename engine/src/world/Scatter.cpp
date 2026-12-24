@@ -7,6 +7,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -16,6 +17,7 @@ namespace forge::world {
 
 bool Scatter::load(const std::string& path, const glm::vec3& origin, std::vector<Species> species,
                    const Ground& ground, PhysicsWorld& physics) {
+    const auto began = std::chrono::steady_clock::now();
     std::ifstream file(path, std::ios::binary);
     char magic[4] = {};
     uint32_t count = 0;
@@ -55,6 +57,7 @@ bool Scatter::load(const std::string& path, const glm::vec3& origin, std::vector
     m_placed.clear();
     m_placed.reserve(copies.size());
     size_t trunks = 0;
+    size_t boxes = 0;
     for (const Copy& c : copies) {
         const float x = origin.x + c.x;
         const float z = origin.z + c.z;
@@ -88,6 +91,16 @@ bool Scatter::load(const std::string& path, const glm::vec3& origin, std::vector
                                        std::max(0.5f * s.trunkHigh - r, 0.05f));
             ++trunks;
         }
+        // Only what rises a quarter of a metre or more out of the ground stops anybody.
+        if (s.box.x > 0.0f && (s.boxAt.y + s.box.y) * c.scale - c.sink >= 0.25f) {
+            BoxDesc desc;
+            desc.halfExtents = s.box * c.scale;
+            desc.position = at + turn * (s.boxAt * c.scale);
+            desc.type = BodyType::Static;
+            desc.rotation = turn;
+            p.body = physics.addBox(desc);
+            ++boxes;
+        }
         const float reach = m_reach[c.species] * c.scale;
         Cell& cell = cells[{static_cast<int>(std::floor(x / kCell)), static_cast<int>(std::floor(z / kCell))}];
         cell.lo = glm::min(cell.lo, at - glm::vec3(reach));
@@ -97,14 +110,17 @@ bool Scatter::load(const std::string& path, const glm::vec3& origin, std::vector
     }
     physics.settle();
     m_cells.clear();
+    m_grid.clear();
     for (auto& [key, cell] : cells) {
+        m_grid[key] = m_cells.size();
         std::sort(cell.copies.begin(), cell.copies.end(), [&](uint32_t a, uint32_t b) {
             return m_placed[a].species < m_placed[b].species;
         });
         m_cells.push_back(std::move(cell));
     }
-    FORGE_INFO("scatter: {} copies of {} models in {} cells, {} trunks", m_placed.size(),
-               m_species.size(), m_cells.size(), trunks);
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - began;
+    FORGE_INFO("scatter: {} copies of {} models in {} cells, {} trunks, {} boxes, {:.2f} s",
+               m_placed.size(), m_species.size(), m_cells.size(), trunks, boxes, took.count());
     return true;
 }
 
@@ -192,6 +208,49 @@ std::vector<glm::vec3> Scatter::trunks() const {
         }
     }
     return out;
+}
+
+std::vector<Scatter::Footprint> Scatter::boxes() const {
+    std::vector<Footprint> out;
+    for (const Placed& p : m_placed) {
+        const Species& s = m_species[p.species];
+        if (p.gone || s.box.x <= 0.0f || p.body.value == 0) {
+            continue;
+        }
+        const glm::vec3 middle = p.model * glm::vec4(s.boxAt, 1.0f);
+        const float yaw = glm::degrees(std::atan2(-p.model[0].z, p.model[0].x));
+        out.push_back({middle.x, middle.z, s.box.x * p.scale, s.box.z * p.scale, yaw,
+                       glm::vec3(p.model[3])});
+    }
+    return out;
+}
+
+std::string Scatter::brush(const glm::vec3& at, float radius) const {
+    const int cx = static_cast<int>(std::floor(at.x / kCell));
+    const int cz = static_cast<int>(std::floor(at.z / kCell));
+    for (int z = cz - 1; z <= cz + 1; ++z) {
+        for (int x = cx - 1; x <= cx + 1; ++x) {
+            const auto cell = m_grid.find({x, z});
+            if (cell == m_grid.end()) {
+                continue;
+            }
+            for (const uint32_t index : m_cells[cell->second].copies) {
+                const Placed& p = m_placed[index];
+                const Species& s = m_species[p.species];
+                if (p.gone || s.soft.empty()) {
+                    continue;
+                }
+                const float dx = p.model[3][0] - at.x;
+                const float dz = p.model[3][2] - at.z;
+                const float dy = at.y - p.model[3][1];
+                const float reach = radius + s.softRadius * p.scale;
+                if (dx * dx + dz * dz < reach * reach && dy > -1.0f && dy < 2.0f) {
+                    return s.soft;
+                }
+            }
+        }
+    }
+    return {};
 }
 
 int Scatter::clear(const glm::vec3& at, float r, int onlySpecies, PhysicsWorld& physics) {

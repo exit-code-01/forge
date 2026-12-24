@@ -44,5 +44,6 @@ layout(set = 0, binding = 0) uniform FrameData {
     // Rooms the open sky does not reach (ADR-038), read by mesh.frag.
     vec4 shadeMin[kMaxShadeBoxes]; // xyz: world corner, w: share of the ambient light inside
     vec4 shadeMax[kMaxShadeBoxes]; // xyz: world corner, w: metres over which it fades outside
+    vec4 walker; // xyz: feet of who walks through the plants, w: radius (0 = nobody)
 }
 frame;

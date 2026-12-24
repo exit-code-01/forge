@@ -234,6 +234,36 @@ chk("the cable lines stand, and no tree grows into them", function()
     end
     return bad == "" and n == 0, bad .. " trees " .. n
 end)
+chk("a log stops one", function()
+    local b = forge.world.boxes()
+    local n, stopped = 0, 0
+    for _, q in ipairs(b) do
+        if q.hx > 1.8 and q.hz < 0.7 and n < 12 then -- the logs, across their length
+            n = n + 1
+            local a = math.rad(q.yaw)
+            local dx, dz = math.sin(a), math.cos(a)
+            local top = W.y(q.x, q.z)
+            for _, h in ipairs({ 0.2, 0.3, 0.45 }) do
+                local id, far = forge.physics.raycast(vec3(q.x - dx * 1.5, top + h, q.z - dz * 1.5), vec3(dx, 0, dz), 1.5)
+                if id and id ~= 0 then stopped = stopped + 1 break end
+            end
+        end
+    end
+    return n > 5 and stopped >= n - 1, stopped .. "/" .. n .. " of " .. #b .. " boxes"
+end)
+act(function()
+    mem.bush = nil
+    for i = 0, 40000 do -- the nearest bush to a place in the wood
+        local x, z = D.places.mill.x + (i % 200) * 0.5 - 50, D.places.mill.z + math.floor(i / 200) * 0.5 - 50
+        if forge.world.brush(vec3(x, W.y(x, z), z), 0.05) == "bush" then mem.bush = vec3(x, 0, z) break end
+    end
+end)
+chk("brush finds a bush, and nothing in the air", function()
+    local b = mem.bush
+    return b ~= nil and forge.world.brush(vec3(b.x, W.y(b.x, b.z) + 6, b.z), 0.3) == nil
+end)
+act(function() noFoes() go(mem.bush) end) wait(0.5)
+chk("standing in it one is held back", function() return W.brushing == "bush", W.brushing end)
 act(function() log("DONE") end)
 
 local i, t = 1, 0.0
