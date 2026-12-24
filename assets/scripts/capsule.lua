@@ -308,12 +308,26 @@ local function updateBurst(dt, pp)
     end
 end
 
+-- What the legs still want, wherever one is at the dam (eight minutes of looking for one piece of scrap, and nothing
+-- said that it was one piece): nil when there is no plan yet, or they are made.
+function C.lacks()
+    local m, p = PACK.mem(), PACK.PLANS.strider
+    if not m.plans.strider or m.made.strider then return nil end
+    local r = {}
+    for _, k in ipairs(PACK.KINDS) do
+        local n = p.cost[k] - m.have[k] - m.store[k]
+        if n > 0 then r[#r + 1] = n .. " " .. PACK.WORD[k] end
+    end
+    if #r == 0 then return C.free(TUBE) and "Everything for the legs is there. The capsule by the stairs up here can print them" or nil end
+    return "The legs still want " .. table.concat(r, " and ") .. "   -   G: SPARK looks for it"
+end
 function C.hint() -- on the crest, in place of the dam's own line
     local m = PACK.mem()
     if not C.built or m.legs == "strider" and forge.player.position().x > C.GAP.b then return nil end
     if not m.plans.strider and (forge.player.position().x > 790 or M().step == nil) then return "The crest has given way. Too far to jump" end
     if m.legs == "strider" then return "Across: jump, then the burst" end
-    if m.made.strider or C.free(TUBE) then return "The capsule by the stairs is open" end
+    if m.made.strider then return "The capsule by the stairs is open" end
+    if C.free(TUBE) then return C.lacks() end
     local step = M().step -- (what he is showing, half said)
     if step == "again" then return "He was thrown out. He does not look finished" end
     if step == "hurt" then return "Something in there threw him out" end

@@ -1228,6 +1228,7 @@ local function hintFor(area)
     local m = M()
     if Missions.status("crossing") == 2 then return "The caravan is free." end
     if area == "crest" and CAPSULE and CAPSULE.hint() then return CAPSULE.hint() end
+    if m.crownOpen and CAPSULE and CAPSULE.free("dam_crest") and CAPSULE.lacks() then return (CAPSULE.lacks():gsub(" up here", " on the crest")) end
     if m.crownOpen then return "The crown gate is open - cross the dam" end
     if area and LABEL[area] and not solved(area) then return LABEL[area] end
     if area == "crest" then return LABEL.crest end
