@@ -192,7 +192,7 @@ function P.show(s)
         local n = "Find " .. s.id .. " " .. k
         if k == kind then
             if not forge.scene.exists(n) then
-                forge.scene.spawn(n, s.at, vec3(1, 1, 1), vec3(0, 0, 0), "", false, MODEL[k], { yaw = (#s.id * 53 + s.at.x * 17) % 360, draw_distance = 60, shadow = false })
+                forge.scene.spawn(n, s.at, vec3(1.45, 1.45, 1.45), vec3(0, 0, 0), "", false, MODEL[k], { yaw = (#s.id * 53 + s.at.x * 17) % 360, draw_distance = 60, shadow = false })
             end
             forge.scene.setPosition(n, s.at)
         elseif forge.scene.exists(n) then forge.scene.setPosition(n, AWAY) end
@@ -260,18 +260,30 @@ function P.glints(dt, pp)
             local kind = lies(s)
             if kind then
                 local k = 0.5 + 0.5 * math.sin(glintT * 2.4 + i * 1.7)
-                forge.scene.setEmissive("Find " .. s.id .. " " .. kind, GLOW[kind] * (0.10 + 0.30 * k * k))
-                if d2 < 900 and math.random() < dt * 1.6 then
+                local n = "Find " .. s.id .. " " .. kind
+                forge.scene.setEmissive(n, GLOW[kind] * (0.22 + 0.55 * k * k))
+                -- it hangs over the ground and turns: nothing else out here does
+                forge.scene.setPosition(n, vec3(s.at.x, s.at.y + 0.20 + 0.05 * math.sin(glintT * 1.7 + i), s.at.z))
+                forge.scene.setRotation(n, vec3(14, (glintT * 46 + i * 70) % 360, 0))
+                if d2 < 900 and math.random() < dt * 2.4 then
                     forge.fx.burst(vec3(s.at.x + (math.random() - 0.5) * 0.5, s.at.y + 0.12 + math.random() * 0.25, s.at.z + (math.random() - 0.5) * 0.5), 2, GLOW[kind] * 2.2)
                 end
-                if d2 < 400 then lamps[#lamps + 1] = { d2, s, kind, k } end
+                if d2 < 625 then lamps[#lamps + 1] = { d2, s, kind, k } end
             end
         end
     end
     table.sort(lamps, function(a, b) return a[1] < b[1] end)
     for i = 1, 3 do -- (three lamps at most)
         local l = lamps[i]
-        if l then forge.render.light("find_" .. i, l[2].at + vec3(0, 0.45, 0), GLOW[l[3]] * (0.55 + 0.45 * l[4]), 2.6)
+        -- a ring round it once SPARK has noticed it (his blue, as where he would go)
+        local ring = "Find Ring " .. i
+        local marked = l and SPARK and SPARK_MEM.told[l[2].id]
+        if marked and not forge.scene.exists(ring) then forge.scene.spawn(ring, l[2].at, vec3(1, 1, 1), vec3(0, 0, 0), "metal_blue", false, "spark_mark", { shadow = false }) end
+        if forge.scene.exists(ring) then
+            forge.scene.setPosition(ring, marked and l[2].at + vec3(0, 0.03, 0) or vec3(0, -90, 0))
+            if marked then forge.scene.setRotation(ring, vec3(0, glintT * 24, 0)) forge.scene.setEmissive(ring, vec3(0.35, 1.3, 4.2) * (0.5 + 0.5 * l[4])) end
+        end
+        if l then forge.render.light("find_" .. i, l[2].at + vec3(0, 0.55, 0), GLOW[l[3]] * (0.9 + 0.7 * l[4]), 3.4)
         elseif P.lit and P.lit >= i then forge.render.clear_light("find_" .. i) end
     end
     P.lit = math.min(#lamps, 3)

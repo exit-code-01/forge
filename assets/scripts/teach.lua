@@ -18,6 +18,7 @@ local LESSONS = {
     { id = "hurt", show = { "mend" }, room = 8, when = function() return HULL and HULL.share() < 0.75 and HULL.canMend() and not (FOES and FOES.fighting()) end, done = function() return (COMBAT.count.mend or 0) >= 1 end, least = 2, most = 14 },
     { id = "map", show = { "map" }, room = 30, when = function() return PACK and PACK.mem().map end, done = function() return BOOK.seen end, most = 14 },
     { id = "book", show = { "book" }, room = 30, when = function() return PACK and PACK.mem().plans.strider end, done = function() return BOOK.seen end, most = 12 },
+    { id = "ask", show = { "way" }, room = 30, when = function() return PACK and PACK.mem().plans.strider and not PACK.mem().made.strider and not PACK.can("strider") and not (LAND and LAND.now) end, done = function() return forge.input.pressed("g") end, least = 2, most = 16 },
     { id = "dash", show = { "jump", "dash" }, room = 30, when = function() return PACK and PACK.wears("strider") end, done = function() return (CAPSULE.burst.count or 0) > 1 end, least = 2 },
     -- fights (combat.lua) and open country: only where they are needed
     { id = "fight", show = { "strike", "dodge" }, room = 30, when = function() return FOES and FOES.fighting() end, done = function() return (COMBAT.count.strike or 0) >= 2 and (COMBAT.count.dodge or 0) >= 1 end, least = 3, most = 16 },
@@ -74,6 +75,7 @@ function T.knownList()
     list[#list + 1] = "view"
     if BOOK and BOOK.may() then list[#list + 1] = "book" if PACK.mem().map then list[#list + 1] = "map" end end
     if PACK and PACK.mem().made.strider then list[#list + 1] = "dash" end
+    if r > (VAULT.facilityCps or 12) and not (COMBAT and COMBAT.on) then list[#list + 1] = "way" end
     if COMBAT and COMBAT.on then for _, a in ipairs({ "strike", "pulse", "guard", "dodge", "lock", "way", "journal" }) do list[#list + 1] = a end end
     if PACK and PACK.mem().made.drum then list[#list + 1] = "hook" end
     return table.concat(list, " ")

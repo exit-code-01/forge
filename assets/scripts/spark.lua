@@ -160,6 +160,42 @@ local function points(s) -- something lies there
         return s.at + vec3(0.12 * sin(t * 1.3), 0.78 - dip, 0.12 * cos(t * 1.3)), (t % 2.6) < 1.5 and s.at or face(), "curious", { keen = 20 }
     end)
 end
+-- G: is there anything here one could use? He knows what a plan still lacks, and goes ahead toward the nearest.
+function S.ask()
+    if CINEMA.active or VAULT.drone.station or VAULT.drone.carrying then return end
+    local m, land, want = PACK.mem(), PACK.land(), nil
+    for _, id in ipairs(PACK.ORDER) do
+        local p = PACK.PLANS[id]
+        if not want and m.plans[id] and not m.made[id] and not m.gear[id] then
+            for _, k in ipairs(PACK.KINDS) do if m.have[k] + m.store[k] < p.cost[k] then want = want or {} want[k] = true end end
+        end
+    end
+    local best, bd = nil, 1e9
+    for _, s in ipairs(PACK.spots) do
+        local kind = PACK.lies(s)
+        if kind and s.land == land and PACK.reachable(s) then
+            local d = (s.at - ctx.p):length() + ((want and not want[kind]) and 60 or 0)
+            if d < bd then best, bd = s, d end
+        end
+    end
+    if not best then
+        S.sound("sad", 0.6)
+        VAULT.sparkMood("no", 1.0)
+        PROMPT = { text = "SPARK knows of nothing more here", left = 2.4 }
+        return
+    end
+    S.sound("happy", 0.8)
+    local calls = 0
+    play("leads to something", 7, 16.0, function(t)
+        local v = best.at - ctx.p
+        local l = v:length()
+        if not PACK.lies(best) then return nil end
+        if l < 7.0 then points(best) return best.at + vec3(0, 0.8, 0), best.at, "curious" end
+        if t > 3.0 * (calls + 1) then calls = calls + 1 call("look", 0.8, 0.6) end
+        local dir = v * (1 / l)
+        return free(ctx.p + vec3(dir.x, 0, dir.z) * (4.6 + 0.5 * sin(t * 2)) + vec3(0, 0.9 + max(-0.6, min(1.6, v.y * 0.25)), 0)), (t % 2.4) < 1.4 and best.at or face(), "eager", { keen = 26 }
+    end)
+end
 local function worries()
     S.sound("sad", 0.7)
     play("is worried", 6, 3.6, function(t)
@@ -316,6 +352,7 @@ local function notice(dt, p)
         end
     end
     shows(dt, room, solved)
+    if forge.input.pressed("g") and not LAND.now and p.x > 200 then S.ask() end
     -- one looks at him; one stands still
     local at = forge.scene.getPosition(VAULT.drone.name)
     local eye, dir = forge.player.look()
