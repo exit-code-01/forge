@@ -116,6 +116,7 @@ local MIST = {
     { vec3(789.0, 0.9, -13.4), 3.6, 0.5, 9 }, { vec3(790.2, 0.7, -12.2), 3.0, 0.8, 13 }, { vec3(788.4, 2.1, -14.2), 3.2, 0.4, 11 },
     { vec3(792.4, 0.6, -11.6), 3.4, 1.2, 17 }, { vec3(789.0, 6.0, -27.4), 2.6, 0.3, 8 },
     { vec3(799.0, 1.7, -26.9), 3.4, 0.5, 10 }, { vec3(801.4, 1.5, -26.6), 3.0, 0.7, 14 },
+    { vec3(824.0, 5.3, -33.0), 3.8, 0.7, 11 }, { vec3(828.4, 5.1, -32.6), 3.6, 0.8, 9 }, { vec3(826.2, 6.4, -31.6), 3.0, 0.9, 15 }, -- in the shaft
 }
 local BANKS = { -- far over the reservoir, still
     { vec3(796, 9.6, -124), 58, 5 }, { vec3(816, 10.4, -146), 60, 8 }, { vec3(836, 9.5, -104), 36, 4 },
@@ -127,6 +128,12 @@ local function buildFalls()
     sheet("Spl Foam Out", "spl_foam_out", vec3(800, 0, 0), 18 / 32)
     sheet("Spl Foam Boil", "spl_foam_boil", vec3(800, 0, 0), 4 / 32)
     sheet("Spl Foam Lake", "spl_foam_lake", vec3(800, 0, 0), 1 / 32)
+    if sheet("Spl Breach Slick", "spl_breach_slick", vec3(800, 0, 0), 0.30) then
+        forge.scene.setTint("Spl Breach Slick", vec3(0.8, 0.85, 1.0)) -- (as the lake it comes from)
+        forge.scene.setEmissive("Spl Breach Slick", vec3(0.002, 0.009, 0.012))
+    end
+    sheet("Spl Breach Fall", "spl_breach_fall", vec3(800, 0, 0), 29 / 32)
+    sheet("Spl Foam Breach", "spl_foam_breach", vec3(800, 0, 0), 12 / 32)
     sheet("Spl Foam Sluice", "spl_foam_sluice", vec3(800, 0, 0), 1 / 32)
     sheet("Spl Foam Hall", "spl_foam_hall", vec3(800, 0, 0), 1 / 32)
     for i = 1, 3 do sheet("Spl Foam Dock " .. i, "spl_foam_dock", vec3(800, -20, 0), 5 / 32) end
@@ -139,7 +146,7 @@ local function buildFalls()
 end
 local function updateMist(dt, pp)
     mist = mist + dt
-    if pp.z < -60 or pp.x < 770 or pp.x > 830 then return end
+    if pp.z < -60 or pp.x < 770 or pp.x > 850 then return end
     for i, c in ipairs(MIST) do
         local at, a = c[1], mist * 6.283 / c[4] + i
         local x, z = at.x + c[3] * math.sin(a), at.z + c[3] * 0.6 * math.cos(a * 0.7)
@@ -161,7 +168,8 @@ function W.build()
     tell("Spl Water W", 0.10)
     tell("Spl Water C", 0.5 + 16 / 64) -- 16 repeats of 3 m in 20 s: the 2.4 m/s the crates are carried with
     tell("Spl Water E", 0.03)
-    tell("Spl Reservoir", 0.24)
+    for _, n in ipairs({ "Spl Reservoir", "Spl Reservoir W", "Spl Reservoir E" }) do tell(n, 0.24) end
+    tell("Spl Breach Water", 0.42)
     buildHall()
     buildFalls()
 end

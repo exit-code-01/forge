@@ -39,6 +39,7 @@ local Z = {} -- published as SPILLWAY at the END of the file (a half-loaded modu
 -- ---- Constants ----------------------------------------------------------------
 local GY = 1.0   -- dry ground top
 local WY = 0.0   -- water at rest
+Z.POOL = 4.3     -- and in the shaft behind the broken crest (build_dam.py, gen_dam_water.py)
 local FLOW = 2.4 -- the gorge current, m/s toward +z
 local HOLD = 35.0 -- seconds the sluice stays open after the plate is left
 local LV = { 0.0, -0.7, -1.4, -2.8 } -- water level for load 0, 1, 2, 3
@@ -293,15 +294,19 @@ local function buildGround()
     blk("Spl Cliff E", 872, 890, -4, 14, -200, 62, "concrete", ROCK)
     blk("Spl Cliff E2", 853, 872, -4, 10, -20, 50, "concrete", ROCK)
     -- the dam is spl_dam (tools/blender/build_dam.py), an arch in front of and over this core
-    -- (between x 822 and 830.5 the crest has given way, down into the lake)
-    blk("Spl Dam", 760, 821, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
-    blk("Spl Dam E", 832, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
-    blk("Spl Dam Low", 821, 832, -4, 7.2, -34.3, -31.2, "concrete", CONC2)
-    waterSlab("Spl Breach Water", 821.9, 830.6, -33.6, -28.75, 8.6)
+    -- (between x 822 and 830.5 the crest has given way: the lake falls into the shaft behind it, build_dam.py)
+    blk("Spl Dam", 760, 820.2, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Dam E", 832.4, 840, -4, 8.9, -34.3, -31.2, "concrete", CONC2)
+    blk("Spl Dam Low", 820.2, 832.4, -4, 2.4, -34.3, -31.2, "concrete", CONC2)
+    waterSlab("Spl Breach Water", 820.6, 832.0, -35.2, -28.9, Z.POOL)
     blk("Spl Terrace", 840.5, 864, -4, 8.6, -36, -26, "concrete", ROCK) -- under the rock
-    waterSlab("Spl Reservoir", 754, 868, -180, -33.6, 8.6)
-    forge.scene.setTint("Spl Reservoir", vec3(0.8, 0.85, 1.0)) -- the water material, a shade deeper
-    forge.scene.setEmissive("Spl Reservoir", vec3(0.002, 0.009, 0.012))
+    waterSlab("Spl Reservoir", 754, 868, -180, -37.4, 8.6)
+    waterSlab("Spl Reservoir W", 754, 821.3, -37.4, -33.6, 8.6) -- (open where the crest is broken: it runs over there)
+    waterSlab("Spl Reservoir E", 831.3, 868, -37.4, -33.6, 8.6)
+    for _, n in ipairs({ "Spl Reservoir", "Spl Reservoir W", "Spl Reservoir E" }) do
+        forge.scene.setTint(n, vec3(0.8, 0.85, 1.0)) -- the water material, a shade deeper
+        forge.scene.setEmissive(n, vec3(0.002, 0.009, 0.012))
+    end
     -- the crown stairs (x 760..764, rising north behind the crown gate) and their landing
     local rise = 8.0 / 27.0
     for i = 1, 27 do
@@ -378,7 +383,7 @@ local function buildEast()
     blk("Spl Hall Front 1", 814, 823, GY, H, -7, -6, "concrete", CONC2)
     blk("Spl Hall Front 2", 827, 838, GY, H, -7, -6, "concrete", CONC2)
     blk("Spl Hall Lintel", 823, 827, 4.2, H, -7, -6, "concrete", CONC2)
-    blk("Spl Hall Roof", 814, 840, H, H + 0.5, -28, -6, "metal_dark")
+    blk("Spl Hall Roof", 814, 840, H, H + 0.5, -28, -6, "concrete", vec3(0.29, 0.31, 0.34)) -- tar and grit
     waterSlab("Spl Water E", 818, 834, -23, -11, WY)
     -- the cage (E ring): grate walls, a roof, the lifting door (kit door "Spl Cage Door")
     blk("Spl Cage N", 835.15, 838, GY, 3.4, -19, -18.85, "grate")
@@ -537,12 +542,15 @@ local WATERS = {
     { id = "c", x0 = 794, x1 = 806, z0 = -15.2, z1 = -6.0, level = function() return WY end, lane = true },
     { id = "e", x0 = 818, x1 = 834, z0 = -23.0, z1 = -11.0, level = function() return WY end },
     { id = "fall", x0 = 787, x1 = 794, z0 = -16.6, z1 = -9.0, level = function() return WY end },
-    { id = "breach", x0 = 822.2, x1 = 830.3, z0 = -36.0, z1 = -28.9, level = function() return 8.6 end },
-    { id = "lake", x0 = 754, x1 = 868, z0 = -180.0, z1 = -37.4, level = function() return 8.6 end },
+    -- the shaft behind the broken crest (whoever stands on something down there does not get out either), then the
+    -- lake, right up to the dam's back
+    { id = "breach", x0 = 821.0, x1 = 831.6, z0 = -34.9, z1 = -28.9, level = function() return Z.POOL end, deep = 1.6 },
+    { id = "lake", x0 = 754, x1 = 868, z0 = -180.0, z1 = -33.0, level = function() return 8.6 end,
+      holds = function(p) return p.z < -34.6 - 2.4 * math.max(0, 1 - ((p.x - 800) / 37) ^ 2) + 0.15 or p.x > 840 and p.z < -36.6 end },
 }
 local function waterAt(p) -- the body whose rectangle holds p, or nil
     for _, w in ipairs(WATERS) do
-        if inRect(p, w.x0, w.x1, w.z0, w.z1) then return w end
+        if inRect(p, w.x0, w.x1, w.z0, w.z1) and (not w.holds or w.holds(p)) then return w end
     end
     return nil
 end
@@ -1260,7 +1268,7 @@ end
 -- ---- Audio beds -------------------------------------------------------------------------------
 local function updateAudio(dt, pp)
     if HUM.spl_water then
-        local d = math.min(math.sqrt(dist2(pp, vec3(790, 0, -12))), math.sqrt(dist2(pp, vec3(826, 0, -17))))
+        local d = math.min(math.sqrt(dist2(pp, vec3(790, 0, -12))), math.sqrt(dist2(pp, vec3(826, 0, -17))), math.sqrt(dist2(pp, vec3(826, 0, -33))))
         local vol = math.max(0.0, math.min(0.6, 0.7 - d / 70.0))
         if inHall(pp) then vol = vol * 0.6 end
         forge.audio.set_volume(HUM.spl_water, vol)
@@ -1309,7 +1317,7 @@ function Z.update(dt, pp)
     updateProps(dt)
     -- the water takes whoever is under its surface
     local w = waterAt(pp)
-    if w and feetY(pp) < w.level() - 0.35 and pp.y > -6.0 then drown(pp, w) end
+    if w and pp.y > -6.0 and (feetY(pp) < w.level() - 0.35 or w.deep and feetY(pp) < w.level() + w.deep and forge.player.grounded()) then drown(pp, w) end
     updateAreas(dt, pp)
     updateAudio(dt, pp)
     if m.crownOpen == false and seatedCount() >= 3 then crownUp(false) end

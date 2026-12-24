@@ -327,6 +327,74 @@ def falls():
     return top, float(path[-1, 1]), second[-1][1]
 
 
+POOL = 4.3  # the water in the shaft: as in build_dam.py
+
+
+def back(x):  # the dam's lake side
+    return -34.6 - 2.4 * np.maximum(0.0, 1.0 - ((x - 800.0) / 37.0) ** 2)
+
+
+def breach():
+    """The lake over the broken crest: tongues of water that bend over the sill and fall into the shaft, the
+    froth they beat up, and the stream of it to the penstock's mouth."""
+    fall = np.array([(8.60, -1.6), (8.60, -0.9), (8.585, -0.35), (8.52, 0.15), (8.36, 0.55), (8.05, 0.92), (7.5, 1.26), (6.7, 1.58), (5.8, 1.84), (4.9, 2.05), (POOL - 0.05, 2.17)])
+    n = len(fall)
+    d = np.r_[0, np.cumsum(np.hypot(*np.diff(fall, axis=0).T))]
+
+    def ways(u, x, out):  # u 0..1 along the fall, at x, `out` metres in front of it
+        i = u * (n - 1)
+        y, dz = np.interp(i, np.arange(n), fall[:, 0]), np.interp(i, np.arange(n), fall[:, 1])
+        bend = np.clip((dz + 0.2) / 2.4, 0, 1)
+        thick = 0.13 * np.sin(x * 1.7 + 0.6) + 0.07 * np.sin(x * 4.3)  # it comes thicker here and thinner there
+        z = back(x) + dz + bend * (0.10 + thick + out)
+        return y + 0.07 * thick * (1 - bend) * np.clip(u * 4, 0, 1) + out * (1 - bend), np.where(u < 1e-6, -37.7, z)  # (from under the lake's own slab)
+
+    def face_up(s):
+        if s.n[-1][:, 1].mean() < 0:  # seen from the valley and from above
+            s.n[-1] = -s.n[-1]
+            s.t[-2:] = [q[:, ::-1] for q in s.t[-2:]]
+    s = Sheet("spl_breach_slick", "spl_slick")  # the water itself: smooth and dark where it bends over
+    s.patch(lambda u, v: (820.9 + 10.8 * v, *ways(u, 820.9 + 10.8 * v, 0.0)), n, 45, (0, 1, 0, 1))
+    face_up(s)
+    s.write()
+    s = Sheet("spl_breach_fall", "spl_fall")  # and what tears white out of it on the way down
+    first = 3.4 / (n - 1)
+    for k, (mid, wide, start, tile) in enumerate([(822.1, 2.6, 0.08, 2.7), (823.5, 2.9, 0.02, 3.3), (825.0, 3.2, 0.12, 2.5), (826.4, 2.7, 0.04, 3.1), (827.7, 3.3, 0.10, 2.8), (829.1, 2.8, 0.02, 3.2), (830.3, 2.6, 0.12, 2.6),
+                                                  (822.8, 2.6, 0.34, 2.3), (825.3, 2.9, 0.40, 2.2), (827.9, 2.8, 0.36, 2.4), (829.8, 2.4, 0.42, 2.2)]):
+        off = 0.03 + 0.035 * (k % 3) + (0.09 if start > 0.3 else 0.0)
+
+        def f(u, v, mid=mid, wide=wide, start=start, off=off):
+            w = first + (1 - first) * (start + (1 - start) * u)
+            x = mid + (v - 0.5) * wide * (0.80 + 0.20 * u) + 0.10 * np.sin(u * 5 + k)
+            # (it begins under the smooth water and comes through it: a ragged line, not an edge)
+            rise = np.clip((u - 0.02) / 0.30, 0, 1)
+            y, z = ways(w, x, -0.10 + (0.10 + off) * rise + 0.045 * np.sin(x * 9.0 + k) * (1 - rise) + 0.05 * np.sin(np.pi * v) * rise)
+            return x, y, z
+        m = 16
+        s.patch(f, m, 11, (0, 0, 0, 1))
+        uu, vv = np.meshgrid(np.linspace(0, 1, m), np.linspace(0, 1, 11), indexing="ij")
+        along = np.interp((first + (1 - first) * (start + (1 - start) * uu)) * (n - 1), np.arange(n), d)
+        s.uv[-1] = np.stack([along / tile + 0.37 * k, vv], -1).reshape(-1, 2)
+        face_up(s)
+    s.write()
+    s = Sheet("spl_foam_breach", "spl_foam")
+    foot = float(back(np.array(826.0))) + 2.2
+
+    def lie(f, n, m, u1, v0=0.0):
+        s.patch(f, n, m, (0, 0, 0, 1))
+        s.uv[-1] = np.stack(np.meshgrid(np.linspace(0, u1, n), np.linspace(v0, 1, m), indexing="ij"), -1).reshape(-1, 2)
+        s.n[-1] = np.tile([0.0, 1.0, 0.0], (n * m, 1))
+        a, b, c = (s.p[-1][s.t[-2][0, q] - (s.count - n * m)] for q in range(3))
+        if np.cross(b - a, c - a)[1] < 0:
+            s.t[-2:] = [q[:, ::-1] for q in s.t[-2:]]
+    for k in range(4):  # beaten white where it comes down
+        x = 821.4 + 2.35 * k
+        lie(lambda u, v, x=x: (x + 3.0 * v, np.full_like(u, POOL + 0.03 + 0.004 * k), foot - 0.55 + (2.0 + 0.3 * (k % 2)) * u), 7, 5, 0.9)
+    lie(lambda u, v: (826.2 + (v - 0.5) * (7.4 - 4.9 * u), np.full_like(u, POOL + 0.05), foot + 0.9 + (float(face(np.array(826.2), np.array(4.6))) - 0.55 - foot - 0.9) * u), 9, 7, 1.6)
+    ribbon(s, rect_line(821.3, 831.2, float(back(np.array(831.0))) + 1.5, float(face(np.array(826.0), np.array(4.3))) - 0.45, True), POOL + 0.02, 0.55, 1.7, 0.1)
+    s.write()
+
+
 def curtain(s, path, mid, layers):
     """Water along a (y, z) path; layer after layer, each a little further out: they pass each other."""
     path = np.array(path)
@@ -379,10 +447,10 @@ def foams():
     s = Sheet("spl_foam_lake", "spl_foam")
     for l in shore(["spl_terr_lake_w", "spl_terr_lake_e", "spl_terr_abut_w", "spl_terr_abut_e"], 8.6, lambda x, z: z < -34 and 756 < x < 866):
         ribbon(s, l, 8.622, 1.0, 3.1)
-    x = np.linspace(841, 759.5, 60)
-    dam = -34.6 - 2.4 * np.maximum(0.0, 1.0 - ((x - 800.0) / 37.0) ** 2)
-    ribbon(s, np.stack([x, dam], 1), 8.625, 0.8, 2.7)
+    for x in (np.linspace(841, 831.4, 9), np.linspace(821.2, 759.5, 46)):  # (not where it runs over)
+        ribbon(s, np.stack([x, back(x)], 1), 8.625, 0.8, 2.7)
     s.write()
+    breach()
     # pools with straight walls; the sluice chamber's moves with its water
     s = Sheet("spl_foam_sluice", "spl_foam")
     ribbon(s, rect_line(766, 782, -23.9, -9, True), 0.022, 0.42, 1.7, 0.02)
