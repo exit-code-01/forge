@@ -194,7 +194,7 @@ def breach(p, surf):
         x = x0 + (x1 - x0) * i / n
         top = 8.75 - 0.14 * abs(math.sin(x * 4.7) * math.sin(x * 1.9 + 1.0))
         z = surf(x, 8.62)
-        prof = [(8.62, z), (top, z - 0.02), (top - 0.03, z - 0.36)] + [(y, face(x, y) - 0.42 - 0.10 * math.sin(x * 2.3 + y * 1.7) - r.uniform(0, 0.07)) for y in (8.2, 7.4, 6.3, 5.2, 4.0, 2.6)]
+        prof = [(8.62, z), (top, z - 0.02), (top - 0.95, z - 0.38)] + [(y, face(x, y) - 0.42 - 0.10 * math.sin(x * 2.3 + y * 1.7) - r.uniform(0, 0.07)) for y in (7.45, 7.0, 6.3, 5.2, 4.0, 2.6)]  # (broken off slanting: nobody walks round the gap along it)
         for row, (y, zz_) in zip(rows, prof):
             row.append((x, y, zz_))
     patch(p, rows[0:2], (0, 0, 1), DAM)
@@ -613,6 +613,19 @@ def hall():  # the turbine hall's street front (plane z = -6) and its roof edge
     for k in range(140):
         z = -28.32 + k * 0.158
         p.beam(E(839.72, 7.62, z), E(839.72, 10.22 + 0.05 * (k % 2), z), 0.022, OXIDE)
+    # arms and barbed wire on top of it: from the skylight one could jump the bars
+    z = -28.2
+    while z < -6.4:
+        p.beam(E(839.72, 10.30, z), E(839.40, 11.55, z), 0.05, OXIDE)
+        z += 2.17
+    for i in range(5):
+        y, x = 10.50 + 0.25 * i, 839.67 - 0.064 * i
+        sagging = [E(x, y - 0.05 * math.sin((k % 4) / 4 * math.pi), -28.2 + k * 2.17 / 4) for k in range(41)]
+        for a, b in zip(sagging, sagging[1:]):
+            p.beam(a, b, 0.016, RUST)
+        for k in range(87):
+            z = -28.1 + k * 0.25
+            p.beam(E(x - 0.04, y - 0.03, z), E(x + 0.04, y + 0.03, z + 0.03), 0.010, RUST)
     # downpipes
     for x in (823.05 - 0.9, 837.7):
         p.cyl(E(x, 1.3, -5.60), E(x, 6.9, -5.60), 0.07, RUST, n=10)

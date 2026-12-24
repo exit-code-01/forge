@@ -64,13 +64,15 @@ local function grab(name, from) -- goes near it and takes it; sloppy: aims a han
     return false
 end
 local function put(name, at) -- holds it over a place and lets go
-    local t, calm = 0.0, 0.0
+    local t, calm, best, since = 0.0, 0.0, 99.0, 0.0
     while t < 9.0 do
         local c = pos(name)
         local dx, dz = at.x - c.x, at.z - c.z
         local l = math.sqrt(dx * dx + dz * dz)
         calm = l < 0.24 and calm + dt or 0.0 -- (it swings a little: only when it hangs still)
         if calm > 0.18 then break end
+        best, since = math.min(best, l), l < best - 0.02 and 0.0 or since + dt
+        if since > 1.0 and l < 0.45 then break end -- (it does not get nearer: something is in the way, and it is near enough)
         local p = P()
         turn(vec3(at.x + (at.x - p.x) * 0.5, math.max(at.y + 0.35, p.y - 0.1), at.z + (at.z - p.z) * 0.5), 0.15)
         forge.player.drive(vec3(dx / l, 0, dz / l) * math.min(1, l < 0.2 and 0.0 or 0.18 + l * 0.5), false, false)

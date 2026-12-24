@@ -66,6 +66,11 @@ function SURFACE_DRESS(K)
         put("srf_terr_" .. m, 400, 0, 0, 0, 1, "mesh")
     end
     put("srf_stream", 400, 0, 0, 0, 1)
+    if forge.include("assets/scripts/surface_rim.lua") then -- close before the rock, so that no ledge of it leads out of the valley
+        for i, r in ipairs(SURFACE_RIM) do
+            forge.scene.spawn("Dress Col srf rim " .. i, vec3(r[1], r[2], r[3]), vec3(0.001, 0.001, 0.001), vec3(r[4], r[5], r[6]), "metal", false, nil, { yaw = r[7] })
+        end
+    end
     -- the height of the ground at a point: the floor rises and falls between the routes
     local function ground(x, z, from)
         local _, d = forge.physics.raycast(vec3(x, from or 7.5, z), vec3(0, -1, 0), 30.0, true)
@@ -138,7 +143,7 @@ function SURFACE_DRESS(K)
     put("srf_relay_unit", 405.5, 0, -6.4, 180, 0.8, { 1.2, 0.96, 0.8, 0.96 })
     -- (the big dish on the tower turns: story.lua)
     put("srf_generator", 410.8, 0, 13.6, 90, 0.8, { 0.84, 0.64, 1.12, 0.64 })
-    put("srf_barrels", 390.6, 0, 12.4, 30, 1.0, { 0.76, 0.53, 0.68, 0.53, turn = true })
+    put("srf_barrels", 388.1, 0, 11.7, 30, 1.0, { 0.76, 0.53, 0.68, 0.53, turn = true })
     put("srf_barrel", 388.8, 0, 13.6, 0, 1.0, { 0.32, 0.47, 0.32, 0.47 })
     put("srf_sign", 396.2, 0, 18.6, 200, 1.0, { 0.59, 0.77, 0.05, 0.77, turn = true })
     put("srf_crate_large", 393.0, 0, 18.4, 90, 1.0, { 0.75, 0.38, 0.38, 0.38 })

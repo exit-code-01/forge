@@ -16,6 +16,7 @@
 -- inside ends the run (VAULT.win).
 
 local K = VAULT
+if not DROPS then forge.include("assets/scripts/drops.lua") end -- DROPS: where it goes down deep, and to what
 forge.include("assets/scripts/surface_dress.lua") -- SURFACE_DRESS(K): the manifest dressing
 local X = -3.0 -- the facility's R15-R17 axis (the freight shaft)
 
@@ -787,7 +788,7 @@ end
 
 -- What lies about in the valley (pack.lua)
 PACK_SPOTS = PACK_SPOTS or {}
-for _, q in ipairs({ { "v_tent", "scrap", 1, 391.6, 0.0, 16.6 }, { "v_ledge", "wire", 1, 424.0, 4.5, -20.6 }, { "v_mesa", "scrap", 2, 361.2, 4.5, -32.0 },
+for _, q in ipairs({ { "v_tent", "scrap", 1, 392.7, 0.0, 14.6 }, { "v_ledge", "wire", 1, 424.0, 4.5, -20.6 }, { "v_mesa", "scrap", 2, 361.2, 4.5, -32.0 },
                      { "v_shed", "wire", 1, 398.0, 0.0, -26.4 }, { "v_terr", "scrap", 1, 416.6, 2.5, 25.8 }, { "v_shelf", "wire", 1, 438.4, 6.0, 29.4 },
                      { "v_e1", nil, 0, 401.6, 0.0, 14.2 }, { "v_e2", nil, 0, 383.0, 0.0, -21.0 }, { "v_e3", nil, 0, 412.0, 0.0, -13.0 } }) do
     PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "valley", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]) }

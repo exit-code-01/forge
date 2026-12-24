@@ -24,7 +24,7 @@ function C.build(put)
     -- the boat they meant to leave in
     put("spl_boat", 787.4, 1.0, 14.4, 24, 1, "mesh")
     -- the cable that led KEEPER here, cut on a block; its box stands open
-    put("spl_trunk", 800, 0, 0, 0, 1)
+    put("spl_trunk", 800, 0, 0, 0, 1, "mesh")
     solid("trunk box", 784.65, 1.8, 26.87, 0.62, 0.8, 0.35)
     -- lamps from post to post
     put("spl_lines", 800, 0, 0, 0, 1)

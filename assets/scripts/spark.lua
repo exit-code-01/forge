@@ -147,7 +147,7 @@ local function copies(held) -- one lifts a crate: he wants to, too
     end)
 end
 local function points(s) -- something lies there
-    M().told[s.id] = true
+    for _, q in ipairs(PACK.spots) do if (q.at - s.at):length() < 3.0 then M().told[q.id] = true end end -- (a heap is one find)
     S.sound("look", 0.8)
     local n = 0
     play("has found something", 6, 11.0, function(t)
@@ -337,7 +337,7 @@ local function notice(dt, p)
     if h < seen.hull - 0.05 and h > 0 then worries() end
     seen.hull = h
     -- things about
-    if PACK and PACK.built and not CINEMA.active then
+    if PACK and PACK.built and not CINEMA.active and S.now() ~= "has found something" then -- (one thing at a time)
         for _, s in ipairs(PACK.spots) do
             if not M().told[s.id] and PACK.lies(s) then
                 local d = s.at - p
