@@ -282,6 +282,7 @@ end
 function B.film(t, dt)
     if not st then start() end
     once("on", t, 0.0, function() sound("boot_in", 0.9) end)
+    once("low", t, 0.45, function() sound("whine_low", 0.45, 0.5) end) -- (hungry)
     once("focus", t, SHOWS + 0.10, function() sound("focus", 0.8) end)
     screen(t, dt)
     forge.hud.set_lids(t < SHOWS and 1.0 or between({ { SHOWS, 0.24 }, { SHOWS + 0.42, 0.46 }, { SHOWS + 0.60, 0.46 },
@@ -296,7 +297,7 @@ end
 -- The film is over, seen or skipped: nothing of it stays.
 function B.stop()
     st = nil
-    B.shock = nil
+    B.shock, B.linger = nil, nil
     forge.hud.set_boot()
     forge.render.set_eye()
     forge.render.set_glitch(0.0)
@@ -304,14 +305,23 @@ function B.stop()
     mist(-1)
     if TITLE then TITLE.hum(1.0) end
 end
-function B.over()
+function B.over(skipped)
+    local at = not skipped and forge.scene.exists(HAND) and forge.scene.getPosition(HAND)
     B.stop()
     B.shock = 0.0
+    if at then -- the glove of play stands in the same place now; it needs a few frames to be drawn whole
+        forge.scene.setPosition(HAND, at)
+        B.linger = 4
+    end
 end
 
 -- ---- The first seconds on its own feet: the eye slips again, twice or three times, less each time.
 local SHOCKS = { { 2.6, 0.30, 0.30 }, { 6.3, 0.22, 0.19 }, { 11.2, 0.16, 0.11 } } -- { when, how long, how much }
 function B.after(dt)
+    if B.linger then
+        B.linger = B.linger - 1
+        if B.linger <= 0 then B.linger = nil forge.scene.setPosition(HAND, NOTHING) end
+    end
     if not B.shock then return end
     if CINEMA.active then B.shock = nil forge.render.set_glitch(0.0) return end -- (whatever plays now has its own)
     B.shock = B.shock + dt

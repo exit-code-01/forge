@@ -1374,6 +1374,7 @@ int main() {
         float cardTime = autoPlay ? -1.0f : 0.0f;
         bool noteCard = false; // the second card: what the mark of a save looks like
         float cardMelt = 0.0f; // 1 .. 0: the black of the card over the menu coming up
+        float titleMelt = 0.0f; // 1 .. 0: the title's dark side, once a new game has begun
         MenuScreen menuScreen = MenuScreen::Main;
         int menuSel = 0;
         int confirmSlot = -1;  // Save screen: slot awaiting the overwrite yes/no
@@ -3217,6 +3218,10 @@ int main() {
                     }
                     gameUi.missionPanel(draw, io.DisplaySize.x - 16.0f, 16.0f, missionTitle,
                                         missionLines);
+                    if (titleMelt > 0.0f) {
+                        gameUi.titleShade(io.DisplaySize, titleMelt * titleMelt);
+                        titleMelt -= dtReal / 0.45f;
+                    }
                     if (bare) {
                         draw->PopClipRect();
                         const ImVec2 all = io.DisplaySize;
@@ -3464,6 +3469,7 @@ int main() {
                         cursorForState();
                     };
                     const auto newGame = [&]() {
+                        titleMelt = gameState == GameState::Title ? 1.0f : 0.0f;
                         script.runString(
                             "resetGame() if STORY then STORY.begin() end"); // soft restart
                         startPlaying();

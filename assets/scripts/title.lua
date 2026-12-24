@@ -409,7 +409,7 @@ local function hall(t)
     if full > 0 then put("ti_pod", POD.x + 0.1, 1.75, POD.z, vec3(13 * full, 5.6 * full, 0.9 * full), 5.0) else out("ti_pod") end
 
     once("hum", t, 0.05, function() sound("whine_low", 0.34, 0.45) end)
-    once("build", t, SURGE - 0.62, function() sound("surge", 1.0) end)
+    once("build", t, SURGE - 0.62, function() sound("surge", 0.9) end)
     once("sizzle", t, SURGE + 0.30, function() sound("sizzle", 0.8) end)
     once("keep", t, KEEP, function() sound("gong", 0.85, 0.42) sound("feed", 0.5, 0.7) end)
     once("drain", t, DRAIN[5], function() sound("power_down", 0.55, 0.7) end)

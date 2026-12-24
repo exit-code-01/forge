@@ -19,11 +19,20 @@ function S.title(dt)
     local eye, look, fov = S.menuEye(dt)
     forge.camera.shot(eye, look, fov)
 end
+-- Left in the middle of the opening (to the title, into a saved game): it does not go on there.
+local opening = false
+function S.cut()
+    if not opening then return end
+    opening = false
+    CINEMA.stop()
+    TITLE.stop()
+    BOOT.stop()
+    forge.scene.setPosition("Pod Glass 7", vec3(0, -2.42, 6.28))
+    lit = 1.0
+end
 function S.toTitle() -- from wherever the run stood: the first room, in its own light
     VOICE.clear(0.1)
-    CINEMA.stop() -- (left in the middle of a scene: it does not go on behind the menu)
-    if TITLE then TITLE.stop() end
-    if BOOT then BOOT.stop() end
+    S.cut()
     forge.player.teleport(vec3(0, 1, 5))
     if SURFACE and SURFACE.ownsMood() then SURFACE.leave() end
 end
@@ -82,7 +91,7 @@ function S.update(dt, pp)
     S.updateDam(dt, pp)
     REBORN.update(dt, pp)
     S.updateShafts(dt, pp)
-    if BOOT then BOOT.after(dt) end
+    BOOT.after(dt)
     if not S.podsBuilt then return end
     if fog.t then
         fog.t = fog.t + dt
@@ -128,7 +137,7 @@ end
 -- New Game: the first room goes dark, the name, and by its cable into our tube, without a seam.
 function S.begin()
     S.build()
-    if BOOT then BOOT.stop() end
+    BOOT.stop()
     if not TITLE or not forge.scene.has_model("title_K") then S.wake() return end
     VOICE.reset()
     TITLE.running = true
@@ -136,6 +145,7 @@ function S.begin()
     CINEMA.play({ bars = 0.0, shots = { { t = TITLE.seconds, from = far, to = far, a = vec3(0, -300, 0) } },
         frame = function(t) lit = TITLE.film(t) end,
         done = function() TITLE.over() S.wake() end })
+    opening = true
     lit = TITLE.film(0.0) -- (the menu's picture goes on: no frame between them)
 end
 
@@ -170,13 +180,15 @@ function S.wake()
             lit = math.max(0, math.min((t - 1.9) / 3.0, 1)) -- (what the eye catches a glimpse of is lit more and more)
             forge.scene.setPosition("Pod Glass 7", vec3(0, -2.42 * BOOT.glass(t), POD_Z))
         end,
-        done = function()
-            BOOT.over()
+        done = function(sk)
+            opening = false
+            BOOT.over(sk)
             forge.hud.set_console({})
             forge.scene.setPosition("Pod Glass 7", vec3(0, -2.42, POD_Z))
             lit = 1.0
             VOICE.markSaid("r0.in")
         end })
+    opening = true
     BOOT.begin() -- (no frame of the plain room before its first)
 end
 

@@ -74,6 +74,8 @@ public:
     // ---- Menus: style and backdrop around an ordinary ImGui window.
     // bare: no panel, dark only toward the left (the title, over the living picture).
     void beginMenuStyle(ImVec2 display, bool bare) const;
+    // The dark behind the title's rows; it melts when a new game begins (strength 1 .. 0).
+    void titleShade(ImVec2 display, float strength) const;
     // The game's name as drawn strokes. drawn 0..1: how far the strokes have come; keep
     // 0..1: only the letters KEEP are left, in amber.
     void name(ImDrawList* draw, ImVec2 at, float tall, float drawn, float keep, float alpha) const;

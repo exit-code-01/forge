@@ -1,5 +1,5 @@
 -- tools/dev/test_opening.lua - New Game until the player holds the controls (title.lua, boot.lua, story.lua).
--- cp tools/dev/test_opening.lua build/_run/<dir>/build/_cmd.lua ; about 2 minutes; 24 lines "T> PASS", then "T> DONE".
+-- cp tools/dev/test_opening.lua build/_run/<dir>/build/_cmd.lua ; about 2 minutes; 26 lines "T> PASS", then "T> DONE".
 -- Played once to its end, then skipped at every stage: what is left behind must be the same each time.
 local Q = {}
 local function log(s) forge.log("T> " .. s) end
@@ -20,6 +20,8 @@ spy(forge.render, "set_eye", function(a, b, c, d) W.eye = { a or 0, b or 0, c or
 spy(forge.render, "light", function(id, p, c) W.lights[id] = c end)
 spy(forge.render, "clear_light", function(id) W.lights[id] = nil end)
 local press = false
+local function P() return forge.player.position() end
+local function near(a, b, d) return (vec3(a.x, 0, a.z) - vec3(b.x, 0, b.z)):length() < d end
 local real = forge.input.pressed
 forge.input.pressed = function(k) if k == "space" and press then press = false return true end return real(k) end
 
@@ -66,6 +68,7 @@ chk("nothing in it", function() local r = W.boot.rows[5] return r.name == "MEMOR
 untilC("full power", function() return W.boot and W.boot.power > 99.9 end, 3)
 untilC("the hand comes up", function() return forge.scene.exists("Boot Hand") and forge.scene.getPosition("Boot Hand").y > 1.2 end, 8)
 untilC("the controls are the player's", function() return not CINEMA.active end, 5)
+wait(0.3)
 chk("nothing of it is left", left)
 act(function() W.most = 0 end)
 wait(3.4)
@@ -90,6 +93,12 @@ end
 act(begin) wait(3.0)
 act(function() STORY.toTitle() end) wait(0.3)
 chk("left for the title in the middle: nothing goes on", function() return not CINEMA.active and W.boot == nil and W.glitch == 0 and W.lights["ti_l"] == nil and W.lids == 1 end)
+act(begin) wait(3.0)
+act(function() resetGame() resumeAt(3) end) -- (what loading a saved game from the pause menu does)
+wait(0.3)
+chk("a game loaded in the middle: the scene is over", function() return not CINEMA.active and not TITLE.running and W.boot == nil and W.lids == 1 end)
+wait(12.0)
+chk("...and one stays there", function() return near(P(), VAULT.checkpoints[3].pos, 1.0) and not CINEMA.active, tostring(P()) end)
 act(function()
     BOOT.calm = true
     resetGame() W.most, W.raw = 0, 0

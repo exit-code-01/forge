@@ -2623,6 +2623,7 @@ end
 -- player, crates, puzzle latches, drone, and re-spawns any shattered glass.
 function resetGame()
     VAULT.testing = false
+    if STORY then STORY.cut() end
     if VOICE then VOICE.reset() TEACH.reset() end
     if PACK then PACK.reset() BOOK.reset() CAPSULE.reset() end
     if QUESTS then QUESTS.reset() end

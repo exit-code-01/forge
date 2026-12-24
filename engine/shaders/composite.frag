@@ -91,9 +91,10 @@ vec3 scene(vec2 uv) {
 vec3 unfocused(vec2 uv) {
     vec2 reach = vec2(push.eye.y / push.display.w, push.eye.y);
     vec3 sum = vec3(0.0);
-    const int kTaps = 40;
+    const int kTaps = 56;
+    float turn = 6.2831853 * ign(gl_FragCoord.xy); // (else the spiral shows in every lamp)
     for (int i = 0; i < kTaps; ++i) {
-        float a = 2.39996323 * float(i);
+        float a = 2.39996323 * float(i) + turn;
         float r = sqrt((float(i) + 0.5) / float(kTaps));
         sum += textureLod(uScene, uv + reach * r * vec2(cos(a), sin(a)), 0.0).rgb;
     }
