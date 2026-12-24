@@ -33,6 +33,13 @@ local function block(name, at, w, h, d, yaw) -- something solid one does not see
     if forge.nav then forge.nav.block_box(at.x, at.z, w / 2, d / 2, yaw or 0) end
 end
 
+-- a thing that never moves: solid as it looks (its own triangles), and walked round if it has a footprint w x d
+local function solid(name, model, at, o, fallback, w, d)
+    o = o or {}
+    o.collider = "mesh"
+    if put(name, model, at, o, fallback) and w and forge.nav then forge.nav.block_box(at.x, at.z, w / 2, d / 2, o.yaw or 0) end
+end
+
 -- ---- people talk: E goes on, a line at a time ------------------------------------------------------------------
 local speaking = nil
 function W.say(id) VOICE.clear(0.1) VOICE.say(id, { p = 3 }) return VOICE.length(id) + 0.4 end
@@ -391,10 +398,25 @@ end
 -- ---- everything into its place, once ------------------------------------------------------------------------------------------------------
 function W.dressHome()
     local m = M()
-    if m.home.wren then put("Wood Bench", "wood_bench", off(S, 5.35, -4.2, 0.12), { yaw = 90 }) put("Wood String", "wood_string", off(S, 0, -5.0), { shadow = false }) end
-    if m.home.till then
-        forge.scene.setPosition("Wood Till", off(S, -9.5, 3.5)) forge.scene.setPosition("Wood Seedling", off(S, -8.2, 4.6))
+    if m.home.wren then solid("Wood Bench", "wood_bench", off(S, 5.35, -4.2, 0.12), { yaw = 90 }, nil, 1.9, 0.8) put("Wood String", "wood_string", off(S, 0, -5.0), { shadow = false }) end
+    W.placeTill()
+end
+-- TILL stands behind the mill until home; what is solid of him goes where he goes (also after a load or a new run)
+local function tillBox(at) return off(at, 0.16, 0.16) end -- his arm makes him deeper in front
+function W.placeTill()
+    if not forge.scene.exists("Wood Till Col") then return end
+    local home = M().home.till == true
+    local at = home and off(S, -9.5, 3.5) or W.TILL
+    forge.scene.setPosition("Wood Till", at)
+    forge.scene.setPosition("Wood Till Col", tillBox(at) + vec3(0, 1.3, 0))
+    if home then forge.scene.setPosition("Wood Seedling", off(S, -8.2, 4.6))
+    elseif M().till < 2 then forge.scene.setPosition("Wood Seedling", off(P.till, 0.9, 1.1, 1.0)) end
+    if forge.nav and W.tillAt and flat(W.tillAt, at) > 1 then
+        forge.nav.open_box(tillBox(W.tillAt).x, tillBox(W.tillAt).z, 0.85, 0.65, 40)
+        forge.nav.block_box(tillBox(at).x, tillBox(at).z, 0.85, 0.65, 40)
+        forge.nav.finish()
     end
+    W.tillAt = at
 end
 function W.dress()
     route()
@@ -406,7 +428,7 @@ function W.dress()
         put("Wood Lamp Eye " .. l.id, "wood_lamp_eye", off(l.at, 0, 0, forge.scene.has_model("wood_lamp_eye") and 0 or 7.2), { shadow = false }, "end_spark")
         lampLight(l)
         local f = off(l.at, l.fuse.x, l.fuse.z)
-        put("Wood Fuse " .. l.id, "wood_fuse", f, {}, "srf_junction")
+        solid("Wood Fuse " .. l.id, "wood_fuse", f, {}, "srf_junction")
         Interact.add({ id = "fuse_" .. l.id, pos = f + vec3(0, 1.0, 0), radius = 2.4, prompt = "E  Pull the fuse", enabled = function() return LAND.id() == "wood" and not M().lamps[l.id] and not FOES.fighting() end, use = function() W.pull(l.id) end })
     end
     put("Wood Guide", "end_spark", vec3(0, -80, 0), { shadow = false, size = vec3(0.62, 0.62, 0.62) })
@@ -416,18 +438,19 @@ function W.dress()
     put("Wood Station", "end_station", off(S, 0, 6), { yaw = yaw, collider = "mesh" })
     put("Wood Wheel", "end_wheel", off(S, 1.52, 6.5, 5.9), { yaw = yaw })
     put("Wood Hall", "wood_hall", off(S, 0, -5), { collider = "mesh" })
-    put("Wood Hall Glass", "wood_hall_glass", off(S, 0, -5), { shadow = false })
+    solid("Wood Hall Glass", "wood_hall_glass", off(S, 0, -5), { shadow = false })
     if forge.nav and forge.scene.has_model("wood_hall") then
         for _, w in ipairs(W.HALL) do forge.nav.block_box(S.x + w[1], S.z - 5 + w[2], w[3], w[4], 0) end
     end
     for _, q in ipairs({ { "Wood Stove", "wood_stove", -4.9, -7.4, 0.12, -90 }, { "Wood Chair", "wood_chair", -3.2, -6.9, 0.12, 73 }, { "Wood Chest", "wood_chest", 3.0, -8.7, 0.12, 180 },
                          { "Wood Board", "wood_board", -2.7, -9.3, 0.12, 180 }, { "Wood Relief", "wood_relief", -2.0, -1.8, 0.12, 0 }, { "Wood Sign End", "wood_sign", 4.0, -13.0, 0, 0 } }) do
-        put(q[1], q[2], off(S, q[3], q[4], q[5]), { yaw = q[6] })
+        local f = ({ ["Wood Stove"] = { 1.0, 1.0 }, ["Wood Chest"] = { 1.0, 1.0 }, ["Wood Relief"] = { 1.6, 1.6 } })[q[1]] or {}
+        solid(q[1], q[2], off(S, q[3], q[4], q[5]), { yaw = q[6] }, nil, f[1], f[2])
     end
-    put("Wood Cabin", "end_cabin", off(S, 2.97, 9.9, 1.6), { yaw = yaw }) put("Wood Cabin Glass", "end_cabin_glass", off(S, 2.97, 9.9, 1.6), { yaw = yaw, shadow = false })
+    solid("Wood Cabin", "end_cabin", off(S, 2.97, 9.9, 1.6), { yaw = yaw }) solid("Wood Cabin Glass", "end_cabin_glass", off(S, 2.97, 9.9, 1.6), { yaw = yaw, shadow = false })
     put("Wood Bram", "bram_bot", off(W.BRAM, 0, 0, 0.12), { yaw = 20 }) put("Wood Wren", "wren_bot", off(W.WREN, 0, 0, 0.12), { yaw = -30 }, "knight")
     forge.anim.play("Wood Bram", "Idle", { fade = 0 }) forge.anim.play("Wood Wren", "Idle", { fade = 0 })
-    block("Wood Bram Col", W.BRAM, 0.9, 2.2, 0.9) block("Wood Wren Col", W.WREN, 0.7, 1.6, 0.7)
+    block("Wood Bram Col", W.BRAM, 1.5, 2.7, 1.1, 20) block("Wood Wren Col", W.WREN, 0.7, 1.6, 0.7)
     local function talks(id, pos, use, word) Interact.add({ id = id, pos = pos, radius = 3.2, prompt = function() return speaking and "E  Next" or word and word() or "E  Talk" end, enabled = function() return LAND.id() == "wood" end, use = use }) end
     talks("w_bram", W.BRAM + vec3(0, 1.4, 0), onBram)
     talks("w_wren", W.WREN + vec3(0, 1.2, 0), onWren, function() return W.home("wren") and "E  Bench" or "E  Talk" end)
@@ -435,12 +458,13 @@ function W.dress()
     if put("Wood Till", "till_bot", W.TILL, { yaw = 40 }, "foe_feller") then
         forge.anim.play("Wood Till", "Idle", { fade = 0 }) -- (Talk, Dig, Look: updateTill)
         put("Wood Seedling", "wood_sapling", off(P.till, 0.9, 1.1, 1.0), {}, "srf_bush_a")
-        block("Wood Till Col", W.TILL, 1.4, 2.6, 1.4)
+        block("Wood Till Col", tillBox(W.TILL), 1.7, 2.6, 1.3, 40)
+        W.tillAt = W.TILL
         Interact.add({ id = "w_till", pos = function() return (M().home.till and off(S, -9.5, 3.5) or W.TILL) + vec3(0, 1.4, 0) end, radius = 3.8, prompt = function() return speaking and "E  Next" or "E  Talk" end,
             enabled = function() return LAND.id() == "wood" and M().till ~= 2 end, use = onTill })
     end
     put("Wood Potting", "wood_potting", off(P.moth, 0, 0), { collider = "mesh" })
-    put("Wood Soil", "wood_soil", off(P.moth, 1.2, 3.8), {}, "srf_stone_small_c")
+    solid("Wood Soil", "wood_soil", off(P.moth, 1.2, 3.8), {}, "srf_stone_small_c")
     Interact.add({ id = "w_soil", pos = off(P.moth, 1.2, 3.8, 0.6), radius = 2.4, prompt = "E  Take a sack of soil", enabled = function() return LAND.id() == "wood" and M().till == 1 and M().soil == 0 end,
         use = function() M().soil = 1 sound("grab") forge.hud.toast("A sack of soil", 2.5) forge.scene.setPosition("Wood Soil", vec3(0, -80, 0)) end })
     -- the two stuck cabins
@@ -453,14 +477,14 @@ function W.dress()
         VAULT.crates[#VAULT.crates + 1] = { name = "Wood Stone " .. i, pos = at }
     end
     put("Wood Pylon H", "end_pylon", off(H, -3, 0)) put("Wood Cabin H", "end_cabin", off(H, 0, 0.5, 2.6))
-    put("Wood Trunk", "wood_fallen", off(H, 1.2, 3.4, 0.1), { yaw = 70 }, "srf_log_large") block("Wood Trunk Col", off(H, 1.2, 3.4), 3.4, 1.2, 1.4, 70)
+    put("Wood Trunk", "wood_fallen", off(H, 1.2, 3.4, 0.1), { yaw = 70 }, "srf_log_large") block("Wood Trunk Col", off(H, 1.2, 3.4), 5.5, 1.1, 1.2, 70)
     Interact.add({ id = "w_bag", pos = off(H, 0, 2.0, 1.2), radius = 3.0, prompt = "E  The bag on the seat", enabled = function() return LAND.id() == "wood" and M().trunk and not M().bag end, use = function() M().bag = true W.say("hb.bag") sound("grab", 0.8, 0.9) end })
     -- mill, nursery, boot, gate, mast: as far as they are built
     for _, q in ipairs({ { "Wood Mill", "wood_mill", P.mill, 0, 0, 12 }, { "Wood Deck", "wood_deck", P.mill, 14, -10, 12 }, { "Wood Flume", "wood_flume", P.mill, -16, 10, 12 }, { "Wood House 1", "wood_glasshouse", P.moth, -24, -4, 0 },
                          { "Wood House 2", "wood_glasshouse", P.moth, -36, -4, 0 }, { "Wood House 3", "wood_glasshouse", P.moth, -48, -4, 0 }, { "Wood Boot", "wood_boot", P.boot, 0, 0, 0 }, { "Wood Lookout", "wood_lookout", P.lookout, 0, 0, 0 } }) do
         put(q[1], q[2], off(q[3], q[4], q[5]), { yaw = q[6], collider = "mesh" })
     end
-    for i = 1, 3 do put("Wood House Panes " .. i, "wood_glasshouse_panes", off(P.moth, -12 - 12 * i, -4), { shadow = false }) end
+    for i = 1, 3 do solid("Wood House Panes " .. i, "wood_glasshouse_panes", off(P.moth, -12 - 12 * i, -4), { shadow = false }) end
     put("Wood Gate", "wood_gate", off(P.gate, 0, 0), { collider = "mesh" })
     for i, s in ipairs({ -1, 1 }) do
         if not put("Wood Gate Leaf " .. i, "wood_gate_leaf", off(P.gate, s * 2.0, 0), { yaw = s > 0 and 180 or 0 }) then forge.scene.spawn("Wood Gate Leaf " .. i, off(P.gate, s * 2.0, 0, 2.2), vec3(4.0, 4.4, 0.3), none, "metal_dark", false) end
@@ -517,13 +541,32 @@ W.SPOTS = { -- kind, how many, x, z, a plan with it
     { "scrap", 2, 2246, -96 }, { "scrap", 1, 2420, -12 }, { nil, 0, 2180, 60 }, { nil, 0, 2264, 128 }, { nil, 0, 2452, 90 }, { nil, 0, 2390, -100 }, { nil, 0, 2226, 10 }, { nil, 0, 2366, -14 },
 }
 
+-- the fallen trunk: k 0 across the way .. 1 rolled aside; solid where it lies, not while it rolls
+function W.placeTrunk(k)
+    if not forge.scene.exists("Wood Trunk") then return end
+    local H = P.cabin_wood
+    local from, to = off(H, 1.2, 3.4), off(H, 4.6, 5.6)
+    forge.scene.setPosition("Wood Trunk", off(H, 1.2 + 3.4 * k, 3.4 + 2.2 * k, 0.1))
+    forge.scene.setRotation("Wood Trunk", vec3(360 * k, 70 + 40 * k, 0)) -- it rolls about its own length
+    if forge.scene.exists("Wood Trunk Col") then
+        forge.scene.destroy("Wood Trunk Col")
+        if forge.nav and forge.nav.open_box then
+            forge.nav.open_box(from.x, from.z, 2.75, 0.6, 70) forge.nav.open_box(to.x, to.z, 2.75, 0.6, 110)
+        end
+    end
+    if k == 0 or k >= 1 then
+        block("Wood Trunk Col", k == 0 and from or to, 5.5, 1.1, 1.2, 70 + 40 * k)
+        if forge.nav then forge.nav.finish() end
+    end
+end
+
 -- ---- the glove's pulse shifts what nothing else moves ------------------------------------------------------------------------------------------
 function W.pulsed(at, way)
     if LAND.id() ~= "wood" or M().trunk or flat(at, P.cabin_wood) > 5.5 then return end
     M().trunk = true
     W.trunkT = 0.0
     sound("impact_hard", 1, 0.5) sound("lift_groan", 0.8, 1.2)
-    if forge.scene.exists("Wood Trunk Col") then forge.scene.destroy("Wood Trunk Col") end
+    W.placeTrunk(0.001)
     if M().stones >= 3 then W.say("hb.lake") end
     VAULT.autosave()
 end
@@ -606,9 +649,7 @@ function W.update(dt, pp)
     forge.scene.setPosition("Wood Cabin L", off(P.cabin_lake, 0, 1.2, 3.4) + vec3(0, 0.8 * k + 0.05 * math.sin(m.clock * 0.9), 26 * k))
     if m.trunk and W.trunkT and W.trunkT < 1 then
         W.trunkT = math.min(1, W.trunkT + dt * 1.4)
-        local e = 1 - (1 - W.trunkT) ^ 2
-        forge.scene.setPosition("Wood Trunk", off(P.cabin_wood, 1.2 + 3.4 * e, 3.4 + 2.2 * e, 0.1))
-        forge.scene.setRotation("Wood Trunk", vec3(0, 70 + 40 * e, 120 * e))
+        W.placeTrunk(W.trunkT < 1 and 1 - (1 - W.trunkT) ^ 2 or 1)
     end
     if W.lineWhole() then W.wheel = ((W.wheel or 0) + dt * 40) % 360 forge.scene.setRotation("Wood Wheel", vec3(0, W.wheel, 0)) end
     -- the gate
@@ -651,8 +692,9 @@ function W.resume()
     W.lakeK = M().stones >= 3 and 1 or 0
     W.gateK = nil
     if M().gate then W.openGate(true) end
-    if M().trunk then W.trunkT = 0.98 end
+    W.trunkT = M().trunk and 1 or nil
     W.dressHome()
+    W.placeTrunk(M().trunk and 1 or 0)
     BOSS.reset()
     forge.player.teleport(W.stand(VAULT.checkpoints[W.CP].pos))
     forge.player.set_yaw(0, 0)
@@ -694,6 +736,6 @@ function W.load(text)
         elseif WOOD_MEM[k] ~= nil or k == "asked" or k == "greeted" or k == "crossed" then WOOD_MEM[k] = value(v) end
     end
 end
-function W.reset() WOOD_MEM = fresh() speaking, trail = nil, nil guide.s, guide.shown = 6, 0 W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil W.evening, W.seated = 0, nil BOSS.reset() end
+function W.reset() WOOD_MEM = fresh() speaking, trail = nil, nil guide.s, guide.shown = 6, 0 W.placeTill() W.placeTrunk(0) W.gateK, W.lakeK, W.trunkT, W.knocks = nil, nil, nil, nil W.evening, W.seated = 0, nil BOSS.reset() end
 W.tube = function(from) return from and flat(from, P.yard) < 40 and REBORN.tubes.wood_gate or REBORN.tubes.wood end
 quests()
