@@ -159,7 +159,7 @@ local function visit(n)
             if y and y <= top and not known(ix, iz, y) then
                 local mid = vec3((n.x + x) * 0.5, n.y + math.min(rise(d * 0.5), 1.5), (n.z + z) * 0.5)
                 local over = vec3(x, math.max(y, top - 0.1), z)
-                if free(n, mid, 0.5) and free(mid, over, 0.4) and free(n, mid, 1.6) and free(mid, over, 1.6) and free(n, mid, 1.05) and free(mid, over, 1.0)
+                if free(n, mid, 0.5) and free(mid, over, 0.4) and free(n, mid, 1.6) and free(mid, over, 1.6) and free(n, mid, 1.05) and free(mid, over, 1.0) and free(n, mid, 1.3) and free(mid, over, 1.3)
                     and not ray(vec3(mid.x, mid.y + 1.6, mid.z), DOWN, 1.3) and not ray(vec3(over.x, over.y + 1.6, over.z), DOWN, 1.3) then add(ix, iz, y, n, "j") end
             end
         end

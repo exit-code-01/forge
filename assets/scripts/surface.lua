@@ -793,7 +793,7 @@ for _, q in ipairs({ { "v_tent", "scrap", 1, 392.7, 0.0, 14.6 }, { "v_ledge", "w
                      { "v_e1", nil, 0, 401.6, 0.0, 14.2 }, { "v_e2", nil, 0, 383.0, 0.0, -21.0 }, { "v_e3", nil, 0, 412.0, 0.4, -13.0 },
                      -- small places off the path (surface_dress.lua)
                      { "v_cleft", "glass", 1, 397.9, 3.2, -42.6 }, { "v_cart", "scrap", 2, 438.6, 0.8, 35.0 }, { "v_seat", "wire", 1, 364.6, 0.2, 30.2 },
-                     { "v_cache", "scrap", 1, 438.6, 1.5, -6.8 }, { "v_cache2", "wire", 1, 439.6, 0.9, -10.4 }, { "v_chest", "scrap", 2, 356.6, 2.5, 14.2 } }) do
+                     { "v_cache", "scrap", 1, 438.6, 1.5, -6.8 }, { "v_cache2", "wire", 1, 439.6, 0.9, -10.4 }, { "v_chest", "scrap", 2, 357.4, 0.3, 8.0 } }) do
     PACK_SPOTS[#PACK_SPOTS + 1] = { id = q[1], land = "valley", kind = q[2], n = q[3], at = vec3(q[4], q[5], q[6]) }
 end
 

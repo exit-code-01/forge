@@ -99,7 +99,7 @@ chk("an old save beyond the crest has its legs", function() P.reset() MISSION_ME
 
 -- ---- over the rails: nothing one cannot see holds one back, and what is below counts
 act(function() DBG.resume(SPL.CP.crest) end) wait(0.6)
-chk("no wall one cannot see over the valley rail", function() for _, x in ipairs({ 770, 790, 805, 835 }) do local _, d = forge.physics.raycast(vec3(x, 10.7, -31.4), vec3(0, 0, 1), 6.0) if d then return false, x .. " " .. d end end return true end)
+chk("no wall one cannot see over the valley rail", function() for _, x in ipairs({ 770, 790, 805, 818 }) do local _, d = forge.physics.raycast(vec3(x, 10.7, -31.4), vec3(0, 0, 1), 6.0) if d then return false, x .. " " .. d end end return true end)
 chk("sheet piles stand along the shaft", function() local _, d = forge.physics.raycast(vec3(826, 10.6, -32), vec3(0, 0, 1), 6.0) return d ~= nil and d < 3.5, d end)
 tp(822.0, 9.9, -24.0) wait(1.4)
 chk("one gets down onto the hall's roof alive", function() return not CINEMA.active and me().y > 7.9 and me().y < 9.0, me().y end)

@@ -115,7 +115,7 @@ function SURFACE_DRESS(K)
         { "spl_handcart", 440.2, 36.2, 4.0, 150 },  -- the south-east corner
         { "spl_lookout", 364.9, 32.6, 4.0, 88 },    -- the far bank: a seat over the ravine
         { "spl_cache", 440.6, -8.4, 5.0, -70 },     -- beside the rubble in the east wall
-        { "spl_chest", 354.9, 13.2, 7.0, 84 },      -- and in the west wall
+        { "spl_chest", 355.6, 7.0, 4.0, 84 },       -- and at the foot of the west wall
     }) do
         put(q[1], q[2], ground(q[2], q[3], q[4]) - 0.03, q[3], q[5], 1.0, "mesh")
     end

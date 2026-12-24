@@ -436,6 +436,8 @@ def dam():
         p.ebox(x0, x1, 0.9, 1.5, -6.6, -5.62, DAM, 0.06, 2)
         p.ebox(x0 + 0.1, x1 - 0.1, 1.45, y, -6.5, -5.72, DAM, 0.05, 2)
         for k in range(1, int(y / 1.6) + 1):
+            if 0.9 + k * 1.6 > y:
+                break
             p.ebox(x0 + 0.13, x1 - 0.13, 0.9 + k * 1.6 - 0.02, 0.9 + k * 1.6 + 0.02, -6.45, -5.70, "spl_dark", 0.0)
         p.ebox(x0, x1, y - 0.02, y + 0.34, -6.62, -5.60, DAM, 0.06, 2)
     for z in SLOTS:  # footings of the dock beams in the rock
@@ -603,7 +605,7 @@ def hall():  # the turbine hall's street front (plane z = -6) and its roof edge
         p.cyl(E(x, 7.4, -7.4), E(x, 8.25, -7.4), 0.05, METAL, n=8)
         p.lathe([(0.05, 0), (0.13, 0.03), (0.05, 0.10), (0.13, 0.13), (0.05, 0.20), (0.13, 0.23), (0.05, 0.30), (0.03, 0.42), (0, 0.42)], "pbr_painted_metal.white", at=E(x, 8.2, -7.4), n=12)
     # where the roof meets the dam: a strip of lead over the joint; and a fence toward the terrace and the far crest
-    p.along(lambda x: face(x, 7.4), 813.7, 840.1, 2.2, 7.0, 7.56, -0.10, 1.75, STEEL, 0.02)
+    p.along(lambda x: face(x, 7.4), 813.7, 840.1, 2.2, 7.03, 7.56, -0.10, 1.75, STEEL, 0.02)  # (over the ceiling, not in it)
     # bars with arms and barbed wire on top: from the skylight one could jump the bars alone. Along the roof's end, and
     # along the dam as far as the sheet piles, where the kerb is a jump high
     def bars(a, b, lean):
