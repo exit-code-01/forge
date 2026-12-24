@@ -351,8 +351,17 @@ OUT[2] = function() -- the dam
     chk("dam: thrown crates bring all docks down", VAULT.state.bells.bD1 and VAULT.state.bells.bD2 and VAULT.state.bells.bD3, tostring(VAULT.state.bells.bD1) .. " " .. tostring(VAULT.state.bells.bD2) .. " " .. tostring(VAULT.state.bells.bD3))
     from(C.w, 768.0, 1.9, -0.6)
     local on = 0
-    for i = 1, 3 do
-        if grab("Spl Crate W" .. i) and put("Spl Crate W" .. i, vec3(771.0 + (i - 2) * 0.62, 1.1, -2.0)) then on = on + 1 end
+    for _ = 1, 3 do -- (one may kick another off the plate on the way out: a hand puts it back)
+        for i = 1, 3 do
+            local c = "Spl Crate W" .. i
+            local at = pos(c)
+            if SPILLWAY.mem().sl.latched ~= true and (math.abs(at.x - 771.0) > 1.3 or math.abs(at.z + 2.0) > 1.3 or at.y > 2.4) and grab(c) then
+                put(c, vec3(771.0 + (i - 2) * 0.62, 1.1, -2.0))
+                walk(771.0 + (i - 2) * 0.62, 1.2, { limit = 3 })
+            end
+        end
+        on = SPILLWAY.mem().sl.load
+        if within(1.5, function() return SPILLWAY.mem().sl.latched == true end) then break end
     end
     chk("dam: three crates open the sluice", within(3, function() return SPILLWAY.mem().sl.latched == true end), on)
     from(C.crest, 784.6, 9.9, -30.4)
