@@ -1428,7 +1428,7 @@ local function updateDrone(dt)
                 local pdx, pdy, pdz = tr.px - p.x, tr.py - p.y, tr.pz - p.z
                 local farFromPlayer = pdx * pdx + pdy * pdy + pdz * pdz > 6.8
                 local approaching = tr.vx * cx + tr.vy * cy + tr.vz * cz > 0
-                if d2 < 1.7 and farFromPlayer and approaching then
+                if d2 < 2.4 and farFromPlayer and approaching then -- (he stretches for it)
                     if c.name:sub(1, 5) == "Heavy" then
                         drone.failT = 1.3 -- sink under it, drop it, shake it off
                         forge.audio.play("assets/sounds/beep_no.wav")

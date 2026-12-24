@@ -198,11 +198,15 @@ ROOMS[13] = function()
     walk(-2.6, -96.4)
     send(vec3(-3, 1.3, -105.3))
     within(3, function() return VAULT.drone.station and (pos("Drone") - VAULT.drone.station):length() < 0.4 end)
-    grab("Crate R13")
-    walk(-3.0, -96.6)
-    aim(function() return pos("Drone") end, 0.4)
-    throw(pos("Drone"), 0.75, 0.55)
-    chk("room 13: SPARK catches the light one", within(4, function() return VAULT.state.sockets.s13 == true end))
+    for _ = 1, 3 do
+        if VAULT.state.sockets.s13 ~= true and grab("Crate R13") then
+            walk(-3.0, -96.6)
+            aim(function() return pos("Drone") end, 0.4)
+            throw(pos("Drone"), 0.75, 0.55)
+            within(4, function() return VAULT.state.sockets.s13 == true end) -- (one that misses comes home by itself)
+        end
+    end
+    chk("room 13: SPARK catches the light one", VAULT.state.sockets.s13 == true)
     for _ = 1, 3 do
         if VAULT.state.plates.p13h ~= true and grab("Heavy R13") then
             walk(2.5, -96.7, { limit = 5 })
