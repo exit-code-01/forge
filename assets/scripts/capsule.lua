@@ -22,7 +22,7 @@ local function M() return CAPSULE_MEM end
 local function say(id, p) if not M().said[id] then M().said[id] = true VOICE.say(id, { p = p or 3 }) end end
 function C.free(key) return PACK.mem().free[key] == true end
 
-VAULT.sockets[#VAULT.sockets + 1] = { id = "s_lock", name = "Tube Lock Seat", seat = C.SEAT, accepts = function(n) return n == CELL end, grabby = true, magnet = 0.9 }
+VAULT.sockets[#VAULT.sockets + 1] = { id = "s_lock", name = "Tube Lock Seat", seat = C.SEAT, accepts = function(n) return n == CELL end, grabby = true, magnet = 1.35 }
 VAULT.crates[#VAULT.crates + 1] = { name = CELL, pos = C.CELL }
 
 function C.build()

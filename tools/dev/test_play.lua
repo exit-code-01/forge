@@ -357,7 +357,7 @@ OUT[2] = function() -- the dam
     chk("dam: three crates open the sluice", within(3, function() return SPILLWAY.mem().sl.latched == true end), on)
     from(C.crest, 784.6, 9.9, -30.4)
     chk("dam: the cell from the hoist is in one's hand", grab("Spl Hoist Cell"))
-    walk(770.4, -30.4, { limit = 9 })
+    walk(783.0, -32.2, { limit = 5 }) walk(777.0, -31.6, { limit = 6 }) walk(769.2, -30.6, { limit = 9 }) -- (past the broken trolley)
     put("Spl Hoist Cell", CAPSULE.SEAT)
     chk("dam: it holds the lock's line live", within(2, function() return VAULT.state.sockets.s_lock == true end))
     walk(769.6, -30.2, { limit = 4 })
