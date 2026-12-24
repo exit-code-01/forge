@@ -81,7 +81,6 @@ function R.build()
     if CABLE then CABLE.build() end
     if forge.scene.has_model("unit_dies") then
         forge.scene.spawn("Dying", AWAY, vec3(1, 1, 1), none, "", false, "unit_dies", {})
-        for i = 1, 3 do forge.scene.spawn("Body " .. i, AWAY, vec3(1, 1, 1), none, "", false, "unit_dies", { draw_distance = 40 }) end
     end
 end
 
@@ -111,28 +110,104 @@ local CAUSES = {
     broken = { clip = "HitFlat", secs = 2.0, far = 3.0, high = 1.4, key = 0.10, stays = true, dim = 1.1 }, -- by machines
 }
 local HOT, ARC = vec3(9.0, 3.0, 0.3), vec3(1.6, 3.2, 9.0)
-local LINES = { -- by place, then by cause; said in turn. The very first death of a run has a line of its own.
-    vault = { hit = { "x.hit.1", "x.hit.2", "fall.2" }, void = { "x.void.1", "fall.3", "x.void.2" }, lava = { "x.lava.1", "x.lava.2" } },
-    valley = { short = { "v.short.1", "v.short.2" }, scorch = { "v.short.1", "v.short.2" }, void = { "v.void.1", "v.void.2" }, stuck = { "v.void.2" } },
-    dam = { water = { "s.water.1", "s.water.2", "s.water.3" }, void = { "s.void.1" }, hit = { "s.hit.1", "s.hit.2" } },
-    wood = { hit = { "s.hit.2" }, broken = { "h.broken.1", "h.broken.2", "h.broken.3" } },
-    yard = {},
-}
-local turn, bodies, lastDeath, lastWord = {}, 30, -1000.0, -1000.0
+local bodies, lastDeath, lastWord = 30, -1000.0, -1000.0
 
 local function mix(a, b, k) return a + (b - a) * k end
 local function ease(k) k = math.max(0, math.min(1, k)) return k * k * (3 - 2 * k) end
 local function now() return VOICE.clock or 0.0 end
 
-local function speak(place, how)
-    if now() - lastWord < 9.0 then return end -- (someone who falls over and over is left in peace)
+-- What was lost, and how often: it goes with the save (R.save), so a loaded game goes on counting.
+REBORN_MEM = REBORN_MEM or { all = 0, here = {} }
+function R.facts(o) -- everything that can be said about this death (words.lua chooses by it)
+    local M = REBORN_MEM
+    local cp = VAULT.checkpoints[o.cp or VAULT.cp()]
+    local area = o.place == "vault" and "r" .. VAULT.roomOf(o.from.z) or cp and cp.area or nil
+    if area == "crest" and o.how == "water" and o.place == "dam" and o.from.y < 6.0 then area = "e" end -- (off it, down into the hall)
+    local key = o.place .. "." .. (area or "") .. "." .. o.how
+    M.all, M.here[key] = M.all + 1, (M.here[key] or 0) + 1
+    return { place = o.place, area = area, how = o.how, again = M.here[key], all = M.all, free = o.free, fate = o.fate, lost = o.lost == true, cp = o.cp }
+end
+function R.save()
+    local r = { "n" .. REBORN_MEM.all }
+    for k, n in pairs(REBORN_MEM.here) do r[#r + 1] = k .. ":" .. n end
+    table.sort(r)
+    return table.concat(r, ",")
+end
+function R.load(text)
+    REBORN_MEM = { all = tonumber((text or ""):match("n(%d+)")) or 0, here = {} }
+    for k, n in (text or ""):gmatch("([%w_.]+):(%d+)") do REBORN_MEM.here[k] = tonumber(n) end
+end
+local function speak(facts)
+    if now() - lastWord < 7.0 then return end -- (someone who falls over and over is left in peace)
     lastWord = now()
-    if place == "vault" and not VOICE.said("fall.1") then VOICE.say("fall.1", { p = 3 }) return end
-    local list = LINES[place][how]
-    if not list then return end
-    local key = place .. how
-    turn[key] = (turn[key] or 0) % #list + 1
-    VOICE.say(list[turn[key]], { p = 3 })
+    local id = WORDS.pick(WORDS.DEATH, facts)
+    R.said = id
+    if id then VOICE.say(id, { p = 3 }) end
+end
+
+-- ---- what is left of a body -----------------------------------------------------------------------
+-- Real loose parts (unit_parts.lua), lying as the body lay. Whoever walks into them sends them rolling.
+local rests, KEEP = {}, 3 -- three bodies at most
+local laying = nil
+local function clearRest(r) for _, n in ipairs(r.parts) do if forge.scene.exists(n) then forge.scene.destroy(n) end end end
+function R.leave(at, yaw, clip) -- (a moment later: the clip has to stand at its last picture first)
+    laying = { at = at, yaw = yaw, clip = clip, t = 0.0 }
+    forge.scene.setPosition("Dying", at)
+    forge.scene.setRotation("Dying", vec3(0, yaw, 0))
+    forge.anim.play("Dying", clip, { loop = false, fade = 0, restart = true, speed = 60 })
+end
+function R.rests() return rests end
+local function updateRests(dt, pp)
+    if laying then
+        laying.t = laying.t + dt
+        if laying.t > 0.2 then
+            local parts = {}
+            for i, p in ipairs(UNIT_PARTS or {}) do
+                local q = { name = "Rest " .. bodies .. "." .. i }
+                for k, v in pairs(p) do q[k] = v end
+                parts[i] = q
+            end
+            local names = forge.mob.burst("Dying", parts, none, true)
+            forge.scene.setPosition("Dying", AWAY)
+            for _, n in ipairs(names) do forge.scene.setEmissive(n, vec3(-9, -9, -9)) end -- (no light in it any more)
+            rests[#rests + 1] = { at = laying.at, parts = names, kicked = {} }
+            if #rests > KEEP then clearRest(table.remove(rests, 1)) end
+            laying = nil
+        end
+    end
+    local v = forge.player.velocity()
+    local fast = math.sqrt(v.x * v.x + v.z * v.z)
+    for _, r in ipairs(rests) do
+        if (r.at - pp):length() < 14.0 then
+            for i, n in ipairs(r.parts) do
+                r.kicked[i] = (r.kicked[i] or 0) - dt
+                if r.kicked[i] <= 0 and forge.scene.exists(n) then
+                    local p = forge.scene.getPosition(n)
+                    local dx, dy, dz = p.x - pp.x, p.y - (pp.y - 0.9), p.z - pp.z
+                    local l = math.sqrt(dx * dx + dz * dz)
+                    if l < 0.62 and dy > -0.4 and dy < 1.2 and fast > 0.6 then
+                        r.kicked[i] = 0.35
+                        l = math.max(l, 0.05)
+                        local id = forge.scene.bodyId(n)
+                        if id ~= 0 then
+                            local k = 0.6 + 0.35 * fast
+                            forge.physics.kick(id, vec3(v.x * 0.75 + dx / l * k, 1.0 + 0.25 * fast, v.z * 0.75 + dz / l * k))
+                            if (R.clunk or 0) < now() then
+                                R.clunk = now() + 0.16
+                                forge.audio.play_at("assets/sounds/clunk.wav", p, 0.35, 1.3 + 0.5 * math.random())
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+function R.reset() -- a new run
+    for _, r in ipairs(rests) do clearRest(r) end
+    rests, laying = {}, nil
+    REBORN_MEM = { all = 0, here = {} }
+    WORDS.reset()
 end
 
 -- Where the body is, which clip, which way: a, clip, yaw.
@@ -216,16 +291,20 @@ function R.setRing(key, colour)
 end
 
 -- ---- dying --------------------------------------------------------------------------------------
--- from: where the body was. to: where the player stands again.
-function R.die(how, from, to, tube, level)
+-- from: where the body was. to: where the player stands again. o: { cp = the last checkpoint, fate =, lost = } (PACK.died)
+function R.die(how, from, to, tube, level, o)
     local c = CAUSES[how]
     if not c or not tube or CINEMA.active then return false end
     local land = LAND and LAND.at(from)
-    local place = land and land.id or from.x < 200 and "vault" or from.x < 560 and "valley" or "dam"
+    local place = LAND.placeOf(from)
     local free = SURFACE and SURFACE.mem and SURFACE.mem().transmitted
     local light = free and vec3(2.0, 5.5, 14.0) or vec3(12.0, 5.2, 0.9)
     local soon = now() - lastDeath < 75.0 -- a moment ago already: shorter
-    lastDeath, bodies = now(), bodies + 1
+    lastDeath = now()
+    o = o or {}
+    local facts = R.facts({ how = how, from = from, place = place, cp = o.cp, fate = o.fate, lost = o.lost, free = free == true })
+    bodies = 30 + facts.all
+    R.lastFacts = facts
     local shown = c.clip and forge.scene.exists("Dying")
     local dies = shown and c.secs or 0.5            -- until the picture is gone
     local rides = CABLE and (soon and 1.35 or 2.7) or 0.4
@@ -325,7 +404,7 @@ function R.die(how, from, to, tube, level)
                 if sk then return end
                 forge.audio.play("assets/sounds/whine_mid.wav", 0.5, free and 1.3 or 0.8)
                 if free then forge.audio.play("assets/sounds/chirp_hint.wav", 0.7) end
-                speak(place, how)
+                speak(facts)
             end },
             { at = wakes - 0.25, fn = function(sk) if not sk then forge.audio.play("assets/sounds/power_up.wav", 0.5, 0.9) end end },
             { at = wakes + 0.05, fn = function(sk) if not sk then forge.audio.play("assets/sounds/door_hiss.wav", 0.6, 1.0) end end },
@@ -340,7 +419,8 @@ function R.die(how, from, to, tube, level)
                 local k = (t - dies) / rides
                 glitch = 0.55 * (1 - ease(k / 0.10)) + 0.35 * ease((k - 0.95) / 0.05)
                 if CABLE then CABLE.frame(k, free and "blue" or "amber", dt) else forge.hud.set_lids(0) end
-                forge.hud.set_console(k < 0.85 and { "BODY " .. bodies .. "   LOST", k > 0.22 and "MIND   IN THE LINE" or "" } or {})
+                local things = facts.lost and (facts.fate == "gone" and "WHAT IT CARRIED   LOST" or "WHAT IT CARRIED   LEFT WHERE IT FELL") or ""
+                forge.hud.set_console(k < 0.85 and { "BODY " .. bodies .. "   LOST", k > 0.22 and "MIND   IN THE LINE" or "", k > 0.40 and things or "" } or {})
             else
                 if riding then
                     riding = false
@@ -362,13 +442,7 @@ function R.die(how, from, to, tube, level)
             R.sparkAt = nil
             if shown then
                 forge.scene.setPosition("Dying", AWAY)
-                if c.stays then -- the last three stay lying where they fell
-                    local b = "Body " .. bodies % 3 + 1
-                    forge.scene.setPosition(b, at)
-                    forge.scene.setRotation(b, vec3(0, yaw, 0))
-                    forge.scene.setEmissive(b, vec3(-9, -9, -9))
-                    forge.anim.play(b, clip, { loop = false, fade = 0, restart = true, speed = 50 }) -- (to its last picture)
-                end
+                if c.stays then R.leave(at, yaw, clip) end -- (what is left of it stays lying where it fell)
             end
             if free then tube.ring = BLUE end -- it is ours now
             if forge.body then forge.body.hide(false) end
@@ -381,25 +455,22 @@ function R.die(how, from, to, tube, level)
     return true
 end
 
--- A long fall onto something hard, at the dam and beyond: from the crest to the plaza, not from a roof.
-local FAR = 6.2
+-- How far one fell, wherever it was: hull.lua says what it costs. (The vault's shafts kill by themselves.)
 local top, last = nil, nil
 local function falls(dt, pp)
     local jumped = last and (pp - last):length() > 3.0 + 40.0 * dt -- (somebody was put somewhere)
     last = pp
-    if pp.x < 560 or CINEMA.active or jumped or HOOK and HOOK.pulling() then top = nil return end
+    if CINEMA.active or jumped or HOOK and HOOK.pulling() then top = nil return end
     if CAPSULE and CAPSULE.burst.t < 0.05 then top = pp.y end -- (the burst holds one against the fall)
     if not forge.player.grounded() then top = math.max(top or pp.y, pp.y) return end
     local fell = top and top - pp.y or 0.0
     top = nil
-    if fell > FAR then
-        forge.log(string.format("reborn: fell %.1f m", fell))
-        VAULT.respawn("hit")
-    end
+    if fell > 2.0 and HULL then HULL.fall(fell) end
 end
 
 function R.update(dt, pp)
     falls(dt, pp)
+    updateRests(dt, pp)
     for key, t in pairs(R.tubes) do
         if t.back > 0 and not CINEMA.active then
             t.back = t.back - dt

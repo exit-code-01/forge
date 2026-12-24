@@ -5,7 +5,7 @@ Binding rules: CLAUDE.md. Channel: docs/COLLAB_LOG.md.
 ## 1. What this project is
 - **Forge**: C++20 / Vulkan 1.3 engine, static lib `forge::engine` plus a thin `sandbox` exe. README.md is the overview.
 - Modules: platform/input (GLFW), ECS, Vulkan renderer (PBR materials, cascaded shadows, ambient occlusion, HDR and bloom, skinning, block-compressed textures), Jolt physics, Lua 5.4 scripting (`forge.*`), audio, asset import (glTF/OBJ).
-- **VAULT**: first-person puzzle game scripted in Lua (`assets/scripts/`): a facility (tutorial + 17 rooms), the Surface and the Spillway, with a glove and the companion drone SPARK.
+- **VAULT**: first-person puzzle game scripted in Lua (`assets/scripts/`): a facility (a first room and eleven more), the Surface and the Spillway, with a glove and the companion drone SPARK.
 - Decisions are in docs/DECISIONS.md (ADR-001..038); capability gaps in docs/ENGINE_GAPS.md.
 - The look is realistic sci-fi (ADR-038). Level dressing is generated from the puzzle geometry: change the geometry, then rerun the generator that reads it.
 - **Known weak spots**: opaque glass, no shadows from local lights, no reflections of the surroundings.

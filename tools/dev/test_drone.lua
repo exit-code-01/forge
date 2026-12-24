@@ -20,14 +20,11 @@ end
 local function run()
     -- { name, where the player stands, what he looks at, what SPARK should do, plate it presses }
     local CASES = {
-        { "R5 plate", vec3(-2.0, 1.0, -59.5), vec3(3.5, 0.1, -63.0), "hold the plate", "p5" },
-        { "R5 plate, from the doorway", vec3(0.0, 1.0, -57.6), vec3(3.5, 0.1, -63.0), "hold the plate", "p5" },
-        { "R6 plate", vec3(1.0, 1.0, -70.8), vec3(-3.5, 0.1, -75.0), "hold the plate", "p6" },
-        { "R6 beam", vec3(2.0, 1.0, -70.8), vec3(0.6, 1.1, -74.0), "block the beam", nil },
-        { "R8 beam", vec3(-2.5, 1.0, -94.8), vec3(0.4, 1.1, -97.0), "block the beam", nil },
-        { "R10 wing plate", vec3(-4.0, 1.0, -122.6), vec3(-5.5, 0.1, -123.5), nil, "p10w" },
-        { "R12 far pad", vec3(0.0, 1.0, -163.0), vec3(0.0, 0.1, -170.9), nil, "p12" },
-        { "R16 lift plate", vec3(-3.0, 1.0, -232.6), vec3(0.5, 0.1, -233.5), nil, "p16s" },
+        { "R5 plate", vec3(-2.0, 1.0, -35.5), vec3(3.5, 0.1, -39.0), "hold the plate", "p5" },
+        { "R5 plate, from the doorway", vec3(0.0, 1.0, -33.6), vec3(3.5, 0.1, -39.0), "hold the plate", "p5" },
+        { "R8 beam", vec3(-2.5, 1.0, -46.8), vec3(0.4, 1.1, -49.0), "block the beam", nil },
+        { "R12 far pad", vec3(0.0, 1.0, -81.0), vec3(0.0, 0.1, -88.9), nil, "p12" },
+        { "R16 lift plate", vec3(-3.0, 1.0, -144.6), vec3(0.5, 0.1, -145.5), nil, "p16s" },
     }
     for _, c in ipairs(CASES) do
         droneBack()
@@ -45,13 +42,13 @@ local function run()
     local d, p = forge.scene.getPosition("Drone"), P()
     chk("Q brings him back", math.abs(d.x - p.x) + math.abs(d.z - p.z) < 4.5, string.format("%.1f away", math.sqrt((d.x - p.x) ^ 2 + (d.z - p.z) ^ 2)))
     -- into the chasm: no, and why
-    forge.player.teleport(vec3(-3.0, 1.0, -164.0)) wait(1.4)
-    look(vec3(-3.0, -9.0, -168.0))
+    forge.player.teleport(vec3(-3.0, 1.0, -82.0)) wait(1.4)
+    look(vec3(-3.0, -9.0, -86.0))
     local plan = dronePlan(P())
     chk("the chasm is refused, with a word", plan.ok == false and #plan.word > 3, plan.word)
     -- forgotten in Room 5: he follows once we are far on
-    forge.player.teleport(vec3(-2.0, 1.0, -59.5)) wait(1.4)
-    send(vec3(3.5, 0.1, -63.0)) wait(1.5)
+    forge.player.teleport(vec3(-2.0, 1.0, -35.5)) wait(1.4)
+    send(vec3(3.5, 0.1, -39.0)) wait(1.5)
     forge.player.teleport(vec3(0.0, 1.0, -83.0)) wait(4.5)
     d, p = forge.scene.getPosition("Drone"), P()
     chk("left behind, he follows by himself", math.abs(d.z - p.z) < 5.0, string.format("%.1f m behind", math.abs(d.z - p.z)))

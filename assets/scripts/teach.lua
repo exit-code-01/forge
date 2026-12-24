@@ -11,8 +11,11 @@ local LESSONS = {
     { id = "move",  show = { "look", "move" }, room = 0, done = function() return moved > 2.5 end },
     { id = "grab",  show = { "grab" }, room = 0, when = function(c) return c.crateNear end, done = function(c) return c.holding end },
     { id = "jump",  show = { "jump" }, room = 1, done = function(c) return c.vy > 2.5 end, most = 14 },
+    { id = "eyes", show = { "view" }, room = 2, when = function() return known.jump end, done = function() return false end, least = 2, most = 8 },
     { id = "sprint", show = { "sprint" }, room = 4, done = function(c) return c.speed > 5.6 end, most = 14 },
     { id = "send",  show = { "send" }, room = 5, done = function(c) return c.parked or c.stationed end },
+    { id = "finds", show = { "book" }, room = 14, when = function() return PACK and PACK.total > 0 end, done = function() return BOOK.seen end, least = 2, most = 12 },
+    { id = "hurt", show = { "mend" }, room = 8, when = function() return HULL and HULL.share() < 0.75 and HULL.canMend() and not (FOES and FOES.fighting()) end, done = function() return (COMBAT.count.mend or 0) >= 1 end, least = 2, most = 14 },
     { id = "map", show = { "map" }, room = 30, when = function() return PACK and PACK.mem().map end, done = function() return BOOK.seen end, most = 14 },
     { id = "book", show = { "book" }, room = 30, when = function() return PACK and PACK.mem().plans.strider end, done = function() return BOOK.seen end, most = 12 },
     { id = "dash", show = { "jump", "dash" }, room = 30, when = function() return PACK and PACK.wears("strider") end, done = function() return (CAPSULE.burst.count or 0) > 1 end, least = 2 },
@@ -38,7 +41,7 @@ function T.update(dt, c)
     local want = nil
     if not c.busy then
         for _, l in ipairs(LESSONS) do
-            if c.room > l.room + 1 then known[l.id] = true end
+            if c.room > l.room + 1 and l.id ~= "hurt" and l.id ~= "finds" then known[l.id] = true end
             if not known[l.id] and c.room >= l.room and (not l.when or l.when(c) or (shown == l and l.id ~= "grab")) then want = l break end
         end
     end
@@ -66,11 +69,12 @@ end
 function T.knownList()
     local r = VAULT.cp and VAULT.cp() or 1
     local list = { "look", "move", "sprint", "jump", "grab", "throw", "drop", "respawn", "pause" }
-    if r >= 6 then list[#list + 1] = "send" list[#list + 1] = "park" end -- Room 5
-    if r > (VAULT.facilityCps or 18) then list[#list + 1] = "use" end
+    if r >= 4 then list[#list + 1] = "send" list[#list + 1] = "park" end -- Room 5
+    if r >= 9 then list[#list + 1] = "use" list[#list + 1] = "mend" end -- the bay
+    list[#list + 1] = "view"
     if BOOK and BOOK.may() then list[#list + 1] = "book" if PACK.mem().map then list[#list + 1] = "map" end end
     if PACK and PACK.mem().made.strider then list[#list + 1] = "dash" end
-    if COMBAT and COMBAT.on then for _, a in ipairs({ "strike", "pulse", "guard", "dodge", "lock", "mend", "view", "way", "journal" }) do list[#list + 1] = a end end
+    if COMBAT and COMBAT.on then for _, a in ipairs({ "strike", "pulse", "guard", "dodge", "lock", "way", "journal" }) do list[#list + 1] = a end end
     if PACK and PACK.mem().made.drum then list[#list + 1] = "hook" end
     return table.concat(list, " ")
 end

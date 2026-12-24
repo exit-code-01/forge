@@ -45,10 +45,10 @@ forge.game.win = function() winCalls = winCalls + 1 end
 
 local function ride(tag)
     -- R17 solved (as in _test_all): Door 17 opens; board the freight lift
-    tp(-3, 1.5, -253.0); wait(0.3)
-    put("Battery 17", 1.0, 2.56, -264.0); put("Prism 17", -6.0, 0.36, -258.0)
+    tp(-3, 1.5, -165.0); wait(0.3)
+    put("Battery 17", 1.0, 2.56, -176.0); put("Prism 17", -6.0, 0.36, -170.0)
     untilC(tag .. "Door 17 opens", function() return DBG.doors["Door 17"].want == true end, 4)
-    tp(-3, 1.3, -269.6, 0)
+    tp(-3, 1.3, -181.6, 0)
     untilC(tag .. "boarding starts the ride", function() return M().ride.phase ~= "idle" end, 3)
     untilC(tag .. "Door 17 shuts behind the lift", function() return DBG.doors["Door 17"].want == false end, 2)
     untilC(tag .. "lift rises with the player", function() return M().ride.phase == "rise" and P().y > 3.0 end, 6)
@@ -197,7 +197,7 @@ local function perfLog(label)
 end
 -- facility baseline: the tutorial view, then R17
 tp(0, 1.5, 4.0, 0); act(function() perf.on = true end); wait(3.0)
-tp(-3, 1.5, -253.0, 0); wait(3.0)
+tp(-3, 1.5, -165.0, 0); wait(3.0)
 perfLog("facility")
 ride("p1 ")
 act(function() log("INFO surface entities " .. tostring(SURFACE_ENTITIES)) end)

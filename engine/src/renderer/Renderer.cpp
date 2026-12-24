@@ -485,6 +485,14 @@ struct Renderer::Impl {
     // The composite's target while FXAA is on: it is as large as the scene, and
     // the FXAA pass draws it into the swapchain image.
     vkutil::Image ldr;
+    struct Shot { // Renderer::requestSnapshot
+        static constexpr VkExtent2D kSize{640, 360};
+        enum class State { None, Asked, Copied } state = State::None;
+        vkutil::Image image;
+        GpuBuffer buffer;
+        uint32_t frame = 0; // the slot whose fence says that the copy is done
+        std::optional<Renderer::Snapshot> ready;
+    } shot;
 
     // Bloom chain: one RGBA16F image whose mip 0 is half the size of its source.
     // Each mip has its own view (render target AND sample source) and its
@@ -1583,6 +1591,8 @@ void Renderer::Impl::createPostResources() {
 
 void Renderer::Impl::destroyPostResources() {
     const VkDevice dev = device->device();
+    vkutil::destroyImage(dev, shot.image);
+    shot.buffer = {};
     for (const VkPipeline pipeline : {bloomDownPipeline, bloomUpPipeline, compositePipeline,
                                       compositeLdrPipeline, fxaaPipeline, hdrScalePipeline}) {
         vkDestroyPipeline(dev, pipeline, nullptr);
@@ -2390,7 +2400,7 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     const glm::vec3 eye = last.position; // this frame's camera
     for (size_t i = 0; i < items.size(); ++i) {
         const ItemSphere& s = itemSpheres[i];
-        if (s.r == -2.0f) {
+        if (s.r == -2.0f || items[i].shadowOnly) {
             continue; // stale/foreign handle: draw nothing rather than crash
         }
         if (s.r >= 0.0f) {
@@ -2759,6 +2769,45 @@ void Renderer::Impl::record(VkCommandBuffer cmd, uint32_t imageIndex, uint32_t f
     } else {
         fill(swapchain->image(imageIndex), swapchain->view(imageIndex), windowSize, kAttachment,
              compositePipeline, compositeSets[picture], compositePush, true);
+    }
+    if (shot.state == Shot::State::Asked) {
+        if (shot.image.image == VK_NULL_HANDLE) {
+            shot.image = vkutil::makeImage(*device, Shot::kSize, kLdrFormat,
+                                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+            shot.buffer = GpuBuffer(*device, VkDeviceSize{Shot::kSize.width} * Shot::kSize.height * 4,
+                                    VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        }
+        PostPush plain = compositePush;
+        plain.display.x = 1.0f;
+        fill(shot.image.image, shot.image.view, Shot::kSize, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+             compositeLdrPipeline, compositeSets[picture], plain, false);
+        transitionImage(cmd, shot.image.image, VK_IMAGE_ASPECT_COLOR_BIT,
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kAttachment,
+                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                        VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {Shot::kSize.width, Shot::kSize.height, 1};
+        vkCmdCopyImageToBuffer(cmd, shot.image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               shot.buffer.handle(), 1, &region);
+        VkMemoryBarrier2 toHost{};
+        toHost.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        toHost.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        toHost.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        toHost.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        toHost.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        VkDependencyInfo dependency{};
+        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &toHost;
+        vkCmdPipelineBarrier2(cmd, &dependency);
+        shot.state = Shot::State::Copied;
+        shot.frame = frame;
     }
     if (swapchain->hdr()) { // paper white to where the system has it, interface included
         transitionImage(
@@ -3572,6 +3621,12 @@ void Renderer::drawFrame(const Camera& camera, std::span<const DrawItem> items,
     const auto waitStart = Clock::now();
     const uint32_t frame = impl.frameIndex;
     vkWaitForFences(dev, 1, &impl.inFlight[frame], VK_TRUE, UINT64_MAX);
+    if (impl.shot.state == Impl::Shot::State::Copied && impl.shot.frame == frame) {
+        const auto* from = static_cast<const uint8_t*>(impl.shot.buffer.mapped());
+        impl.shot.ready = Snapshot{Impl::Shot::kSize.width, Impl::Shot::kSize.height,
+                                   std::vector<uint8_t>(from, from + impl.shot.buffer.size())};
+        impl.shot.state = Impl::Shot::State::None;
+    }
     // This slot's previous submit is done: its timestamps are final.
     if (impl.timestampsPending[frame]) {
         const uint32_t firstQuery = frame * kQueriesPerFrame;
@@ -3923,6 +3978,14 @@ void Renderer::setBrightness(float brightness) {
 void Renderer::setHdrWhite(float nits) { m_impl->paperWhite = std::clamp(nits, 80.0f, 500.0f); }
 
 void Renderer::setExposure(float exposure) { m_impl->exposure = std::max(exposure, 0.0f); }
+void Renderer::requestSnapshot() {
+    if (m_impl->shot.state == Impl::Shot::State::None) {
+        m_impl->shot.state = Impl::Shot::State::Asked;
+    }
+}
+std::optional<Renderer::Snapshot> Renderer::takeSnapshot() {
+    return std::exchange(m_impl->shot.ready, std::nullopt);
+}
 void Renderer::setGlitch(float amount) { m_impl->glitch = std::clamp(amount, 0.0f, 1.0f); }
 
 void Renderer::setBloom(float intensity) { m_impl->bloomIntensity = std::max(intensity, 0.0f); }

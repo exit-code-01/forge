@@ -1,13 +1,20 @@
--- tools/dev/test_walls.lua - does anything thrown leave the room? In each of the 18 rooms
--- 48 crates fly at full strength (25 m/s) in all directions. About 75 s. Prints T> lines, T> DONE.
+-- tools/dev/test_walls.lua - does anything thrown leave the room? In each of the 12 rooms
+-- 48 crates fly at full strength (25 m/s) in all directions. About 50 s. Prints T> lines, T> DONE.
 local function log(s) forge.log("T> " .. s) end
-local ROOMS = { { -7, 7, -7, 7, 4.6 },
-    { -4.8, 4.8, -19.2, -9.6, 4.6 }, { -4.8, 4.8, -31.2, -21.6, 4.6 }, { -4.8, 4.8, -43.2, -33.6, 5.6 },
-    { -4.8, 4.8, -55.2, -45.6, 4.6 }, { -4.8, 4.8, -67.2, -57.6, 4.6 }, { -4.8, 4.8, -79.2, -69.6, 4.6 },
-    { -4.8, 4.8, -91.2, -81.6, 5.6 }, { -4.8, 4.8, -103.2, -93.6, 4.6 }, { -6.8, 6.8, -119.2, -105.6, 4.6 },
-    { -7.8, 7.8, -137.2, -121.6, 5.6 }, { -5.8, 5.8, -157.2, -139.6, 7.6 }, { -4.8, 4.8, -173.2, -159.6, 5.6 },
-    { -5.8, 5.8, -191.2, -175.6, 8.6 }, { -5.8, 5.8, -209.2, -193.6, 7.6 }, { -8.8, 2.8, -229.2, -213.6, 5.6 },
-    { -8.8, 2.8, -249.2, -231.6, 6.6 }, { -9.8, 3.8, -267.2, -251.6, 6.6 } }
+local ROOMS = {
+    { -7, 7, -7, 7, 4.6 },
+    { -4.8, 4.8, -19.2, -9.6, 4.6 },
+    { -4.8, 4.8, -31.2, -21.6, 4.6 },
+    { -4.8, 4.8, -43.2, -33.6, 4.6 },
+    { -4.8, 4.8, -55.2, -45.6, 4.6 },
+    { -5.8, 5.8, -75.2, -57.6, 7.6 },
+    { -4.8, 4.8, -91.2, -77.6, 5.6 },
+    { -5.8, 5.8, -109.2, -93.6, 8.6 },
+    { -5.8, 5.8, -121.2, -111.6, 4.6 },
+    { -8.8, 2.8, -141.2, -125.6, 5.6 },
+    { -8.8, 2.8, -161.2, -143.6, 6.6 },
+    { -9.8, 3.8, -179.2, -163.6, 6.6 },
+}
 local N, BATCHES, FLY = 16, 3, 1.25
 local seed = 4711
 local function dice() seed = (seed * 16807) % 2147483647 return seed / 2147483647 end
@@ -32,7 +39,7 @@ local function run()
             for i = 1, N do
                 local p = forge.scene.getPosition("TW " .. i)
                 total = total + 1
-                local door = math.abs(p.x - (r >= 16 and -3 or 0)) < 1.6 and p.y < 3.2 -- in a doorway or a corridor
+                local door = math.abs(p.x - (r >= 10 and -3 or 0)) < 1.6 and p.y < 3.2 -- in a doorway or a corridor
                 local gone = p.x < b[1] - 0.25 or p.x > b[2] + 0.25 or p.y > b[5] + 0.3 or ((p.z < b[3] - 0.5 or p.z > b[4] + 0.5) and not door)
                 if gone then out = out + 1 where[#where + 1] = string.format("(%.1f %.1f %.1f)", p.x, p.y, p.z) end
             end

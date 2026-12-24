@@ -752,7 +752,7 @@ Missions.define({
 -- ---- Wren: the quest-giver --------------------------------------------------
 local WREN = vec3(394.5, 0.0, 13.0)
 local OFFER = {}
-for i = 1, 6 do OFFER[i] = VOICE.text("w.o" .. i) end
+for i = 1, 7 do OFFER[i] = VOICE.text("w.o" .. i) end
 local TIPS = { ravine = VOICE.text("w.t1"), shed = VOICE.text("w.t2"), belt = VOICE.text("w.t3") }
 
 local function wrenPlay(clip, loop)
@@ -849,10 +849,10 @@ local function updateWren(dt, pp)
 end
 
 -- ---- The freight-lift ride (facility -> Surface) -----------------------------
-local FL = { x = X, z = -269.65, y0 = 0.1, y1 = 8.6 } -- facility lift centre / top of the ride
+local FL = { x = X, z = -181.65, y0 = 0.1, y1 = 8.6 } -- facility lift centre / top of the ride
 local SL = { x = 400.0, z = 36.5, y0 = -3.4, y1 = -0.1 } -- the Surface lift
 local function onFreightLift(p)
-    return math.abs(p.x - FL.x) < 1.0 and p.z < -267.9 and p.z > -271.5 and p.y < FL.y0 + 1.6
+    return math.abs(p.x - FL.x) < 1.0 and p.z < -179.9 and p.z > -183.5 and p.y < FL.y0 + 1.6
 end
 
 -- The shaft above the landing is the Surface's to dress: its concrete stands back, the old wall boxes stay as
@@ -865,8 +865,8 @@ end
 
 buildShaft = function()
     if not forge.scene.has_model("srf_shaft") then return end
-    for _, w in ipairs({ { "W", FL.x - 1.5, FL.x - 1.1, -271.8, -267.4 }, { "E", FL.x + 1.1, FL.x + 1.5, -271.8, -267.4 },
-                         { "N", FL.x - 1.5, FL.x + 1.5, -272.2, -271.8 }, { "S", FL.x - 1.5, FL.x + 1.5, -267.6, -267.2 } }) do
+    for _, w in ipairs({ { "W", FL.x - 1.5, FL.x - 1.1, -183.8, -179.4 }, { "E", FL.x + 1.1, FL.x + 1.5, -183.8, -179.4 },
+                         { "N", FL.x - 1.5, FL.x + 1.5, -184.2, -183.8 }, { "S", FL.x - 1.5, FL.x + 1.5, -179.6, -179.2 } }) do
         forge.scene.destroy("Shaft 17 " .. w[1])
         back("Shaft 17 " .. w[1], w[2], w[3], 3.4, 12.0, w[4], w[5])
     end

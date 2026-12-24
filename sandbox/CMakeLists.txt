@@ -9,6 +9,7 @@ add_executable(forge_sandbox
     src/Book.cpp
     src/BookMap.cpp
     src/MaterialLibrary.cpp
+    src/PlayLog.cpp
 )
 
 target_link_libraries(forge_sandbox

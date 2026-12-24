@@ -337,17 +337,17 @@ end
 
 -- =========================================================================
 -- ASCEND (retro-fitted onto the facility): one objective per zone, driven
--- by the checkpoint ladder that already exists (VAULT.cp(): 6 = R5's door,
--- 12 = R11's, 16 = R15's; past the facility's last = on the Surface).
+-- by the checkpoint ladder that already exists (VAULT.cp(): 4 = R5's door,
+-- 6 = R11's, 10 = R15's; past the facility's last = on the Surface).
 -- =========================================================================
 local function cp() return VAULT.cp() end
 Missions.define({
     id = "ascend", title = "ASCEND", sub = "reach the surface", ordered = true, autoStart = true,
     objectives = {
-        { id = "storage",  text = "Storage  (R1 - R4)",       done = function() return cp() >= 6 end },
-        { id = "reactor",  text = "Reactor wing  (R5 - R10)", done = function() return cp() >= 12 end },
-        { id = "launch",   text = "Launch pass  (R11 - R14)", done = function() return cp() >= 16 end },
-        { id = "assembly", text = "Assembly  (R15 - R17)",
+        { id = "storage",  text = "Storage",       done = function() return cp() >= 4 end },
+        { id = "reactor",  text = "Reactor wing",  done = function() return cp() >= 6 end },
+        { id = "launch",   text = "Launch pass",   done = function() return cp() >= 10 end },
+        { id = "assembly", text = "Assembly",
           done = function() return VAULT.state.ascending == true or cp() > VAULT.facilityCps end },
         { id = "surface",  text = "Ride the freight lift up",
           done = function() return cp() > VAULT.facilityCps end },

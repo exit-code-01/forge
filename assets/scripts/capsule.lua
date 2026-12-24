@@ -95,7 +95,7 @@ local function updateLock(dt, pp)
     local m = M()
     if C.free(TUBE) then return end
     local near = (pp - C.LOCK):length() < 9.0
-    if near and PACK.mem().plans.strider then say("k.lock1", 2) end
+    if near then say("k.lock1", 2) end
     local live = VAULT.socketFilled("s_lock")
     local inside = live and sparkIn()
     m.k = inside and m.k + dt / 6.0 or math.max(m.k - dt / 4.0, 0.0)
@@ -152,7 +152,7 @@ local function updateSpark(dt, pp)
     local m, d = M(), VAULT.drone
     show.t = show.t + dt
     local here = pp.y > 7.5 and pp.x > 758 and pp.x < C.GAP.a and pp.z < -26 and pp.z > -40
-    if C.free(TUBE) or not here or CINEMA.active or not PACK.mem().plans.strider then m.step = nil return lure(nil) end
+    if C.free(TUBE) or not here or CINEMA.active then m.step = nil return lure(nil) end -- (whether one has the plan yet or not)
     local live, cell = VAULT.socketFilled("s_lock"), forge.scene.getPosition(CELL)
     local t = show.t
     if m.hurt then -- thrown out: behind one's back first, shaking his head
@@ -311,7 +311,7 @@ end
 function C.hint() -- on the crest, in place of the dam's own line
     local m = PACK.mem()
     if not C.built or m.legs == "strider" and forge.player.position().x > C.GAP.b then return nil end
-    if not m.plans.strider then return "The crest has given way. Too far to jump" end
+    if not m.plans.strider and (forge.player.position().x > 790 or M().step == nil) then return "The crest has given way. Too far to jump" end
     if m.legs == "strider" then return "Across: jump, then the burst" end
     if m.made.strider or C.free(TUBE) then return "The capsule by the stairs is open" end
     local step = M().step -- (what he is showing, half said)

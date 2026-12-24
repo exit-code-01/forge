@@ -2222,3 +2222,41 @@ Plants bend away from the player (one vec4 in the frame uniform, `wind.glsl`), r
 
 **KEEPER's voice** changes once, at the tower, and never back: the kind voice in the wood read as a mistake.
 Suites `pack` (49) and `wood` (69) hold the checks for all this.
+
+## ADR-049: After the second play-through: fewer rooms, one body, a companion
+
+**Eleven rooms instead of seventeen.** Rooms 1, 3, 6, 7, 9 and 10 taught what a neighbour taught already and are gone;
+the rest moved together (their numbers in the code stay, on the walls they count 1 to 11). Room 14 is no puzzle any more
+but the bay where bodies are mended: the use key, things that lie about, damage and mending, and SPARK going INTO a cut
+line, which the dam's lock asks for later. Saves say `version=2`; version 1 is still read (`fromV1` in scene.lua).
+
+**One reach, one body in both views.** The glove takes what the crosshair is on; if that is nothing, the loose thing
+nearest to it within 3.5 m of the body, a little beside it through the eyes, more from behind (`wouldGrab`, main.cpp).
+From behind, walking starts and turns as fast as through the eyes, so jumps carry equally far. Looking down one sees
+one's own body: the same animated one, its head and right arm not drawn (`Animator::stow`; the arm is the glove one
+holds up), while the shadow keeps them (`DrawItem::shadowOnly`).
+
+**One hull for everything** (hull.lua). Falls cost by height (free up to 3.6 m, deadly from 10.4 m), cables and machines
+take from the same. It mends by itself to the next third; a piece of scrap (R held) mends more, anywhere. So R as "start
+this room again" has to be held, too. The bar stands at the lower left, always.
+
+**A death knows its story** (words.lua, reborn.lua). `WORDS.pick` chooses a line by facts: land, area of the last
+checkpoint, cause, how often here, what became of one's things. A land, cause or checkpoint without lines of its own gets
+the general ones. Which land somebody is in has one answer (`LAND.placeOf`). What is left of a body is loose parts with
+physics (`unit_parts.lua`, `build_deaths.py --parts`); three bodies stay, whoever walks into them sends them rolling.
+One falls to the ground one sees (`DROPS`, drops.lua); only what has no visible bottom ends in mid-air.
+
+**The ledger counts what can be reached.** A spot with `past = "strider"` counts from the day the part is made. It had
+counted two pieces of scrap beyond the gap that the part is needed for, and so owed the player nothing.
+
+**SPARK is somebody** (spark.lua, `build_spark.py`, `gen_spark.py`). A body with an eye, two lids and two fins, ten small
+sounds, and while nobody sends him anywhere one act at a time, picked from what just happened: he meets us from behind a
+crate, hides when KEEPER speaks, copies lifting a crate, cheers, shows each skill where it is first needed, points at
+things that lie about, falls asleep. He flies on a soft spring beside one, never above the lamps as before.
+
+**The play log** (PlayLog, playlog.lua, `tools/dev/playlog.py`). Every two seconds a small picture (copied on the GPU,
+nothing waits for it) and a line: where, what, which room; at once for deaths, blows and F8 marks. It stays on the
+machine (`playlog/`, eight sessions, `playlog=0` in settings.ini turns it off). "It broke at about 21:43" can be looked at.
+
+**A robot plays the Vault** (`test_play.lua`, suites play1 and play3): real key and mouse events, first through the eyes,
+then from behind, every room to its end.

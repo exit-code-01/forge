@@ -24,7 +24,7 @@ There is no combat. The trigger finger is for playing catch.
 | | |
 |---|---|
 | ![Room 4, a storage room with two pressure plates](docs/media/facility.jpg) | ![Room 17, a red beam crosses the reactor room](docs/media/reactor.jpg) |
-| **The facility.** A tutorial and seventeen rooms: crates, pressure plates, beams, glass, bells, belts, lifts, and finally all of them at once. | **The reactor.** The last room wants a beam on a receiver and a battery in a socket you cannot reach. |
+| **The facility.** A first room and eleven more: crates, pressure plates, beams, glass, bells, belts, lifts, and finally all of them at once. | **The reactor.** The last room wants a beam on a receiver and a battery in a socket you cannot reach. |
 | ![A robot by a tent under pine trees](docs/media/camp.jpg) | ![Water running past rock walls at the foot of a dam](docs/media/spillway.jpg) |
 | **The Surface.** Above ground, Wren needs three power cells to get a relay tower talking again. | **The Spillway.** A dam at dusk: drain it, knock its hanging docks into the water, and wake its turbine. |
 

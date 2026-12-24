@@ -483,7 +483,27 @@ void Animator::appendPalette(std::vector<glm::mat4>& out) const {
         return;
     }
     evaluate();
-    palette(*m_skeleton, m_global, out);
+    if (m_stowed.empty()) {
+        palette(*m_skeleton, m_global, out);
+        return;
+    }
+    std::vector<glm::mat4> drawn = m_global;
+    std::vector<int32_t> under(drawn.size(), -1); // the stowed node one hangs from
+    for (size_t i = 0; i < drawn.size(); ++i) {
+        const int32_t parent = m_skeleton->nodes[i].parent;
+        if (std::find(m_stowed.begin(), m_stowed.end(), static_cast<int32_t>(i)) != m_stowed.end()) {
+            under[i] = static_cast<int32_t>(i);
+        }
+        if (parent >= 0 && under[static_cast<size_t>(parent)] >= 0) {
+            under[i] = under[static_cast<size_t>(parent)];
+        }
+        if (under[i] >= 0) {
+            const glm::vec4 joint = m_global[static_cast<size_t>(under[i])][3];
+            drawn[i] = glm::mat4(0.0f);
+            drawn[i][3] = joint;
+        }
+    }
+    palette(*m_skeleton, drawn, out);
 }
 
 // ---- Closer looks (ADR-046)
@@ -662,6 +682,18 @@ void Animator::shift(int32_t node, const glm::vec3& offset) {
         }
     }
     m_shifts.emplace_back(node, offset);
+}
+
+void Animator::stow(int32_t node, bool away) {
+    if (node < 0) {
+        return;
+    }
+    const auto it = std::find(m_stowed.begin(), m_stowed.end(), node);
+    if (away && it == m_stowed.end()) {
+        m_stowed.push_back(node);
+    } else if (!away && it != m_stowed.end()) {
+        m_stowed.erase(it);
+    }
 }
 
 glm::vec3 Animator::limbEnd(int32_t limb) const {

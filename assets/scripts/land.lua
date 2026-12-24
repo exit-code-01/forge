@@ -7,6 +7,14 @@ local L = LAND
 L.list, L.now = {}, nil
 
 function L.define(d) L.list[#L.list + 1] = d end
+-- The three lands that were there before this file know themselves by where they lie; whatever is defined here is
+-- asked first. (reborn.lua, pack.lua: one answer for everybody)
+L.OLD = { { id = "vault", to = 200 }, { id = "valley", to = 600 }, { id = "dam", to = 1e9 } }
+function L.placeOf(p)
+    local d = L.at(p)
+    if d then return d.id end
+    for _, o in ipairs(L.OLD) do if p.x < o.to then return o.id end end
+end
 function L.id() return L.now and L.now.id or nil end
 function L.owns() return L.now ~= nil end -- its own light, sky and hints
 function L.at(pp) for _, d in ipairs(L.list) do if d.inside(pp) then return d end end return nil end

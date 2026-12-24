@@ -153,6 +153,8 @@ public:
                const glm::quat& turnEnd = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
     // Moves a node (the hips) and everything on it, before the limbs reach.
     void shift(int32_t node, const glm::vec3& offset);
+    // Not drawn from this node down (it shrinks into its joint). The pose itself does not change.
+    void stow(int32_t node, bool away);
     // Where the clip alone puts a limb's end, model space: what the caller corrects.
     [[nodiscard]] glm::vec3 limbEnd(int32_t limb) const;
     // A node in model space, as drawn.
@@ -208,6 +210,7 @@ private:
     glm::vec3 m_travel{0.0f};
     std::vector<std::pair<int32_t, glm::quat>> m_bends;
     std::vector<std::pair<int32_t, glm::vec3>> m_shifts;
+    std::vector<int32_t> m_stowed;
     // Scratch and what evaluate() keeps between frames (appendPalette is hot and const).
     mutable std::vector<Pose> m_poseA;
     mutable std::vector<Pose> m_poseB;

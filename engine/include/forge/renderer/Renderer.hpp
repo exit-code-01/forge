@@ -21,6 +21,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <optional>
 #include <vector>
 
 namespace forge::assets {
@@ -134,6 +135,8 @@ struct DrawItem {
     // Off: in no shadow map (grass, small clutter). It still receives shadows.
     // Light sources never cast one, whatever this says.
     bool castsShadow = true;
+    // On: only in the shadow maps (what one is oneself, seen through one's own eyes).
+    bool shadowOnly = false;
     // Temporal anti-aliasing must know what moved by itself since the last frame,
     // or it leaves a trail: set `moved` and give the model matrix of the last
     // frame. For a skinned draw, also where its joints were in that frame's
@@ -342,6 +345,15 @@ public:
     // A dying machine eye over the finished scene (composite.frag), 0..1: torn bands, parted
     // colours, lines, dropouts; above 0.85 the picture folds into a line and goes out. 0 = off.
     void setGlitch(float amount);
+    // A small picture of the scene as it is shown (without the interface, always in plain SDR).
+    // Asked for, it is copied while the next frame is drawn and can be taken some frames later:
+    // nothing waits for it. One at a time.
+    struct Snapshot {
+        uint32_t width = 0, height = 0;
+        std::vector<uint8_t> rgba; // rows from the top, sRGB
+    };
+    void requestSnapshot();
+    [[nodiscard]] std::optional<Snapshot> takeSnapshot();
     // Bloom strength (0 disables; default ~0.6). Bright pixels (emissive, hot
     // speculars) bleed light — the carrier of VAULT's colour language.
     void setBloom(float intensity);

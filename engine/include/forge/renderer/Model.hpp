@@ -93,6 +93,7 @@ struct ModelLook {
     glm::vec3 highlight{0.0f}; // glow added to every part, state parts or not
     bool viewModel = false;    // DrawItem::viewModel
     bool castsShadow = true;   // DrawItem::castsShadow
+    bool shadowOnly = false;   // DrawItem::shadowOnly
     // For DrawItem::moved: the entity's matrix in the last frame, if it moved.
     // Only read during the call.
     const glm::mat4* previousWorld = nullptr;

@@ -8,7 +8,7 @@ local PLACES = { { "legs", "LEGS" }, { "arm", "SECOND ARM" }, { "eyes", "EYES" }
 -- ---- the map: SPARK draws what he has flown over ----------------------------------------------------
 -- bounds and cell as in assets/maps/*.map (tools/gen_maps.py)
 B.SHEETS = {
-    { id = "vault", name = "THE VAULT", x0 = -10, z0 = -270, x1 = 10, z1 = 8, cell = 4, sight = 7 },
+    { id = "vault", name = "THE VAULT", x0 = -10, z0 = -182, x1 = 10, z1 = 8, cell = 4, sight = 7 },
     { id = "valley", name = "THE VALLEY", x0 = 333, z0 = -67, x1 = 467, z1 = 67, cell = 6, sight = 17 },
     { id = "dam", name = "THE DAM", x0 = 740, z0 = -190, x1 = 872, z1 = 62, cell = 6, sight = 20 },
     { id = "wood", name = "THE HOLLOW WOOD", x0 = 2070, z0 = -250, x1 = 2570, z1 = 262, cell = 14, sight = 36 },
@@ -36,6 +36,11 @@ function B.see(s, x, z, r)
             if i >= 0 and j >= 0 and i < s.cols and j < s.rows and dx * dx + dz * dz <= r * r then fog[j * s.cols + i + 1] = true end
         end
     end
+end
+function B.seeAll(id)
+    local s, fog = sheet(id), {}
+    for i = 1, s.cols * s.rows do fog[i] = true end
+    BOOK_FOG[id] = fog
 end
 local function fogOf(s)
     local r, fog = {}, BOOK_FOG[s.id] or {}

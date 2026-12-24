@@ -50,6 +50,7 @@ add_library(forge_engine STATIC
     src/world/Scatter.cpp
     src/assets/MeshLoader.cpp
     src/assets/ImageLoader.cpp
+    src/assets/ImageWriter.cpp
     src/assets/GltfLoader.cpp
     src/assets/ModelImport.cpp
     src/assets/TextureCook.cpp

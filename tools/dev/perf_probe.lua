@@ -26,7 +26,7 @@ local function spot(label, x, y, z, yaw, pitch)
 end
 wait(1.0)
 spot("R1", 0, 1.5, 4.0, 0)
-spot("R17", -3, 1.5, -253.0, 0)
+spot("R17", -3, 1.5, -165.0, 0)
 act(function() forge.scene.setPosition("Srf Lift", vec3(400, -0.1, 36.5)) end)
 spot("surface", 400.0, 1.3, 36.5, 0)
 spot("spillway", 800.0, 1.95, 14.0, 0)

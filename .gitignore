@@ -18,6 +18,7 @@ CMakeUserPresets.json
 # Runtime-generated user settings (VAULT week 10) and save slots (ADR-035)
 /settings.ini
 /saves/
+/playlog/
 
 # OS junk
 .DS_Store

@@ -30,10 +30,7 @@ local wants = {}           -- presses waiting: strike, dodge = seconds left
 local chain, chainT = 0, 0.0
 local guard, guardT, rearm = false, 0.0, 0.0
 local safe, dodgeWait = 0.0, 0.0
-local quiet = 99.0         -- since the last blow given or taken
 local lastHand = nil
-local arc = 0.0            -- how visible the hull is
-local mendT = nil          -- repairing since
 C.locked = nil
 C.count = {}               -- what one has done so far (the lessons ask)
 local function did(k) C.count[k] = (C.count[k] or 0) + 1 end
@@ -136,7 +133,7 @@ end
 local function land(id, t, at, dir) -- a blow arrives
     local heavy = t.heavy
     local r = FOES.damage(id, t.dmg, { dir = dir, push = t.push, stagger = t.stagger, at = at, kind = t.kind or "strike" })
-    quiet = 0.0
+    HULL.stir()
     if r == "plate" then
         sound("clunk", 0.9, 1.5)
         forge.fx.burst(at, 10, vec3(6, 5, 3))
@@ -242,7 +239,7 @@ function C.take(dmg, from, how)
     local d = unit(flat(from - C.feet()))
     local y = math.rad(forge.body.state().yaw)
     local facing = dot(d, vec3(math.sin(y), 0, -math.cos(y))) > 0.3 or dot(d, lookFlat()) > 0.5
-    quiet = 0.0
+    HULL.stir()
     if guard and facing and not how.unblockable then
         if guardT < (how.stake and T.guard.stake or T.guard.catch) then -- (one sees a stake later than a machine)
             sound("snap", 0.9, 1.3) sound("clunk", 0.8, 1.4)
@@ -260,7 +257,6 @@ function C.take(dmg, from, how)
         if COMBAT_MEM.hull > 0 then return "guard" end
     else
         COMBAT_MEM.hull = COMBAT_MEM.hull - dmg
-        mendT = nil
         forge.view.kick(d * -(1.2 + dmg * 0.05)) forge.camera.shake(math.min(0.25 + dmg * 0.02, 0.9))
         sound("impact_hard", 0.9, 1.0) sound("zap", 0.35, 1.3)
         forge.fx.burst(forge.player.position() + vec3(0, 0.1, 0), 22, vec3(7, 4, 1.4))
@@ -320,7 +316,6 @@ function C.update(dt, pp)
         forge.hud.hull(0, 0)
         return
     end
-    quiet = quiet + dt
     safe, dodgeWait, rearm = safe - dt, dodgeWait - dt, rearm - dt
     chainT = chainT - dt
     for k, v in pairs(wants) do wants[k] = v > dt and v - dt or nil end
@@ -402,36 +397,16 @@ function C.update(dt, pp)
         end
     end
 
-    -- Mending: slowly up to the next third; R puts a piece of scrap to it
-    local m = COMBAT_MEM
-    if quiet > T.calm and m.hull < T.hull then
-        local mark = m.hull < 33 and 33 or m.hull < 66 and 66 or 100
-        m.hull = math.min(mark, m.hull + T.mend * dt)
-    end
-    if pressed("r") and m.hull < T.hull and not act and PACK and PACK.mem().have.scrap > 0 and not mendT then
-        mendT = 0.0
-        forge.body.play({ clip = "Repair", over = true, loop = true, fade = 0.15 })
-    end
-    if mendT then
-        mendT = mendT + dt
-        if act or not down("r") then mendT = nil forge.body.stop(0.15)
-        elseif mendT >= T.repair.secs then
-            mendT = nil
-            PACK.mem().have.scrap = PACK.mem().have.scrap - 1
-            did("mend")
-            C.heal() sound("thunk", 0.8, 1.2) forge.body.stop(0.2)
-        end
-    end
+    -- Mending is the hull's business (hull.lua); the hands have to be free for it
+    HULL.care(dt, act ~= nil or guard, down("r"))
 
     -- The picture
     local fights = FOES and FOES.fighting() or BOSS and BOSS.fighting or false
     forge.view.mood({ aims = act ~= nil and act.kind == "charge", faces = guard or (act and act.kind == "charge") or false,
-                      fights = fights, walk = guard and T.guard.walk or act and act.kind == "charge" and 0.5 or mendT and 0.35 or 1.0 })
-    local see = (fights or m.hull < T.hull - 0.5) and 1.0 or 0.0
-    arc = arc + (see - arc) * math.min(1, dt * 4)
-    forge.hud.hull(m.hull / T.hull, arc)
+                      fights = fights, walk = guard and T.guard.walk or act and act.kind == "charge" and 0.5 or HULL.mending() and 0.35 or 1.0 })
+    HULL.show(dt, fights)
 end
 
-function C.quiet() return quiet end
+function C.quiet() return HULL.quiet() end
 function C.isSafe() return safe > 0 end
 function C.reset() COMBAT_MEM = { hull = T.hull } act, guard, C.locked, hold = nil, false, nil, nil wants = {} end

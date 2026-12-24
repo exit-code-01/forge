@@ -138,6 +138,53 @@ void GameUi::hullArc(ImDrawList* draw, ImVec2 center, float share, float was, fl
     }
 }
 
+void GameUi::vitals(ImDrawList* draw, ImVec2 display, float share, float was, float alpha,
+                    bool mendable, float mending, float clock) const {
+    if (alpha < 0.01f) {
+        return;
+    }
+    const auto a = [&](float k) { return static_cast<int>(255.0f * k * alpha); };
+    const bool low = share < 0.34f;
+    const float beat = low ? 0.62f + 0.38f * std::sin(clock * 6.0f) : 1.0f;
+    const ImU32 ink = low ? IM_COL32(255, 128, 62, a(beat)) : IM_COL32(176, 226, 255, a(0.95f));
+    constexpr float kLong = 58.0f; // one third
+    constexpr float kGap = 4.0f;
+    constexpr float kHigh = 7.5f;
+    const ImVec2 at{70.0f, display.y - 44.0f};
+    // A small body beside it: head, trunk, arms, legs.
+    const ImVec2 c{44.0f, at.y - 9.0f};
+    draw->AddRectFilled({24.0f, c.y - 21.0f}, {at.x + 3 * kLong + 2 * kGap + 14.0f, c.y + 27.0f},
+                        IM_COL32(6, 8, 12, a(0.36f)), 6.0f);
+    draw->AddCircleFilled({c.x, c.y - 11.0f}, 4.2f, ink, 14);
+    draw->AddRectFilled({c.x - 4.6f, c.y - 5.5f}, {c.x + 4.6f, c.y + 5.5f}, ink, 1.6f);
+    for (const float s : {-1.0f, 1.0f}) {
+        draw->AddRectFilled({c.x + s * 7.4f - 1.4f, c.y - 5.0f}, {c.x + s * 7.4f + 1.4f, c.y + 4.5f}, ink, 1.2f);
+        draw->AddRectFilled({c.x + s * 2.7f - 1.6f, c.y + 7.0f}, {c.x + s * 2.7f + 1.6f, c.y + 17.0f}, ink, 1.2f);
+    }
+    write(draw, m_semibold, 13.5f, {at.x, at.y - 23.0f}, white((low ? 0.95f : 0.62f) * alpha), "HULL", 1.8f);
+    for (int i = 0; i < 3; ++i) {
+        const float x = at.x + static_cast<float>(i) * (kLong + kGap);
+        const auto part = [&](float k) { return std::clamp(k * 3.0f - static_cast<float>(i), 0.0f, 1.0f); };
+        draw->AddRectFilled({x, at.y}, {x + kLong, at.y + kHigh}, IM_COL32(210, 220, 232, a(0.16f)), 1.5f);
+        if (was > share) {
+            draw->AddRectFilled({x + kLong * part(share), at.y}, {x + kLong * part(was), at.y + kHigh},
+                                IM_COL32(255, 96, 52, a(0.85f)), 1.0f);
+        }
+        if (part(share) > 0.0f) {
+            draw->AddRectFilled({x, at.y}, {x + kLong * part(share), at.y + kHigh}, ink, 1.5f);
+        }
+    }
+    if (mendable || mending > 0.0f) {
+        const std::string text = mending > 0.0f ? "MENDING" : "R  HOLD TO MEND   1 SCRAP";
+        write(draw, m_semibold, 12.5f, {at.x + 48.0f, at.y - 22.0f}, amber(0.92f * alpha), text, 1.0f);
+        if (mending > 0.0f) {
+            const float w = 3 * kLong + 2 * kGap;
+            draw->AddRectFilled({at.x, at.y + kHigh + 3.0f}, {at.x + w * mending, at.y + kHigh + 5.0f},
+                                amber(alpha), 1.0f);
+        }
+    }
+}
+
 void GameUi::lockMark(ImDrawList* draw, ImVec2 at) const {
     constexpr float kHalf = 15.0f;
     constexpr float kLeg = 6.0f;
@@ -222,7 +269,7 @@ constexpr Control kControls[] = {
     {"journal", "the journal", "J", "VIEW"},
     {"map", "the map", "M", "VIEW"},
     {"book", "body and things", "TAB", "VIEW"},
-    {"respawn", "start this room again", "R", "VIEW"},
+    {"respawn", "hold: start this room again", "R", "VIEW"},
     {"pause", "pause", "ESC", "MENU"},
 };
 const Control* findControl(const std::string& action) {

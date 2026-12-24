@@ -9,6 +9,7 @@
 #include "Book.hpp"
 #include "ChaseCamera.hpp"
 #include "GameUi.hpp"
+#include "PlayLog.hpp"
 #include "MaterialLibrary.hpp"
 #include "Mobs.hpp"
 
@@ -445,6 +446,7 @@ struct GameSettings {
     bool fullscreen = true;   // ADR-035: a normal launch starts fullscreen
     bool vsync = true;        // ADR-037: on (FIFO) by default; off = MAILBOX where the GPU has it
     bool showFps = false;     // ADR-036: the F3 frame-time overlay
+    bool playLog = true;      // ADR-049: pictures and positions of a play-through, kept beside the game
     std::string gfx = "auto"; // ADR-038: auto | low | medium | high
     bool ao = true;           // ADR-038: ambient occlusion; off only by hand in the file
     std::string aa = "auto";  // ADR-038: anti-aliasing: auto | off | fxaa | taa
@@ -562,6 +564,8 @@ GameSettings loadSettings(const char* path) {
                 s.voiceVolume = std::clamp(std::stof(value), 0.0f, 1.0f);
             } else if (key == "show_fps") {
                 s.showFps = value == "1";
+            } else if (key == "playlog") {
+                s.playLog = value == "1";
             } else if (key == "gfx") {
                 if (oneOf(kGfxNames, value)) {
                     s.gfx = value;
@@ -596,6 +600,7 @@ void saveSettings(const char* path, const GameSettings& s) {
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
         << "vsync=" << (s.vsync ? 1 : 0) << "\n"
         << "show_fps=" << (s.showFps ? 1 : 0) << "\n"
+        << "playlog=" << (s.playLog ? 1 : 0) << "\n"
         << "brightness=" << s.brightness << "\n"
         << "hdr=" << (s.hdr ? 1 : 0) << "\n"
         << "hdr_white=" << s.hdrWhite << "\n"
@@ -1246,8 +1251,16 @@ int main() {
         forge::world::Ground ground;
         forge::world::Scatter scatter;
         bool worldShown = false;
+        sandbox::PlayLog playLog;
+        struct DevKey {
+            bool mouse;
+            int code;
+            bool down;
+        };
+        std::vector<DevKey> devKeys;
         sandbox::Body unit(physics);
         sandbox::ChaseCamera chase(physics);
+        constexpr const char* kOwnUnseen[] = {"upper_arm.R", "head", "antenna"}; // through one's own eyes
         struct Sight {
             bool third = false;
             bool allowed = true; // the V key
@@ -1266,6 +1279,9 @@ int main() {
             float share = 1.0f;
             float shown = 1.0f; // follows, so that one sees what was lost
             float alpha = 0.0f;
+            float bar = 0.0f;     // the one in the corner
+            bool mendable = false; // hurt, and a piece of scrap at hand
+            float mending = 0.0f;
             std::optional<glm::vec3> tag;
         } hull;
         struct Slow { // forge.game.slow: a blow that lands holds the world for a moment
@@ -1741,7 +1757,7 @@ int main() {
         script.onSaveValue = [&](const std::string& key, double value) {
             // Reserved keys belong to the host's own settings.
             if (key == "sensitivity" || key == "invert_y" || key == "volume" ||
-                key == "fullscreen" || key == "checkpoint" || key == "vsync" || key == "show_fps" ||
+                key == "fullscreen" || key == "checkpoint" || key == "vsync" || key == "show_fps" || key == "playlog" ||
                 key == "gfx" || key == "ao" || key == "aa" || key == "scale" ||
                 key.find('=') != std::string::npos) {
                 return;
@@ -2101,6 +2117,30 @@ int main() {
             hull.alpha = std::clamp(a[1].number(), 0.0f, 1.0f);
             return {};
         });
+        if (devMode) { // {button 0.. | GLFW key code}, down
+            script.expose("dev.mouse", [&](const Args& a) -> Value {
+                devKeys.push_back({true, static_cast<int>(a[0].number()), a[1].truth()});
+                return {};
+            });
+            script.expose("dev.key", [&](const Args& a) -> Value {
+                devKeys.push_back({false, static_cast<int>(a[0].number()), a[1].truth()});
+                return {};
+            });
+        }
+        script.expose("play.state", [&](const Args& a) -> Value { // what the play log shall remember
+            playLog.say(a[0].text());
+            return {};
+        });
+        script.expose("play.note", [&](const Args& a) -> Value { // something happened: a line and a picture
+            playLog.note(a[0].text());
+            return {};
+        });
+        script.expose("hud.vitals", [&](const Args& a) -> Value { // hull, how visible, may be mended, mending
+            hull.bar = std::clamp(a[1].number(), 0.0f, 1.0f);
+            hull.mendable = a[2].truth();
+            hull.mending = std::clamp(a[3].number(), 0.0f, 1.0f);
+            return {};
+        });
         script.expose("hud.tag", [&](const Args& a) -> Value { // a mark on somebody (world), or nil
             hull.tag = a[0].none() ? std::nullopt : std::optional<glm::vec3>(a[0].vector());
             return {};
@@ -2275,6 +2315,7 @@ int main() {
             }
             const glm::mat4 at = trs(scene.get<TransformC>(e));
             const glm::vec3 push = a[2].vector();
+            const bool lies = a[3].truth(); // nothing flies: it only comes apart where it is
             int n = 0;
             for (const Value& v : a[1].table().list) {
                 const forge::Table& t = v.table();
@@ -2303,9 +2344,11 @@ int main() {
                 // Everyone flies its own way: out from the middle, and tumbling.
                 const float k = 0.7f + 0.6f * std::fmod(static_cast<float>(n) * 0.618f, 1.0f);
                 const glm::vec3 out = desc.position - glm::vec3(at * glm::vec4(0, 0.4f, 0, 1));
-                physics.setLinearVelocity(body, push * k + out * 3.0f + glm::vec3(0, 1.6f * k, 0));
-                physics.setAngularVelocity(body, glm::vec3(std::sin(n * 2.4f), std::cos(n * 1.7f),
-                                                           std::sin(n * 4.1f)) * (5.0f * k));
+                if (!lies) {
+                    physics.setLinearVelocity(body, push * k + out * 3.0f + glm::vec3(0, 1.6f * k, 0));
+                    physics.setAngularVelocity(body, glm::vec3(std::sin(n * 2.4f), std::cos(n * 1.7f),
+                                                               std::sin(n * 4.1f)) * (5.0f * k));
+                }
                 names.list.emplace_back(name);
             }
             return names;
@@ -2477,6 +2520,13 @@ int main() {
             }
             pacer.waitTurn(vsynced, refreshHz);
             window.pollEvents();
+            for (const auto& [mouse, code, down] : std::exchange(devKeys, {})) { // (tests press real keys)
+                if (mouse) {
+                    window.input().onMouseButton(code, down ? 1 : 0);
+                } else {
+                    window.input().onKey(code, down ? 1 : 0);
+                }
+            }
             // ---- Focus (ADR-035). Losing focus mid-play (alt-tab, the Win
             // key, a click on another monitor) pauses: the cursor is free
             // only with the pause menu up. Regaining focus never resumes by
@@ -2524,6 +2574,10 @@ int main() {
             if (input.wasKeyPressed(forge::Key::F11) ||
                 (altDown && input.wasKeyPressed(forge::Key::Enter))) {
                 setFullscreen(!window.isFullscreen());
+            }
+            // F8: "here!" - a mark in the play log, with a picture (ADR-049).
+            if (input.wasKeyPressed(forge::Key::F8) && playLog.running()) {
+                toasts.push_back({std::format("Marked: {}", playLog.mark()), 2.0f});
             }
             // F3: frame-time overlay (ADR-036), in every state; persisted.
             if (input.wasKeyPressed(forge::Key::F3)) {
@@ -2717,9 +2771,10 @@ int main() {
                     if (sight.third) {
                         const glm::vec3 missing = stride * unit.walk() - sight.pace;
                         const float far = glm::length(missing);
-                        const float grip = !physics.characterGrounded() ? 14.0f
-                                           : glm::dot(missing, sight.pace) < 0.0f ? 30.0f
-                                                                                 : 21.0f;
+                        // (quick enough that a jump carries as far as it does through the eyes)
+                        const float grip = !physics.characterGrounded() ? 30.0f
+                                           : glm::dot(missing, sight.pace) < 0.0f ? 46.0f
+                                                                                 : 40.0f;
                         sight.pace += far > grip * dt ? missing * (grip * dt / far) : missing;
                         stride = sight.pace;
                     } else if (unit.acting()) {
@@ -2800,7 +2855,7 @@ int main() {
                     cameraShake *= std::exp(-dt * 7.0f);
                     shakeClock += dt;
 
-                    if (sight.third || unit.acting()) {
+                    { // (seen from outside, or looking down at oneself)
                         if (auto* a = scene.alive(unitEntity) ? scene.tryGet<AnimatorC>(unitEntity)
                                                               : nullptr) {
                             sandbox::BodyInput in;
@@ -2817,8 +2872,8 @@ int main() {
                             in.lookPitch = pp;
                             in.fights = sight.fights;
                             // (in a fight one who stands still looks where the trouble is)
-                            in.faces = sight.aims || sight.faces || sight.lock.has_value() ||
-                                       player.holding ||
+                            in.faces = !sight.third || sight.aims || sight.faces ||
+                                       sight.lock.has_value() || player.holding ||
                                        (sight.fights && move == glm::vec3(0.0f));
                             in.carries = player.holding;
                             if (player.holding) {
@@ -2828,6 +2883,17 @@ int main() {
                             auto& ut = scene.get<TransformC>(unitEntity);
                             ut.position = in.feet;
                             ut.eulerDeg = {0.0f, unit.modelYawDeg(), 0.0f};
+                            // Through the eyes: the head is where the camera is, so the body stands
+                            // a little behind it; the right arm is the glove one holds up.
+                            for (const char* part : kOwnUnseen) {
+                                a->animator.stow(a->animator.node(part), !sight.third);
+                            }
+                            if (!sight.third) {
+                                const float down = std::clamp(-pp / 1.2f, 0.0f, 1.0f);
+                                ut.position -= glm::vec3(std::sin(py), 0.0f, -std::cos(py)) *
+                                               (0.16f + 0.10f * down);
+                                ut.position.y -= player.landDip;
+                            }
                         }
                     }
                 }
@@ -2874,7 +2940,7 @@ int main() {
                 }
                 if (auto* um = scene.alive(unitEntity) ? scene.tryGet<MeshRendererC>(unitEntity)
                                                        : nullptr) {
-                    um->hidden = !sight.third || sight.hideBody || chase.boom() < 0.62f;
+                    um->hidden = sight.hideBody || (sight.third ? chase.boom() < 0.62f : cinema.shot);
                 }
                 if (cinema.shot) {
                     camera.position = cinema.eye;
@@ -2887,16 +2953,64 @@ int main() {
                 // QoL (week 7): light up the crosshair when the glove WOULD
                 // grab — same raycast + dynamic-body test the click uses.
                 aimEntity = forge::ecs::kNullEntity;
-                if (simRun && !player.holding) {
-                    if (const auto hit = physics.raycast(aimFrom, look, 3.5f)) {
-                        const auto it = bodyToEntity.find(hit->body.value);
-                        auto* bc =
+                // What the glove would take: whatever the crosshair is on, within its reach. If it
+                // is on nothing, the thing nearest to it: a little beside it through the eyes, more
+                // from behind, where the body stands in the way and one does not aim that finely.
+                const auto wouldGrab = [&]() -> forge::ecs::Entity {
+                    constexpr float kReach = 3.5f;
+                    const auto loose = [&](forge::BodyId id) {
+                        const auto it = bodyToEntity.find(id.value);
+                        const auto* bc =
                             it != bodyToEntity.end() ? scene.tryGet<BodyC>(it->second) : nullptr;
-                        aimGrabbable = bc != nullptr && bc->dynamic;
-                        if (aimGrabbable) {
-                            aimEntity = it->second; // glows in the draw list
+                        return bc != nullptr && bc->dynamic ? it->second : forge::ecs::kNullEntity;
+                    };
+                    if (const auto hit = physics.raycast(aimFrom, look, kReach)) {
+                        if (const auto e = loose(hit->body); e != forge::ecs::kNullEntity) {
+                            return e;
                         }
                     }
+                    const glm::vec3 chest = physics.characterPosition() + glm::vec3(0, 0.3f, 0);
+                    const glm::vec3 from = sight.third ? camera.position : eye;
+                    const glm::vec3 ahead = glm::normalize(glm::vec3(look.x, 0.0f, look.z) + 1e-5f);
+                    forge::ecs::Entity best = forge::ecs::kNullEntity;
+                    float least = sight.third ? 0.30f : 0.115f; // radians beside the crosshair
+                    for (const forge::BodyId id :
+                         physics.overlapBox(chest, glm::vec3(kReach, 1.9f, kReach))) {
+                        const auto e = loose(id);
+                        if (e == forge::ecs::kNullEntity) {
+                            continue;
+                        }
+                        const glm::vec3 at = glm::vec3(physics.bodyTransform(id)[3]);
+                        const glm::vec3 way = at - chest;
+                        const float far = glm::length(way);
+                        const glm::vec3 seen = at - from;
+                        const float dist = glm::length(seen);
+                        if (far > kReach || dist < 0.05f) {
+                            continue;
+                        }
+                        float off = std::acos(std::clamp(glm::dot(seen / dist, look), -1.0f, 1.0f));
+                        // Right before one's feet it counts wherever the camera happens to look.
+                        const glm::vec3 flat{way.x, 0.0f, way.z};
+                        if (sight.third && far < 1.9f && glm::length(flat) > 0.05f &&
+                            glm::dot(glm::normalize(flat), ahead) > 0.70f) {
+                            off = std::min(off, 0.22f + 0.04f * far);
+                        }
+                        if (off >= least) {
+                            continue;
+                        }
+                        const auto wall = physics.raycast(chest, way / far, far);
+                        if (wall && wall->body.value != id.value &&
+                            loose(wall->body) == forge::ecs::kNullEntity) {
+                            continue; // not through walls
+                        }
+                        least = off;
+                        best = e;
+                    }
+                    return best;
+                };
+                if (simRun && !player.holding) {
+                    aimEntity = wouldGrab(); // glows in the draw list
+                    aimGrabbable = aimEntity != forge::ecs::kNullEntity;
                 }
 
                 // ---- Gravity glove: grab / carry / charge / launch / drop.
@@ -2907,20 +3021,19 @@ int main() {
                     if (player.holding) { // charge-press: throw arms on release
                         player.chargePress = true;
                         player.chargeTime = 0.0f;
+                    } else if (scene.alive(aimEntity) && scene.tryGet<BodyC>(aimEntity) != nullptr) {
+                        player.held = scene.get<BodyC>(aimEntity).id;
+                        player.holding = true;
+                        audio.play("assets/sounds/grab.wav");
+                        gloveClip = &gloveGrabClip; // wrist catch on the pull
+                        gloveClipTime = 0.0f;
+                        FORGE_INFO("glove: grabbed {}", scene.get<Name>(aimEntity).value);
                     } else if (const auto hit = physics.raycast(aimFrom, look, 3.5f)) {
                         const auto it = bodyToEntity.find(hit->body.value);
-                        auto* bc =
-                            it != bodyToEntity.end() ? scene.tryGet<BodyC>(it->second) : nullptr;
-                        if (bc != nullptr && bc->dynamic) {
-                            player.held = hit->body;
-                            player.holding = true;
-                            audio.play("assets/sounds/grab.wav");
-                            gloveClip = &gloveGrabClip; // wrist catch on the pull
-                            gloveClipTime = 0.0f;
-                            FORGE_INFO("glove: grabbed {}", scene.get<Name>(it->second).value);
-                        } else {
-                            FORGE_INFO("glove: hit body {} (not grabbable)", hit->body.value);
-                        }
+                        FORGE_INFO("glove: {} is not for grabbing",
+                                   it != bodyToEntity.end() && scene.tryGet<Name>(it->second) != nullptr
+                                       ? scene.get<Name>(it->second).value
+                                       : std::string("this"));
                     } else {
                         FORGE_INFO(
                             "glove: miss (eye {:.1f},{:.1f},{:.1f} look {:.2f},{:.2f},{:.2f})",
@@ -2978,8 +3091,8 @@ int main() {
                     // free, and held objects PUSH against obstacles instead
                     // of teleporting through them — that is the whole trick.
                     const glm::vec3 target =
-                        sight.third ? physics.characterPosition() + glm::vec3(0.0f, 0.42f, 0.0f) +
-                                         right * 0.34f + look * 1.35f
+                        sight.third ? physics.characterPosition() + glm::vec3(0.0f, 0.62f, 0.0f) +
+                                         right * 0.30f + look * 1.45f // (clears the same rails)
                                    : eye + look * 1.9f;
                     const glm::vec3 at = glm::vec3(physics.bodyTransform(player.held)[3]);
                     glm::vec3 springVel = (target - at) * 12.0f;
@@ -3158,8 +3271,11 @@ int main() {
                     } else {
                         gameUi.crosshair(draw, center, 4.0f, IM_COL32(255, 255, 255, 215), 1.4f);
                     }
-                    if (hull.alpha > 0.01f && !bare) {
+                    if (std::max(hull.alpha, hull.bar) > 0.01f && !bare) {
                         hull.shown += (hull.share - hull.shown) * std::min(dtReal * 3.0f, 1.0f);
+                        gameUi.vitals(draw, io.DisplaySize, hull.share,
+                                      std::max(hull.shown, hull.share), hull.bar, hull.mendable,
+                                      hull.mending, shakeClock);
                         gameUi.hullArc(draw, center, hull.share, std::max(hull.shown, hull.share),
                                        hull.alpha);
                     } else {
@@ -4328,7 +4444,8 @@ int main() {
                     look.stateMaterial = mr.stateMaterial;
                     look.anchor = mr.anchor;
                     look.viewModel = e == gloveEntity;
-                    look.castsShadow = mr.castsShadow;
+                    const bool own = e == unitEntity && !sight.third;
+                    look.castsShadow = mr.castsShadow && !own;
                     if (e == aimEntity) {
                         look.highlight = {0.30f, 0.19f, 0.05f}; // "the glove will grab"
                     }
@@ -4341,6 +4458,24 @@ int main() {
                         look.previousJointOffset = mr.lastJointOffset;
                     }
                     forge::appendModelDraws(frameItems, m, model, look, jointOffset);
+                    if (own && jointOffset != forge::DrawItem::kNoJoints) { // its shadow is whole
+                        auto& whole = scene.get<AnimatorC>(e).animator;
+                        if (frameJoints.size() + whole.jointCount() <= forge::Renderer::kMaxJoints) {
+                            for (const char* part : kOwnUnseen) {
+                                whole.stow(whole.node(part), false);
+                            }
+                            const auto joints = static_cast<uint32_t>(frameJoints.size());
+                            whole.appendPalette(frameJoints);
+                            for (const char* part : kOwnUnseen) {
+                                whole.stow(whole.node(part), true);
+                            }
+                            forge::ModelLook shade = look;
+                            shade.castsShadow = shade.shadowOnly = true;
+                            shade.previousWorld = nullptr;
+                            shade.previousJointOffset = forge::DrawItem::kNoJoints;
+                            forge::appendModelDraws(frameItems, m, model, shade, joints);
+                        }
+                    }
                     mr.lastModel = model;
                     mr.lastJointOffset = jointOffset;
                     mr.lastDrawn = frameNumber;
@@ -4384,6 +4519,25 @@ int main() {
                 sparks.appendDrawItems(frameItems, cubeMesh, crateTexture);
                 buildMsFrame = msSince(buildStart);
                 const auto renderStart = PerfClock::now();
+                if (playMode && gameState == GameState::Playing && settings.playLog &&
+                    (!devMode || envOr("FORGE_PLAYLOG", "")[0] != '\0')) {
+                    playLog.begin("playlog");
+                    sandbox::PlayLog::Moment moment;
+                    moment.at = physics.characterPosition();
+                    moment.velocity = physics.characterVelocity();
+                    moment.yaw = player.yaw;
+                    moment.pitch = player.pitch;
+                    moment.third = sight.third;
+                    moment.grounded = physics.characterGrounded();
+                    moment.frameMs = dtRaw * 1000.0f;
+                    if (const auto it = player.holding ? bodyToEntity.find(player.held.value)
+                                                       : bodyToEntity.end();
+                        it != bodyToEntity.end()) {
+                        moment.held = scene.get<Name>(it->second).value;
+                    }
+                    moment.prompt = hudPrompt;
+                    playLog.tick(dtRaw, moment, *renderer);
+                }
                 renderer->drawFrame(camera, frameItems, frameJoints);
 
                 if (!firstFrameLogged) { // startup cost, mostly asset loading

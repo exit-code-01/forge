@@ -18,7 +18,7 @@ P.PLANS = {
 }
 P.PLANS.drum = { land = "wood", name = "Drum legs", place = "legs", great = true, heart = "winch", cost = { scrap = 5, wire = 6, glass = 0 }, maker = "maker: Bram, ferryman",
     text = "Short, wide, and a drum of cable in each. They throw a hook at a ring and pull. They were somebody's, and they fit." }
-P.PLANS.plate = { land = "wood", name = "Fall plate", place = "gear", guards = "broken", cost = { scrap = 4, wire = 1, glass = 0 }, maker = "maker: Wren",
+P.PLANS.plate = { name = "Fall plate", place = "gear", guards = "broken", cost = { scrap = 4, wire = 1, glass = 0 }, maker = "maker: Wren",
     text = "A plate that gives way before one's own shell does. It takes one beating, and is scrap." }
 P.PLANS.lantern = { land = "wood", name = "Lantern", place = "gear", cost = { scrap = 2, wire = 2, glass = 1 }, maker = "maker: a night shift", text = "It warms the air round it a little. Mist keeps off." }
 P.ORDER = { "strider", "drum", "collar", "plate", "lantern" }
@@ -52,11 +52,7 @@ local function lies(s)
 end
 P.lies = lies
 function P.land() -- where the player is: things elsewhere are out of reach
-    local p = forge.player.position()
-    local d = LAND and LAND.at(p)
-    if d then return d.id end
-    local x = p.x
-    return x < 200 and "vault" or x < 600 and "valley" or "dam"
+    return LAND.placeOf(forge.player.position())
 end
 
 -- ---- the ledger ---------------------------------------------------------------------------------
@@ -69,12 +65,16 @@ function P.need() -- all that every plan still open costs
     end
     return n
 end
+-- past = "strider": lies where one only gets with that part (beyond the crest's gap, 8.5 minutes of searching
+-- for one piece of scrap in the owner's second play-through): it counts from the day the part is there.
+local function reachable(s) return not s.past or M().made[s.past] == true end
+P.reachable = reachable
 function P.reach() -- all there is within reach
     local n, land = none(), P.land()
     for _, k in ipairs(P.KINDS) do n[k] = M().have[k] + M().store[k] end
     for _, s in ipairs(P.spots) do
         local kind, count = lies(s)
-        if kind and s.land == land then n[kind] = n[kind] + count end
+        if kind and s.land == land and reachable(s) then n[kind] = n[kind] + count end
     end
     local l = M().left
     if l and l.land == land then for _, k in ipairs(P.KINDS) do n[k] = n[k] + l.things[k] end end
@@ -90,11 +90,12 @@ function P.owed()
 end
 -- One owed thing comes back: to an empty spot in this land that nobody is near. Which one is chance.
 function P.repay()
+    if P.land() == "vault" then return false end -- (one way up: nothing to go back for)
     local o, any = P.owed()
     if not any then return false end
     local pp, free = forge.player.position(), {}
     for _, s in ipairs(P.spots) do
-        if s.land == P.land() and not lies(s) and (s.at - pp):length() > 22.0 then free[#free + 1] = s end
+        if s.land == P.land() and reachable(s) and not lies(s) and (s.at - pp):length() > 22.0 then free[#free + 1] = s end
     end
     if #free == 0 then return false end
     local kinds = {}
@@ -151,12 +152,14 @@ function P.guard(how)
 end
 function P.died(how, at)
     local m, fate = M(), FATE[how] or "gone"
-    if how == "hit" and at and at.x > 560 then fate = "left" end -- (the vault's shafts swallow it, a fall outdoors does not)
+    if how == "hit" and at and at.x > 200 then fate = "left" end -- (the vault's shafts swallow it, a fall outdoors does not)
+    P.lostSome = false
     if fate == "keep" then return fate end
     local things, any = none(), next(m.gear) ~= nil
     for _, k in ipairs(P.KINDS) do things[k], m.have[k] = m.have[k], 0 any = any or things[k] > 0 end
     local gear = m.gear
     m.gear = {}
+    P.lostSome = any
     if fate == "bank" then at = SPILLWAY and SPILLWAY.bank and SPILLWAY.bank(at) end
     if not any then return fate end
     if fate == "gone" or not at then
@@ -221,6 +224,59 @@ function P.build()
     refresh()
 end
 
+-- Something came into one's hands: what, and what for if a plan waits for it. The first time says more.
+function P.found(kind, n, id)
+    if n <= 0 then return end
+    local m = M()
+    forge.audio.play("assets/sounds/pickup.wav", 0.7, 1.25)
+    local text, first = "+" .. n .. "  " .. WORD[kind], P.total == 0
+    P.total = P.total + n
+    for _, pid in ipairs(P.ORDER) do
+        local p = P.PLANS[pid]
+        if m.plans[pid] and not m.made[pid] and not m.gear[pid] and p.cost[kind] > 0 then
+            text = text .. "     " .. math.min(m.have[kind] + m.store[kind], p.cost[kind]) .. " of " .. p.cost[kind] .. " for the " .. p.name
+            if P.can(pid) then text = text .. (p.great and "   -   an open capsule can print it" or "   -   enough to make it") end
+            break
+        end
+    end
+    if first and next(m.plans) == nil then text = text .. (kind == "scrap" and "     It mends a hull. And somebody who builds things would want it" or "     Somebody who builds things would want it") end
+    forge.hud.toast(text, first and 5.0 or 2.6)
+    if P.land() == "vault" then VOICE.say("r14.find", { p = 2, once = true, after = 0.8 }) end
+    forge.log("pack: +" .. n .. " " .. kind .. " (" .. (id or "?") .. ")")
+end
+P.total = P.total or 0 -- (this session: the first find is explained)
+
+-- What can be taken has a light of its own: it breathes, throws a spark now and then, and near by it lights the
+-- ground. SPARK's blue, so that nobody takes it for one of KEEPER's lamps.
+local GLOW = { scrap = vec3(0.55, 1.5, 2.6), wire = vec3(0.5, 1.7, 2.4), glass = vec3(0.8, 2.0, 2.4) }
+local glintT = 0.0
+function P.glints(dt, pp)
+    glintT = glintT + dt
+    local lamps = {}
+    for i, s in ipairs(P.spots) do
+        local dx, dz = s.at.x - pp.x, s.at.z - pp.z
+        local d2 = dx * dx + dz * dz
+        if d2 < 3600 then
+            local kind = lies(s)
+            if kind then
+                local k = 0.5 + 0.5 * math.sin(glintT * 2.4 + i * 1.7)
+                forge.scene.setEmissive("Find " .. s.id .. " " .. kind, GLOW[kind] * (0.10 + 0.30 * k * k))
+                if d2 < 900 and math.random() < dt * 1.6 then
+                    forge.fx.burst(vec3(s.at.x + (math.random() - 0.5) * 0.5, s.at.y + 0.12 + math.random() * 0.25, s.at.z + (math.random() - 0.5) * 0.5), 2, GLOW[kind] * 2.2)
+                end
+                if d2 < 400 then lamps[#lamps + 1] = { d2, s, kind, k } end
+            end
+        end
+    end
+    table.sort(lamps, function(a, b) return a[1] < b[1] end)
+    for i = 1, 3 do -- (three lamps at most)
+        local l = lamps[i]
+        if l then forge.render.light("find_" .. i, l[2].at + vec3(0, 0.45, 0), GLOW[l[3]] * (0.55 + 0.45 * l[4]), 2.6)
+        elseif P.lit and P.lit >= i then forge.render.clear_light("find_" .. i) end
+    end
+    P.lit = math.min(#lamps, 3)
+end
+
 local blink = 0.0
 function P.update(dt, pp)
     if not P.built then return end
@@ -234,17 +290,16 @@ function P.update(dt, pp)
                 if m.back[s.id] then m.back[s.id].n = n - took else m.taken[s.id] = true if took < n then m.back[s.id] = { kind = kind, n = n } m.back[s.id].n = n - took end end
                 if m.back[s.id] and m.back[s.id].n <= 0 then m.back[s.id] = nil end
                 P.show(s)
-                forge.audio.play("assets/sounds/pickup.wav", 0.7, 1.25)
-                forge.hud.toast("+" .. took .. "  " .. WORD[kind], 1.6)
+                P.found(kind, took, s.id)
                 if s.plan and not m.plans[s.plan] then
                     m.plans[s.plan] = true
                     forge.hud.toast("A plan: " .. P.PLANS[s.plan].name:upper(), 4.0)
                 end
-                forge.log("pack: +" .. took .. " " .. kind .. " (" .. s.id .. ")")
             elseif kind and not P.full then P.full = kind forge.hud.toast("You cannot carry more " .. WORD[kind], 2.0) end
         end
     end
     if P.full and m.have[P.full] < P.MOST[P.full] then P.full = nil end
+    P.glints(dt, pp)
     -- where one last stood for a moment: something worn brings one back there (P.guard)
     local ok = forge.player.grounded() and not CINEMA.active
     P.stood = ok and (P.stood or 0) + dt or 0

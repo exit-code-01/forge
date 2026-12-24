@@ -12,22 +12,12 @@ r0.h3 | Take hold of the crate, carry it to the plate, and let go.
 r0.out | There. You see? The door was never really closed.
 @ KEEPER 0.02
 r1.in | My name is Keeper. I look after this place. And now I look after you.
-r1.h1 | Every plate wants something heavy.
-r1.h2 | The door opens for weight. A crate has weight.
-r1.h3 | Carry a crate onto the plate, and leave it there.
-r1.out | Good. One door fewer between us and the sky.
 @ KEEPER 0.05
 r2.in | That red line is a question. The door is waiting for someone to interrupt it.
 r2.h1 | Look at the beam. What could stand in its way?
 r2.h2 | Light cannot pass through a crate.
 r2.h3 | Put a crate in the beam, and leave it there.
 r2.out | Nicely done.
-@ KEEPER 0.08
-r3.in | The plate is over there. You are over here. I have always liked this one.
-r3.h1 | You do not have to walk everywhere yourself.
-r3.h2 | A crate can cross where you cannot.
-r3.h3 | Hold the crate, aim above the plate, and throw it.
-r3.out | What an arm. I am glad they gave you that one.
 @ KEEPER 0.11
 r4.in | Two plates, and only one crate. It looks unfair. It is not.
 r4.h1 | Count again. There are two heavy things in this room.
@@ -35,41 +25,17 @@ r4.h2 | You have weight too, Seven.
 r4.h3 | Put the crate on one plate, and stand on the other. When the door opens, run.
 r4.out | You ran! Good. I would have waited for you, of course.
 @ KEEPER 0.14
-r5.in | No crates here. But you are not alone. The little one has followed you since you woke.
+r5.in | No crates here. But you are not alone. I see that the little one has found you.
 r5.h1 | The little one would like to help.
 r5.h2 | Your drone goes wherever you look.
 r5.h3 | Look at the plate, and send the drone down onto it. It is heavier than it looks.
 r5.out | It likes you. It never did like me.
-@ KEEPER 0.17
-r6.in | A plate, and a beam. Something for each of you.
-r6.h1 | You cannot be in two places. The two of you can.
-r6.h2 | One of you takes the plate. The other takes the light.
-r6.h3 | Send the drone to one of them, and use the crate for the other.
-r6.out | You work well together. Better every time.
-@ KEEPER 0.20
-r7.in | There is glass in front of the plate. Somebody did not want it touched.
-r7.h1 | Glass is a very weak kind of wall.
-r7.h2 | A crate, thrown well, goes straight through glass.
-r7.h3 | Throw the crate at the glass. Then use the plate behind it.
-r7.out | Such a small sound, for a wall.
 @ KEEPER 0.23
 r8.in | Two plates and a beam. Everything you have learned, in one room.
 r8.h1 | Slowly. One thing at a time.
 r8.h2 | Weight for the plates. The little one for the light.
 r8.h3 | Weigh both plates with crates, and send the drone into the beam.
 r8.out | I am proud of you. I am allowed to be proud.
-@ KEEPER 0.26
-r9.in | These gates close behind you. Think about what you leave behind.
-r9.h1 | You will need that crate again on the other side.
-r9.h2 | Your glove reaches further than your arm.
-r9.h3 | Put the crate in the beam, step through the gate, and pull the crate after you.
-r9.out | Never leave anything behind that you still need. You are learning fast now.
-@ KEEPER 0.29
-r10.in | Three wings. Three plates. We are more than halfway, Seven!
-r10.h1 | Finish one wing, and then the next.
-r10.h2 | Every wing has a crate that belongs out here.
-r10.h3 | Bring one crate out of each wing, and set all three on the plates.
-r10.out | Faster now. The air is different up here. Can you feel it?
 @ KEEPER 0.32
 r11.in | Do you hear how quiet it is? Let us wake the bells.
 r11.h1 | A gentle knock does not wake them.
@@ -90,11 +56,14 @@ r13.h2 | Send it up to the ledge first. Then throw.
 r13.h3 | Send the drone to the mark on the ledge and throw it the light crate. The heavy one flies alone, with all your strength.
 r13.out | Beautiful! Do it again. No. There is no time. Go on.
 @ KEEPER 0.38
-r14.in | Two lanes, and a wall of glass. Whatever you can see, it can reach.
-r14.h1 | Look through the glass. Not at it.
-r14.h2 | There is a way for you, and a way for the little one.
-r14.h3 | Ring the bell through the gap. Then point the drone at what waits behind the glass.
-r14.out | Two more rooms like that, and nothing can stop us.
+r14.in | This is where I mend you, Seven. You will not remember it. You never do.
+r14.h1 | The door listens to the lever. And the lever listens to nothing, at the moment.
+r14.h2 | Somebody cut that line. The box beside it is still open.
+r14.h3 | Let the little one into the open box. Then throw the lever.
+r14.spark | It can do that? It should not be able to do that.
+r14.hurt | That was only a warning. A body holds three of those. Then I have to fetch you another.
+r14.find | Leave the scraps where they are, Seven. You will only get your hands dirty.
+r14.out | Go on. And please, do not get used to opening things.
 @ KEEPER 0.40
 r15.in | The belt only runs one way. But it can be persuaded.
 r15.h1 | Watch the belt when you step on the plate.
@@ -124,6 +93,16 @@ x.void.1 | 0.20 | So far down, and nobody to catch you. Only me.
 x.void.2 | 0.38 | You came apart. I kept the part that matters.
 x.lava.1 | 0.40 | It was only a body. I have kept you somewhere cooler.
 x.lava.2 | 0.43 | You melted. Please do not make me watch that again.
+x.room12 | 0.35 | I asked you not to try that.
+x.room13 | 0.37 | The crates may fall. Not you.
+x.short.1 | 0.39 | Do not touch what I have not finished.
+x.again.1 | 0.30 | The same place again. I can wait. I am very good at waiting.
+x.again.2 | 0.34 | Look first, Seven. Then jump.
+x.any.1 | 0.28 | That one is used up. There is always another.
+x.any.2 | 0.36 | I have you. I always have you.
+v.ravine | 0.62 | There is a bridge, Seven. You do not have to do this.
+v.hit.1 | 0.60 | You were made for lifting. Not for falling. Up. Quickly.
+v.any.1 | 0.64 | Every body costs us time. Please. The tower.
 v.short.1 | 0.60 | Careful with the wires. I need those hands, Seven.
 v.short.2 | 0.66 | Again. Quickly now. There is so little left to do.
 v.void.1 | 0.58 | Whatever falls in there stays in there. Not you. Come back.
@@ -134,6 +113,19 @@ s.water.3 | 1.00 | How many bodies did they leave you? I never counted. I should
 s.void.1 | 1.00 | I did not push you. I would never push you.
 s.hit.1 | 1.00 | You jumped. I watched you do it.
 s.hit.2 | 1.00 | I know how far down it is. You could have asked me.
+s.crest | 1.00 | You have stood at that rail before. You did not jump then.
+s.sluice | 1.00 | It fills faster than you climb. It was built that way.
+s.gorge | 1.00 | The docks move. I did tell you to be careful.
+s.hall | 1.00 | There is no floor under that water. Not one that you would like.
+s.again.1 | 1.00 | The same place. You were never careless before.
+s.again.2 | 1.00 | Shall I have the railings taken down? You do not seem to need them.
+s.left | 1.00 | Your things are still lying there. You should leave them.
+s.gone | 1.00 | And everything you had gathered, gone with it. Now do you see?
+s.any.1 | 1.00 | Another one. I was not finished counting the last.
+s.any.2 | 1.00 | It keeps bringing you back. It does not know what it is bringing back.
+s.any.3 | 1.00 | Come home, Seven. Nothing falls, at home.
+h.hit.1 | 1.00 | You climbed up there to look for me. And then you fell.
+h.any.1 | 1.00 | The wood keeps what it knocks down. I do not. Come back.
 @ KEEPER 0.48
 lift.in | Eleven years. Tell me what you see up there. Tell me everything.
 @ KEEPER 0.52
@@ -178,6 +170,9 @@ w.o3 | It's dead, though. Three feeds run into that bench, and each one has lost
 w.o4 | Follow the poles. One goes past the ravine. Two goes to the shed up north. Three goes to the ore belt.
 w.o5 | Bring the cells to the bench by the gate. And take your little drone along. He looks clever.
 w.o6 | And let the little one draw you a map. He sees it all from up there. I never could.
+w.o7 | One more thing. Scrap, wire, glass, if you see any lying about, pick it up. I can make something of anything.
+w.b1 | This here is a fall plate. It breaks before you do. Four bits of scrap and one wire, and it is yours.
+w.b2 | There. That will hold. Once.
 w.t1 | The ravine bridge answers to a pad on the far rock. You can see it from up high.
 w.t2 | The shed opens when the cliff bell rings. And that bell wants a proper hit.
 w.t3 | The belt drops its cell straight into the arcs. Unless somebody is there to catch it.

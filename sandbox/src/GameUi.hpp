@@ -33,6 +33,9 @@ public:
     // How whole the player is: a thin arc round the crosshair, no number. `was`: what was lost
     // just now fades behind it.
     void hullArc(ImDrawList* draw, ImVec2 center, float share, float was, float alpha) const;
+    // Lower left, always: how whole the body is, in thirds, and how to mend it when one can.
+    void vitals(ImDrawList* draw, ImVec2 display, float share, float was, float alpha, bool mendable,
+                float mending, float clock) const;
     // Four small corners round whom the look is locked on.
     void lockMark(ImDrawList* draw, ImVec2 at) const;
     // Top centre: the room's objective, in two lines if it is wider than maxWidth;
